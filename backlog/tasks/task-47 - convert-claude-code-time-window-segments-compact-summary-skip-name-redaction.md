@@ -3,10 +3,10 @@ id: TASK-47
 title: >-
   convert claude-code: time-window segments, compact-summary skip, name
   redaction
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-11-28T03:57:00Z'
-updated_date: '2026-11-29T07:44:00Z'
+updated_date: '2026-11-29T08:01:00Z'
 labels: []
 dependencies: []
 priority: medium
@@ -23,4 +23,6 @@ Gaps found when comparing convert claude-code with an older private filer. (1) S
 
 <!-- SECTION:NOTES:BEGIN -->
 Part (1) shipped in 0.18.6 (PR on branch convert-claude-code-compact): isCompactSummary records skipped; 275 on this machine carried turnOrigin "human", no other flagged human-origin record. Parts (2) segments, (3) redaction, (4) index-builder header remain.
+
+Parts (2)-(4) shipped in 0.18.7: --segments, --redact, --index-header. Real-list check vs the private filer: 137/151 byte-identical bodies; 9 old-is-prefix (stale old files), 5 list-repr answers (12 lines), 2 renamed (colon), placeholders 10 = 10. Deliberate differences: overlapping names merge; unsafe file names made safe instead of written as-is.
 <!-- SECTION:NOTES:END -->

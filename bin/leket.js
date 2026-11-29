@@ -44,10 +44,10 @@ import {
 } from "../src/modules/youtube/extract.js";
 import { mergeSaves, render as renderDiscord } from "../src/modules/discord/convert.js";
 import { collect as collectChatgpt, plan as planChatgpt } from "../src/convert/chatgpt.js";
-import { RESERVED_STEM, UNSAFE, badFolder, safeTitle, word } from "../src/convert/common.js";
+import { NOT_A_FOLDER, RESERVED_STEM, UNSAFE, badFolder, safeTitle, word } from "../src/convert/common.js";
 import { collect as collectGemini, plan as planGemini } from "../src/convert/gemini.js";
 import { collect as collectCharacterChat, plan as planCharacterChat } from "../src/convert/character-chat.js";
-import { turns as claudeCodeTurns, plan as planClaudeCode } from "../src/convert/claude-code.js";
+import { turns as claudeCodeTurns, plan as planClaudeCode, planSegments as planClaudeCodeSegments } from "../src/convert/claude-code.js";
 import { digits as smsDigits, keyOf as smsKey, messages as smsMessages, plan as planSms } from "../src/convert/sms.js";
 import { plan as planSignal } from "../src/convert/signal.js";
 import { plan as planWhatsapp } from "../src/convert/whatsapp.js";
@@ -156,7 +156,8 @@ usage: leket convert character-chat <export.json>... [--out DIR] [--user LABEL]
   Exit: as for chatgpt.
 
 usage: leket convert claude-code <transcript>... [--out DIR] [--user LABEL]
-         [--assistant LABEL] [--tz ZONE] [--json]
+         [--assistant LABEL] [--tz ZONE] [--json] [--segments FILE] [--redact FILE]
+         [--index-header]
 
   Turns Claude Code session transcripts (the .jsonl files under ~/.claude/projects/) into
   one Markdown file per session: the person's prompts and answers to questions, and the
@@ -172,6 +173,18 @@ usage: leket convert claude-code <transcript>... [--out DIR] [--user LABEL]
   --json             write each session's turns as "YYYY-MM-DD Title.json" instead: id,
                      source, title, turns [{ at (the transcript's UTC time), role (user or
                      assistant), answer (true on an answer to a question), text (Markdown) }]
+  --segments FILE    write only the chats FILE lists, not every session: a tab-separated
+                     file with the columns file (the path under DIR, ending in .md, its
+                     folder created; a name unsafe on Windows is made safe, : becoming -), title, session (the start of a session id, which
+                     must match one transcript), from and to (UTC times; the turns at or
+                     between them are kept). Rows with the same file are one chat, in row
+                     order, titled by the last row's title. Not with --json.
+  --redact FILE      replace names with [old name]: a tab-separated file with the columns
+                     sha256 (of a name or two-word phrase, lowercased, one space between
+                     the words) and words (1 or 2). The names are not stored or printed.
+  --index-header     each file's header in the form an index builder reads (Source, Created,
+                     Updated and Messages lines); its times are the transcripts' own UTC
+                     times, so not with --tz or --json.
   Exit: as for chatgpt.
 
 usage: leket convert sms <backup.xml> [--out DIR] [--me LABEL] [--name NUMBER=LABEL]...
@@ -752,10 +765,46 @@ async function readIdTsv(path, flag, column, check) {
 
 // --folders: a tab-separated file with a header row naming an "id" and a "folder" column
 export const readFolders = (path) => readIdTsv(path, "--folders", "folder",
-  (f) => (badFolder(f) ? "which isn't a relative folder (no \\ : * ? \" < > |, . or .. parts, no part ending in a dot or space, no Windows reserved name like con, nul, conin$ or conout$, no control characters)" : ""));
+  (f) => (badFolder(f) ? NOT_A_FOLDER : ""));
 
 // --titles: a tab-separated file with a header row naming an "id" and a "title" column
 export const readTitles = (path) => readIdTsv(path, "--titles", "title", (t) => (t ? "" : "which is empty"));
+
+// The tab-separated rows under a header row naming every one of `columns` (any order), each as
+// { row: its line number, [column]: its trimmed cell }; blank lines skipped. Throws, naming the
+// columns the header lacks.
+async function readTsvColumns(path, flag, columns) {
+  const lines = (await readFile(path, "utf8")).replace(/^\uFEFF/, "").split(/\r?\n/);
+  const head = lines.shift().split("\t").map((c) => c.trim());
+  const missing = columns.filter((c) => !head.includes(c));
+  if (missing.length) throw new Error(`${flag} ${path}: its header row has no ${missing.map((c) => `"${c}"`).join(" or ")} column${missing.length > 1 ? "s" : ""} (tab-separated)`);
+  const rows = [];
+  for (const [k, line] of lines.entries()) {
+    if (!line.trim()) continue;
+    const cells = line.split("\t");
+    const row = { row: k + 2 };
+    for (const c of columns) row[c] = (cells[head.indexOf(c)] ?? "").trim();
+    rows.push(row);
+  }
+  return rows;
+}
+
+// --segments: rows of { row, file, title, session, from, to }; planClaudeCodeSegments checks them
+const readSegments = (path) => readTsvColumns(path, "--segments", ["file", "title", "session", "from", "to"]);
+
+const sha256 = (s) => createHash("sha256").update(s, "utf8").digest("hex");
+
+// --redact: → Map of lowercase sha256 → words (1 or 2). A bad row names only its row: the
+// names themselves are never stored, printed or logged, and the file holds only hashes.
+async function readRedact(path) {
+  const hashes = new Map();
+  for (const { row, sha256: hash, words } of await readTsvColumns(path, "--redact", ["sha256", "words"])) {
+    if (!/^[0-9a-fA-F]{64}$/.test(hash)) throw new Error(`--redact ${path}: row ${row} has a sha256 that isn't 64 hex digits`);
+    if (words !== "1" && words !== "2") throw new Error(`--redact ${path}: row ${row} has words ${shown(JSON.stringify(words))}, which isn't 1 or 2`);
+    hashes.set(hash.toLowerCase(), Number(words));
+  }
+  return hashes;
+}
 
 export async function convertChatgpt(paths, { out = ".", user, assistant, tz = "UTC", folders: foldersPath, unlisted = "" } = {}) {
   let files;
@@ -964,16 +1013,32 @@ export async function readClaudeCodeSessions(paths) {
   return sessions;
 }
 
-export async function convertClaudeCode(paths, { out = ".", user, assistant, tz = "UTC", json = false } = {}) {
-  let planned;
+export async function convertClaudeCode(paths, { out = ".", user, assistant, tz = "UTC", json = false, segments, redact, index = false } = {}) {
+  let planned, rows = [];
   try {
-    planned = planClaudeCode(await readClaudeCodeSessions(paths), { user, assistant, timeZone: tz, json });
+    const sessions = await readClaudeCodeSessions(paths);
+    const redaction = redact !== undefined ? { hashes: await readRedact(redact), digest: sha256 } : undefined;
+    const common = { user, assistant, timeZone: tz, index, redaction };
+    if (segments !== undefined) {
+      rows = await readSegments(segments);
+      planned = planClaudeCodeSegments(sessions, rows, common);
+    } else {
+      planned = planClaudeCode(sessions, { ...common, json });
+    }
   } catch (e) {
     process.stderr.write(`leket: ${e.message}; nothing written.\n`);
     return 1;
   }
   if (!(await writeConverted(planned.files, out))) return 1;
   const s = planned.stats;
+  if (segments !== undefined) {
+    process.stderr.write([
+      `leket: ${word(s.chats, "chat")} from ${word(rows.length, "segment")}, ${word(s.turns, "message")}; times in ${tz}.`,
+      s.renamed ? `File names changed to be safe on Windows (a character like : became -): ${s.renamed}.` : "",
+      s.unparsed ? `Lines that aren't JSON, passed over (a session still running can end in a half-written line): ${s.unparsed}.` : "",
+    ].filter(Boolean).join("\n") + "\n");
+    return 0;
+  }
   process.stderr.write([
     `leket: ${s.sessions} sessions, ${s.turns} messages; times in ${tz}.`,
     s.noPrompt ? `Sessions with no prompt typed by a person (scheduled or headless runs), left out: ${s.noPrompt}.` : "",
@@ -990,7 +1055,8 @@ async function convertClaudeCodeMain(args) {
       args, allowPositionals: true,
       options: {
         out: { type: "string" }, user: { type: "string" }, assistant: { type: "string" }, tz: { type: "string" },
-        json: { type: "boolean" }, help: { type: "boolean", short: "h" },
+        json: { type: "boolean" }, segments: { type: "string" }, redact: { type: "string" },
+        "index-header": { type: "boolean" }, help: { type: "boolean", short: "h" },
       },
     });
   } catch (e) {
@@ -1003,7 +1069,13 @@ async function convertClaudeCodeMain(args) {
   if (!positionals.length) { process.stderr.write(`${CONVERT_USAGE}\n`); return 2; }
   const bad = convertOptionError(v, ["user", "assistant"]);
   if (bad) return fail(bad);
-  return convertClaudeCode(positionals, { out: v.out, user: v.user, assistant: v.assistant, tz: v.tz, json: !!v.json });
+  if (v.segments !== undefined && v.json) return fail("--segments writes Markdown chats; it doesn't take --json");
+  if (v["index-header"] && v.tz !== undefined) return fail("--index-header keeps the transcripts' own UTC times; it doesn't take --tz");
+  if (v["index-header"] && v.json) return fail("--index-header writes Markdown; it doesn't take --json");
+  return convertClaudeCode(positionals, {
+    out: v.out, user: v.user, assistant: v.assistant, tz: v.tz, json: !!v.json,
+    segments: v.segments, redact: v.redact, index: !!v["index-header"],
+  });
 }
 
 // An SMS backup, read a chunk at a time (a backup can outgrow one string), into planSms's

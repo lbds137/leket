@@ -6,12 +6,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { minute, plan, render, titleOf, turns } from "../src/convert/claude-code.js";
+import { minute, plan, planSegments, redact, render, renderIndex, titleOf, turns } from "../src/convert/claude-code.js";
 import { readClaudeCodeSessions } from "../bin/leket.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -145,6 +146,7 @@ test("a compaction's summary is recorded as the person's prompt but isn't shown;
     prompt(4, "Thanks"),
   ]);
   assert.deepEqual(shape(s), [["user", "Keep going"], ["assistant", "On it."], ["assistant", "Picking up."], ["user", "Thanks"]]);
+  assert.equal(s.origins, 3); // the summary still counts as a record that says who typed it
   assert.equal(titleOf({ ...run([{ ...prompt(0, "Summary first"), isCompactSummary: true }, prompt(1, "Real start")]), title: "" }), "Real start");
   const last = run([prompt(0, "Go"), reply(1, text("Done.")), { ...prompt(2, "Summary last"), isCompactSummary: true }]);
   assert.deepEqual(shape(last), [["user", "Go"], ["assistant", "Done."]]);
@@ -295,4 +297,193 @@ test("a .JSONL transcript in a folder is read, and named by its file without the
   writeFileSync(join(dir, "sess-0001.JSONL"), "");
   const [s] = await readClaudeCodeSessions([dir]);
   assert.equal(s.id, "sess-0001");
+});
+
+// --segments, --redact and --index-header. Names below are invented; the redaction file holds
+// only their hashes, as a real one would.
+const digest = (s) => createHash("sha256").update(s, "utf8").digest("hex");
+const hashesOf = (...names) => new Map(names.map((n) => [digest(n.toLowerCase()), n.split(" ").length]));
+
+test("redact: a listed name becomes [old name] in any case, a two-word name matches across a line break, a comma is no gap", () => {
+  const h = hashesOf("Zorblat", "Quimby Fenn", "Éléonore");
+  assert.equal(redact("Zorblat met Quimby\nFenn and ÉLÉONORE.", h, digest), "[old name] met [old name] and [old name].");
+  assert.equal(redact("zORBLAT", h, digest), "[old name]");
+  // no gap of whitespace, so "Quimby" alone is not listed and stays
+  assert.equal(redact("Quimby, Fenn", h, digest), "Quimby, Fenn");
+  // a hyphen joins a pair; a decomposed accent (e + U+0301) stays in its word and is hashed as NFC
+  assert.equal(redact("Quimby-Fenn", h, digest), "[old name]");
+  const decomposed = `${String.fromCharCode(0x45, 0x301)}le${String.fromCharCode(0x301)}onore`;
+  assert.equal(redact(`hi ${decomposed}!`, h, digest), "hi [old name]!");
+  assert.equal(redact("nothing to see here", h, digest), "nothing to see here");
+});
+
+test("redact: a pair takes precedence over its first word alone; overlapping matches merge into one", () => {
+  // "Quimby" is listed by itself as well: in "Quimby Fenn" the pair wins, one replacement
+  assert.equal(redact("Quimby Fenn and Quimby", hashesOf("Quimby", "Quimby Fenn"), digest), "[old name] and [old name]");
+  // three listed words in a row: the second pair overlaps the first; nothing of either shows
+  // (the ported original dropped the second match and left "Fenn")
+  assert.equal(redact("Zorblat Quimby Fenn", hashesOf("Zorblat Quimby", "Quimby Fenn"), digest), "[old name]");
+  // adjacent but not overlapping: two replacements
+  assert.equal(redact("Zorblat Quimby Fenn", hashesOf("Zorblat Quimby", "Fenn"), digest), "[old name] [old name]");
+});
+
+const sessAt = (id, records) => ({ ...run(records), id, source: `${id}.jsonl` });
+const SEG_A = sessAt("aaaa1111-0001", [prompt(0, "A zero"), reply(1, text("A one")), prompt(2, "A two"), reply(3, text("A three"))]);
+const SEG_B = sessAt("bbbb2222-0001", [prompt(0, "B zero"), reply(1, text("B one"))]);
+const row = (n, file, session, from, to, title = "T") => ({ row: n, file, title, session, from, to });
+
+test("segments: rows of one file are one chat in row order, its title the last row's; bounds are inclusive", () => {
+  const p = planSegments([SEG_A, SEG_B], [
+    row(2, "topic/x.md", "aaaa", at(1), at(2), "First"),
+    row(3, "y.md", "bbbb", at(0), at(9), "Other"),
+    row(4, "topic/x.md", "bbbb", at(1), at(1), "Last"),
+  ]);
+  assert.deepEqual(p.files.map((f) => [f.folder, f.name]), [["topic", "x.md"], ["", "y.md"]]);
+  const x = p.files[0].text;
+  assert.match(x, /^# Last\n/);
+  const order = ["A one", "A two", "B one"].map((t) => x.indexOf(t));
+  assert.ok(order.every((i) => i > 0) && order[0] < order[1] && order[1] < order[2], x);
+  assert.doesNotMatch(x, /A zero|A three|B zero/);
+  assert.equal(p.stats.chats, 2);
+  // row 2 keeps 2 turns, row 3 keeps 2, row 4 keeps 1
+  assert.equal(p.stats.turns, 5);
+});
+
+test("segments: a prefix matching no transcript or two, a stretch with no turns, and a bad file name each fail naming the row", () => {
+  const twin = sessAt("aaaa9999-0002", [prompt(0, "Twin")]);
+  assert.throws(() => planSegments([SEG_A], [row(2, "x.md", "zzzz", at(0), at(9))]), { message: 'row 2: session "zzzz" matches 0 transcripts' });
+  assert.throws(() => planSegments([SEG_A, twin], [row(2, "x.md", "aaaa", at(0), at(9))]), { message: 'row 2: session "aaaa" matches 2 transcripts' });
+  assert.throws(() => planSegments([SEG_B], [row(2, "x.md", "bbbb", at(50), at(60))]), {
+    message: `row 2 (x.md): no turns in session bbbb from ${at(50)} to ${at(60)}`,
+  });
+  for (const file of ["../x.md", "x", "/abs.md", "a//b.md", ".md", "con/x.md"]) {
+    assert.throws(() => planSegments([SEG_B], [row(2, file, "bbbb", at(0), at(9))]), /row 2 has file/, file);
+  }
+  const same = /would be written as the same file/;
+  assert.throws(() => planSegments([SEG_B], [row(2, "X.md", "bbbb", at(0), at(9)), row(3, "x.md", "bbbb", at(0), at(9))]), same);
+  assert.throws(() => planSegments([SEG_B], [row(2, "t/a: b.md", "bbbb", at(0), at(9)), row(3, "t/a? b.md", "bbbb", at(0), at(9))]), same);
+});
+
+test("segments: a file name unsafe on Windows is made safe as titles are, and counted", () => {
+  const p = planSegments([SEG_B], [row(2, "t/a: b.md", "bbbb", at(0), at(9)), row(3, "a/con.md", "bbbb", at(0), at(9)), row(4, "t/a: b.md", "bbbb", at(0), at(9))]);
+  assert.deepEqual(p.files.map((f) => [f.folder, f.name]), [["t", "a- b.md"], ["a", "con-.md"]]);
+  assert.equal(p.stats.renamed, 2);
+  assert.equal(planSegments([SEG_B], [row(2, "plain.md", "bbbb", at(0), at(9))]).stats.renamed, 0);
+});
+
+test("segments: a chat from two sessions names both in code, joined by commas; one session keeps the singular", () => {
+  const p = planSegments([SEG_A, SEG_B], [row(2, "both.md", "aaaa", at(0), at(9)), row(3, "both.md", "bbbb", at(0), at(9))], { index: true });
+  assert.match(p.files[0].text, /^Source: Claude Code sessions `aaaa1111-0001`, `bbbb2222-0001`, from `aaaa1111-0001\.jsonl`, `bbbb2222-0001\.jsonl`\n/m);
+  const one = planSegments([SEG_A, SEG_B], [row(2, "one.md", "aaaa", at(0), at(9))]);
+  assert.match(one.files[0].text, /Claude Code session `aaaa1111-0001`, /);
+});
+
+test("index-header: the exact header and turn blocks an index builder reads", () => {
+  const s = sessAt("aaaa1111-0001", [prompt(0, "Is it *on*?"), reply(1, text("It is."))]);
+  assert.equal(renderIndex(s), [
+    "# Is it \\*on\\*?",
+    "",
+    "Source: Claude Code session `aaaa1111-0001`, from `aaaa1111-0001.jsonl`",
+    "Created: 2024-03-05T14:00:00.000Z",
+    "Updated: 2024-03-05T14:01:00.000Z",
+    "Messages: 2",
+    "",
+    "### User · 2024-03-05T14:00:00.000Z",
+    "Is it *on*?",
+    "",
+    "### Claude · 2024-03-05T14:01:00.000Z",
+    "It is.",
+    "",
+  ].join("\n"));
+});
+
+test("redact: names in the turns and the title are replaced before the file is named, rendered or written as JSON", () => {
+  const redaction = { hashes: hashesOf("Zorblat"), digest };
+  const s = { ...sessAt("aaaa1111-0001", [prompt(0, "Zorblat's plan")]), title: "Zorblat notes" };
+  const p = plan([s], { timeZone: "UTC", redaction });
+  assert.equal(p.files[0].name, "2024-03-05 [old name] notes.md");
+  assert.doesNotMatch(p.files[0].text, /Zorblat/);
+  assert.match(p.files[0].text, /\[old name\]'s plan/);
+  const j = plan([s], { json: true, redaction });
+  assert.doesNotMatch(j.files[0].text, /Zorblat/);
+});
+
+const in2 = (records) => records.map((r) => ({ ...r, sessionId: "sess-0002-bbbb" }));
+const seg = (...lines) => `${lines.join("\n")}\n`;
+
+test("CLI: --segments writes the listed chats under their folders with names redacted; unlisted sessions are not written", () => {
+  const d = tmp(), src = join(d, "project"), out = join(d, "out");
+  mkdirSync(src);
+  writeFileSync(join(src, "sess-0001-aaaa.jsonl"), jsonl([prompt(0, "Zorblat wants a list"), reply(1, text("Here it is.")), prompt(2, "Left out")]));
+  writeFileSync(join(src, "sess-0002-bbbb.jsonl"), jsonl(in2([prompt(0, "Quimby\nFenn joins too"), reply(1, text("Welcome."))])));
+  writeFileSync(join(src, "sess-0003-cccc.jsonl"), jsonl([{ ...prompt(0, "Unlisted"), sessionId: "sess-0003-cccc" }]));
+  const segPath = join(d, "segments.tsv"), redPath = join(d, "redact.tsv");
+  writeFileSync(segPath, seg(
+    "file\ttitle\tsession\tfrom\tto",
+    `topic/chat one.md\tChat with Zorblat\tsess-0001\t${at(0)}\t${at(1)}`,
+    `two.md\tQuimby Fenn talks\tsess-0002\t${at(0)}\t${at(9)}`,
+  ));
+  writeFileSync(redPath, seg("sha256\twords", `${digest("zorblat")}\t1`, `${digest("quimby fenn")}\t2`));
+  const r = leket(["convert", "claude-code", src, "--out", out, "--segments", segPath, "--redact", redPath]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(readdirSync(out).sort(), ["topic", "two.md"]);
+  assert.deepEqual(readdirSync(join(out, "topic")), ["chat one.md"]);
+  const one = readFileSync(join(out, "topic", "chat one.md"), "utf8");
+  // a heading escapes its brackets, as every title does; the body's [old name] is plain text
+  assert.match(one, /^# Chat with \\\[old name\\\]\n/);
+  assert.match(one, /\[old name\] wants a list\n/);
+  assert.match(one, /Here it is\./);
+  assert.doesNotMatch(one, /Left out|Zorblat/);
+  const two = readFileSync(join(out, "two.md"), "utf8");
+  assert.match(two, /^# \\\[old name\\\] talks\n/);
+  assert.match(two, /\[old name\] joins too/);
+  assert.doesNotMatch(two, /Quimby|Fenn/);
+  assert.match(r.stderr, /leket: 2 chats from 2 segments, 4 messages;/);
+});
+
+test("CLI: a segment that fails writes nothing and exits 1; a bad redaction row or a missing column does too", () => {
+  const d = tmp(), src = join(d, "project"), out = join(d, "out");
+  mkdirSync(src);
+  writeFileSync(join(src, "sess-0001-aaaa.jsonl"), jsonl([prompt(0, "Hi"), reply(1, text("Hello."))]));
+  const good = join(d, "good.tsv"), noSession = join(d, "nosession.tsv"), noCol = join(d, "nocol.tsv"), badRed = join(d, "red.tsv");
+  writeFileSync(good, seg("file\ttitle\tsession\tfrom\tto", `ok.md\tOK\tsess-0001\t${at(0)}\t${at(1)}`));
+  writeFileSync(noSession, seg("file\ttitle\tsession\tfrom\tto", `ok.md\tOK\tsess-0001\t${at(0)}\t${at(1)}`, `bad.md\tBad\tsess-9999\t${at(0)}\t${at(1)}`));
+  writeFileSync(noCol, seg("file\ttitle\tfrom\tto", `ok.md\tOK\t${at(0)}\t${at(1)}`));
+  writeFileSync(badRed, seg("sha256\twords", `${digest("zorblat")}\t3`));
+  const fail = leket(["convert", "claude-code", src, "--out", out, "--segments", noSession]);
+  assert.equal(fail.status, 1);
+  assert.match(fail.stderr, /row 3: session "sess-9999" matches 0 transcripts; nothing written/);
+  assert.equal(existsSync(out), false);
+  const col = leket(["convert", "claude-code", src, "--out", out, "--segments", noCol]);
+  assert.equal(col.status, 1);
+  assert.match(col.stderr, /"session"/);
+  const red = leket(["convert", "claude-code", src, "--out", out, "--segments", good, "--redact", badRed]);
+  assert.equal(red.status, 1);
+  assert.match(red.stderr, /row 2 has words "3", which isn't 1 or 2/);
+  assert.equal(existsSync(out), false);
+});
+
+test("CLI: --segments with --json, --index-header with --tz or --json are usage errors (exit 2)", () => {
+  const d = tmp(), src = join(d, "project");
+  mkdirSync(src);
+  writeFileSync(join(src, "sess-0001-aaaa.jsonl"), jsonl([prompt(0, "Hi")]));
+  const segPath = join(d, "s.tsv");
+  writeFileSync(segPath, seg("file\ttitle\tsession\tfrom\tto", `a.md\tA\tsess-0001\t${at(0)}\t${at(1)}`));
+  assert.equal(leket(["convert", "claude-code", src, "--segments", segPath, "--json", "--out", d]).status, 2);
+  assert.equal(leket(["convert", "claude-code", src, "--index-header", "--tz", "Europe/Paris", "--out", d]).status, 2);
+  assert.equal(leket(["convert", "claude-code", src, "--index-header", "--json", "--out", d]).status, 2);
+});
+
+test("CLI: --index-header writes the index header, and the plain form is unchanged without it", () => {
+  const d = tmp(), src = join(d, "project"), out = join(d, "out");
+  mkdirSync(src);
+  writeFileSync(join(src, "sess-0001-aaaa.jsonl"), jsonl([prompt(0, "Hello there"), reply(1, text("Hi."))]));
+  const r = leket(["convert", "claude-code", src, "--out", out, "--index-header"]);
+  assert.equal(r.status, 0, r.stderr);
+  const t = readFileSync(join(out, "2024-03-05 Hello there.md"), "utf8");
+  assert.match(t, /\nSource: Claude Code session `sess-0001-aaaa`, from `/);
+  assert.match(t, /\nCreated: 2024-03-05T14:00:00\.000Z\nUpdated: 2024-03-05T14:01:00\.000Z\nMessages: 2\n/);
+  const plain = leket(["convert", "claude-code", src, "--out", join(d, "plain")]);
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.match(readFileSync(join(d, "plain", "2024-03-05 Hello there.md"), "utf8"), /^# Hello there\n\nClaude Code session `sess-0001-aaaa`, 2024-03-05 14:00 to/);
 });
