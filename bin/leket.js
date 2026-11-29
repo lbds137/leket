@@ -141,7 +141,10 @@ usage: leket convert gemini <takeout>... [--out DIR] [--user LABEL] [--assistant
   --site DIR         a folder of <chat id>.txt files, each one chat as gemini.google.com
                      returns it (its hNvQHb batchexecute answer): turns Takeout left out
                      are added, marked as read from the site, and so are chats Takeout
-                     has none of; a chat keeps the file name its Takeout rows give it
+                     has none of; a chat keeps the file name its Takeout prompts give it
+                     (one named from the site can trade names with another named so),
+                     and a linked conversation Takeout has no prompt of leaves
+                     other-activity.md for a chat file once the site gives it one
   --full-exports FILE  a tab-separated file whose header names an id and a file column,
                      the file (relative to FILE's folder) that chat's AI Chat Exporter
                      export: a "Full export:" line in that chat's header links it
@@ -810,7 +813,12 @@ export async function readSiteCopies(dir) {
   for (const name of entries.filter((d) => d.isFile() && /\.txt$/i.test(d.name)).map((d) => d.name).sort()) {
     const id = name.slice(0, -4);
     if (!/^[0-9a-f]+$/.test(id)) throw new Error(`--site ${dir}: ${shown(name)} isn't named for a chat id (the hex part of gemini.google.com/app/<id>, then .txt)`);
-    copies.push({ label: `--site ${join(dir, name)}`, id, text: await readFile(join(dir, name), "utf8") });
+    const path = join(dir, name), { size } = await stat(path);
+    // a byte cap (the limit is on the decoded text, which a file this size may exceed)
+    if (size > MAX_STRING_LENGTH) throw new Error(`--site ${path}: ${Math.round(size / 1048576)} MB, more than Leket reads as one text`);
+    let text;
+    try { text = await readFile(path, "utf8"); } catch (e) { throw new Error(`--site ${path}: ${e.message}`); }
+    copies.push({ label: `--site ${path}`, id, text });
   }
   return copies;
 }
