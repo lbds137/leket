@@ -69,8 +69,9 @@
     return t.trim();
   };
 
-  const nameOf = (raw) => {
-    const t = cleanTitle(raw) || "messenger";
+  // the file-name stem of a title already resolved (threadTitle), so it is not cleaned again
+  const nameOf = (title) => {
+    const t = String(title ?? "").trim() || "messenger";
     return [...t.replace(/[^\p{L}\p{N}._-]+/gu, "_")].slice(0, 50).join("") || "messenger";
   };
 
@@ -84,8 +85,13 @@
   const MOVED_TEXT = "This tab moved to another conversation. Go back to the conversation this panel was opened on, or close this panel.";
   const movedAway = () => pathOf() !== launchPath;
 
+  // Facebook sometimes shows its own generic tab title instead of the conversation's.
+  const GENERIC_TITLE = /^(messenger|facebook)( \| (messenger|facebook))?$/i;
+  const specific = (t) => (t && !GENERIC_TITLE.test(t) ? t : null);
+
   const heading = document.createElement("div");
-  heading.textContent = `Leket: ${nameOf(launchTitle)}`;
+  // nothing is collected yet, so only a specific launch title names the panel
+  heading.textContent = `Leket: ${nameOf(specific(cleanTitle(launchTitle)))}`;
   heading.style.cssText = "font-weight:bold;margin-bottom:4px";
   panel.appendChild(heading);
 
@@ -118,6 +124,23 @@
     return ids.size > 2;
   };
 
+  // The conversation's title. A generic launch title falls back to the tab title read again,
+  // which only counts while the tab is still on this thread, then to the one other person who
+  // wrote in it (collected rows only, so always this thread's). The tab title goes first: a
+  // group where one person has written so far must not be named after that person.
+  const threadTitle = () => {
+    const atLaunch = specific(cleanTitle(launchTitle));
+    if (atLaunch) return atLaunch;
+    const now = movedAway() ? null : specific(cleanTitle(document.title));
+    if (now) return now;
+    const others = new Set();
+    for (const { msg } of seen.values()) {
+      const name = msg.outgoing === false && typeof msg.sender === "string" ? msg.sender.trim() : "";
+      if (name) others.add(name);
+    }
+    return others.size === 1 ? [...others][0] : "";
+  };
+
   const GROUP_WARN_TEXT = "This looks like a group conversation; groups aren't checked yet.";
 
   const setStatus = (text, withGroup = true) => {
@@ -139,7 +162,7 @@
   const LARGE_NOTE = " — large save: keep this tab and the export tab open until it finishes";
 
   const renderCounts = () => {
-    heading.textContent = `Leket: ${nameOf(launchTitle)}`;
+    heading.textContent = `Leket: ${nameOf(threadTitle())}`;
     const mb = (totalBytes / 1048576).toFixed(1);
     const large = totalBytes > LARGE_BYTES ? LARGE_NOTE : "";
     countsLine.textContent = `${seen.size} messages, oldest ${oldestDay()}, photos ${totalPhotos}, videos ${totalVideos}, ${mb} MB${large}`;
@@ -1008,8 +1031,8 @@
       const sendersObj = {};
       for (const [sid, sname] of senders) sendersObj[sid] = sname;
 
-      const rawTitle = cleanTitle(launchTitle);
-      const name = nameOf(launchTitle);
+      const rawTitle = threadTitle();
+      const name = nameOf(rawTitle);
       const file = `messenger-${name}-${threadId}.json`;
       let tz = "UTC";
       try {

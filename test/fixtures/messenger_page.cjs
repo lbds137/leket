@@ -1,6 +1,6 @@
 // Runs src/modules/messenger/read.js and src/modules/messenger/collector.js against a
 // synthetic Messenger page in node:vm and prints the resulting state as JSON on stdout.
-// Usage: node test/fixtures/messenger_page.cjs <scenario> [tabTitle]
+// Usage: node test/fixtures/messenger_page.cjs <scenario> [tabTitle] [tabTitleAfterStart]
 // Synthetic data only: Ada Example, Bo Example, Cy Example.
 const fs = require("fs");
 const path = require("path");
@@ -8,6 +8,7 @@ const vm = require("vm");
 
 const scenario = process.argv[2] || "full";
 const customTitle = process.argv[3];
+const lateTitle = process.argv[4];
 
 const THREAD_ID = "789012345";
 const pathname = scenario === "off-thread" ? "/t/abc" : `/e2ee/t/${THREAD_ID}`;
@@ -1117,6 +1118,8 @@ const isSweepTerminal = (s) =>
   const saveBtn = findButton("Save");
   const closeBtn = findButton("Close");
   startBtn.click();
+  // the tab's own title changing after the panel opened (Facebook fixing a generic title)
+  if (lateTitle !== undefined) document.title = lateTitle;
 
   let statusAfterStop = null;
   let scrollStepsAfterSave = 0;
@@ -1368,6 +1371,7 @@ const isSweepTerminal = (s) =>
     blobSlices: collectorBlobSlices,
     nonPanelClicks,
     saveElapsedMs,
+    heading: getPanelDivs()[0].textContent,
     fiberReads,
     textWalks,
     rowVisits: Object.fromEntries(rowSpecs.map((r) => [r.id, r.visits])),
