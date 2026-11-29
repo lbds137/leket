@@ -55,7 +55,7 @@ const SITE_ONLY_PROMPT = "*(no text in this prompt)*";
 const SAME_TURN_SECS = 5;
 
 // One site copy (the text gemini.google.com returns for chat `id`) → the turns in it that no
-// row in `rows` of the same chat covers, shaped like Takeout rows: the prompt in the title,
+// prompt row in `rows` of the same chat covers, shaped like Takeout rows: the prompt in the title,
 // the reply drafts (Markdown, as the site sends them) under `site`. Throws when the text
 // isn't a site copy.
 export function siteTurns(id, text, rows) {
@@ -65,13 +65,31 @@ export function siteTurns(id, text, rows) {
   let turns;
   try { turns = JSON.parse(JSON.parse(line)[0][2])[0]; } catch (e) { throw bad(e.message); }
   if (!Array.isArray(turns)) throw bad("no list of turns");
-  const have = rows.filter((e) => convId(e) === id).map(secs);
-  const out = [];
-  for (const turn of turns) {
+  // Takeout's prompt rows of this chat; each covers at most one site turn, the nearest
+  // (a Canvas or feedback row near a turn is no evidence Takeout has that turn)
+  const have = rows.filter((e) => convId(e) === id && isPrompt(e)).map(secs);
+  const used = new Set();
+  const timed = turns.map((turn, k) => {
     const at = list(turn)[4];
-    if (!Array.isArray(at) || typeof at[0] !== "number") throw bad("a turn has no time");
-    const ms = Math.floor(at[0] * 1000 + (typeof at[1] === "number" ? at[1] : 0) / 1e6);
-    if (have.some((h) => Math.abs(ms / 1000 - h) < SAME_TURN_SECS)) continue;
+    const ms = Array.isArray(at) ? Math.floor(at[0] * 1000 + (typeof at[1] === "number" ? at[1] : 0) / 1e6) : NaN;
+    if (!Number.isFinite(ms) || Number.isNaN(new Date(ms).getTime())) throw bad(`turn ${k + 1} has no time`);
+    return { turn, ms };
+  }).sort((a, b) => a.ms - b.ms);
+  // the closest pairs first, so a farther turn never takes the row a nearer one matches
+  const pairs = [];
+  for (const [i, { ms }] of timed.entries()) {
+    for (const [k, h] of have.entries()) {
+      const d = Math.abs(ms / 1000 - h);
+      if (d < SAME_TURN_SECS) pairs.push({ i, k, d });
+    }
+  }
+  const covered = new Set();
+  for (const { i, k } of pairs.sort((a, b) => a.d - b.d || a.i - b.i)) {
+    if (!covered.has(i) && !used.has(k)) { covered.add(i); used.add(k); }
+  }
+  const out = [];
+  for (const [i, { turn, ms }] of timed.entries()) {
+    if (covered.has(i)) continue;
     const prompt = str(list(list(turn[2])[0])[0]) || SITE_ONLY_PROMPT;
     const drafts = list(list(turn[3])[0]).map((c) => str(list(list(c)[1])[0])).filter(Boolean);
     out.push({
@@ -82,6 +100,8 @@ export function siteTurns(id, text, rows) {
   return out;
 }
 
+// a row is the same row when its chat, time and title match
+const rowKey = (e) => JSON.stringify([convId(e), e.time, e.title]);
 const bySecs = (a, b) => secs(a) - secs(b) || (a.time < b.time ? -1 : a.time > b.time ? 1 : 0);
 
 // Snapshots in the order given ([{ label, rows }]) and site copies ([{ label, id, text }]) →
@@ -96,7 +116,7 @@ export function collect(snapshots, sites = []) {
     for (const e of list(s.rows)) {
       if (!isRow(e)) continue;
       if (!isGemini(e)) { other++; continue; }
-      const key = JSON.stringify([e.time, e.title]);
+      const key = rowKey(e);
       if (!seen.has(key)) seen.set(key, e);
     }
   }
@@ -106,7 +126,7 @@ export function collect(snapshots, sites = []) {
     let found;
     try { found = siteTurns(s.id, s.text, takeout); } catch (e) { throw new Error(`${s.label} ${e.message}`); }
     for (const e of found) {
-      const key = JSON.stringify([e.time, e.title]);
+      const key = rowKey(e);
       if (!seen.has(key)) { seen.set(key, e); added++; }
     }
   }
@@ -148,10 +168,20 @@ export function slug(e) {
 // file name and its stored one match on this (Python's \W, as the original compared them)
 export const stemKey = (name) => name.replace(/\.[^.]*$/, "").replace(/[^\p{L}\p{N}_]/gu, "_");
 
-// real file names ([name]) → Map of stemKey → the first name with that key
+// real file names ([name]) → Map of stemKey → the one name with that key. A key two
+// different names share is left out (which of them a stored file is can't be told), and
+// counted in the Map's `ambiguous` property.
 export function fileNames(names) {
+  const all = new Map();
+  for (const n of names) {
+    if (typeof n !== "string" || !n) continue;
+    const k = stemKey(n);
+    if (!all.has(k)) all.set(k, new Set());
+    all.get(k).add(n);
+  }
   const m = new Map();
-  for (const n of names) if (typeof n === "string" && n && !m.has(stemKey(n))) m.set(stemKey(n), n);
+  m.ambiguous = 0;
+  for (const [k, set] of all) if (set.size === 1) m.set(k, [...set][0]); else m.ambiguous++;
   return m;
 }
 
@@ -198,7 +228,7 @@ function renderRow(e, { md, user, assistant, timeZone, canvas, inChat, files, fu
   const label = (i) => `### ${i ? `${assistant} (draft ${i + 1})` : assistant} · ${t}`;
   for (const [i, h] of replies(e).entries()) {
     out.push("", label(i));
-    if (gutted(h)) out.push(`*(Takeout removed text from this reply; ${full ? "the full export in the header has it" : "gemini.google.com may still have it"})*`, "");
+    if (gutted(h)) out.push(`*(Takeout removed text from this reply; ${full ? "see the full export in the header" : "gemini.google.com may still have it"})*`, "");
     out.push(md.get(h));
   }
   for (const [i, text] of list(e.site).entries()) out.push("", label(i), text);
@@ -272,11 +302,12 @@ export function plan({ rows, other: otherProducts = 0, siteTurns: siteAdded = 0 
   const files = [], taken = new Set(canvasFiles.map((f) => `${f.folder}/${f.name}`.toLowerCase()));
   let prompts = 0, cut = 0, cutChats = 0, cutNoFull = 0, siteOnly = 0, fullLinked = 0;
   // a chat is named from its Takeout rows, so turns added from the site later never rename
-  // its file; chats only the site has are named last, so they never take a Takeout chat's name
+  // its file; chats whose name comes from the site (Takeout has no prompt of theirs) are
+  // named last, so they never take the name of a chat Takeout has
   const order = [...convs].map(([cid, es]) => {
-    const takeout = es.filter((e) => !e.site);
-    return { cid, es, first: takeout.find(isPrompt) || es.find(isPrompt), from: takeout[0] || es[0], onlySite: !takeout.length };
-  }).sort((a, b) => a.onlySite - b.onlySite || secs(a.first) - secs(b.first) || (a.cid < b.cid ? -1 : 1));
+    const takeout = es.filter((e) => !e.site), named = takeout.find(isPrompt);
+    return { cid, es, first: named || es.find(isPrompt), from: takeout[0] || es[0], siteNamed: !named, onlySite: !takeout.length };
+  }).sort((a, b) => a.siteNamed - b.siteNamed || secs(a.first) - secs(b.first) || (a.cid < b.cid ? -1 : 1));
   for (const { cid, es, first, from, onlySite } of order) {
     const folder = Object.hasOwn(folders, cid) ? folders[cid] : unlisted;
     const base = `${day(from)} ${safeTitle(slug(first))}`;

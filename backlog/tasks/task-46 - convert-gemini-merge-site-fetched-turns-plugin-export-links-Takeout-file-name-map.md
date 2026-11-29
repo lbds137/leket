@@ -6,7 +6,7 @@ title: >-
 status: Done
 assignee: []
 created_date: '2026-11-28T03:57:00Z'
-updated_date: '2026-11-29T08:56:00Z'
+updated_date: '2026-11-29T09:01:00Z'
 labels: []
 dependencies: []
 priority: medium
@@ -23,4 +23,6 @@ Gaps found when comparing convert gemini with an older private converter on a re
 
 <!-- SECTION:NOTES:BEGIN -->
 Shipped in 0.18.9: --site (site copies merged; turns within 5 s of a Takeout row of that chat count as covered; marked per turn under the prompt heading; Takeout rows name the file, site-only chats named last), --full-exports (id/file TSV, link from the header, missing file = error), --files (name column; real name shown beside the stored one, matched on stemKey). Real Takeout: 25 turns added (19 across 12 chats + 4 whole chats of 6), 14 full exports linked, 9 attachment lines renamed. Minors ruled out: millisecond times (every converter prints one second-precision stamp from common.js; the raw times stay in the Takeout), collision suffix (Leket names by the chat id prefix on purpose, not the original scheme).
+
+Council review (OpenAI) round 1 applied: site turns match only Takeout prompt rows, each at most once, closest pairs first; row key includes the chat id; non-finite turn times are an error; --site passes over folders; --full-exports targets must be files; --files stems shared by two names are left as stored and counted. Real-data numbers unchanged. Carried low: a --full-exports file on another Windows drive gives an absolute, broken link (CLI runs on Linux).
 <!-- SECTION:NOTES:END -->
