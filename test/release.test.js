@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { FOLDER, ROOT, closure, manifestFiles, references, releaseFiles, version, writeZip } from "../tools/release.js";
@@ -49,6 +49,20 @@ fetch("https://example.com/src/x.js");`;
   assert.deepEqual(references("src/modules/x/m.js", js),
     ["src/modules/x/a.js", "src/modules/lib/c.js", "src/modules/x/side.js", "src/modules/x/lazy.js",
       "src/modules/x/y.js", "src/modules/x/page.html"]);
+});
+
+test("a relative OUT_DIR works, and two builds of one tree are byte for byte the same", () => {
+  const dir = scratch();
+  const run = () => execFileSync(process.execPath, [join(ROOT, "tools", "release.js"), "out"], { cwd: dir, encoding: "utf8" }).trim();
+  const first = run();
+  assert.equal(first, join(dir, "out", `leket-${version()}.zip`));
+  const bytes = readFileSync(first);
+  assert.ok(run() === first && readFileSync(first).equals(bytes), "a rebuild matches");
+});
+
+test("references: a root path with a leading slash, and image or font types", () => {
+  assert.deepEqual(references("src/bg.js", `chrome.runtime.getURL("/src/modules/x/page.html"); const f = "icons/a.webp";`),
+    ["src/modules/x/page.html", "icons/a.webp"]);
 });
 
 test("references: .mjs modules, data-src and stylesheets", () => {

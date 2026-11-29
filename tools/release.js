@@ -21,13 +21,15 @@
 //   node tools/release.js OUT_DIR    writes OUT_DIR/leket-<version>.zip (via `zip`, deflated)
 //                                     and prints its path
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, utimesSync } from "node:fs";
 import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // a folder name, not a version: see the header
 export const FOLDER = "leket";
+// every entry's time in the zip: any fixed time will do, so builds are reproducible
+const STAMP = new Date(Date.UTC(2020, 0, 1));
 
 // manifest keys that name no file; any other key not read below throws
 const NO_FILES = new Set(["manifest_version", "name", "short_name", "version", "version_name", "description",
@@ -87,7 +89,8 @@ export function references(path, text) {
     for (const m of text.matchAll(/url\(\s*["']?([^"')\s]+)["']?\s*\)/g)) rel(m[1]);
   }
   if (SCRIPT.test(path) || path.endsWith(".html")) {
-    for (const m of text.matchAll(/["'`]((?:src|icons)\/[\w./-]+\.(?:js|mjs|html|css|png|svg|json))["'`?#]/g)) refs.push(m[1]);
+    // with or without a leading "/" (Chrome takes both for getURL and executeScript files)
+    for (const m of text.matchAll(/["'`]\/?((?:src|icons)\/[\w./-]+\.(?:js|mjs|html|css|json|png|svg|gif|jpe?g|webp|ico|woff2?|ttf|otf))["'`?#]/g)) refs.push(m[1]);
   }
   return refs;
 }
@@ -143,14 +146,18 @@ export function version(root = ROOT) {
 // OUT_DIR/leket-<version>.zip holding FOLDER/<each release file>; returns its path. An
 // earlier zip of the same name is replaced only once the new one is written
 export function writeZip(outDir, root = ROOT) {
+  // absolute: zip runs with the stage as its cwd, where a relative OUT_DIR means nothing
+  outDir = resolve(outDir);
   const files = releaseFiles(root);
-  const zip = resolve(outDir, `leket-${version(root)}.zip`);
+  const zip = join(outDir, `leket-${version(root)}.zip`);
   mkdirSync(outDir, { recursive: true });
   const stage = mkdtempSync(join(outDir, ".stage-"));
   try {
     for (const f of files) {
       mkdirSync(dirname(join(stage, FOLDER, f)), { recursive: true });
       copyFileSync(join(root, f), join(stage, FOLDER, f));
+      // one fixed time on every entry, so two builds of a commit are byte for byte the same
+      utimesSync(join(stage, FOLDER, f), STAMP, STAMP);
     }
     // -X: no extra attributes (uid/gid, times beyond the DOS stamp); -D: no folder entries
     execFileSync("zip", ["-qrXD", join(stage, "out.zip"), FOLDER], { cwd: stage, stdio: ["ignore", "ignore", "inherit"] });
