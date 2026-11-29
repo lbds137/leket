@@ -296,6 +296,7 @@ function matchesSelector(el, sel) {
   return false;
 }
 
+const isE2ee = ["e2ee-cipher", "e2ee-cipher-noack", "e2ee-cipher-admin-timed", "e2ee-cipher-admin-hostless"].includes(scenario);
 const TOTAL_ROWS = scenario === "short" ? 5 : scenario === "pin" ? 0 : 60;
 const rowSpecs = [];
 
@@ -309,12 +310,22 @@ for (let i = 0; i < TOTAL_ROWS; i++) {
     senderName = "Cy Example";
     outgoing = false;
   }
+  // e2ee-cipher: row 18 is an admin notice, shaped as seen live (11-29): a sender id of its
+  // own, no time and no sender name. Each -admin-* variant keeps one of its two marks:
+  // -admin-timed has a time (its { cta, message } layout is the only mark), -admin-hostless
+  // draws its text through a direct text component (no time and no name are the only marks).
+  const isAdminRow = isE2ee && i === 18;
+  if (isAdminRow) {
+    senderIdNum = 1;
+    senderName = null;
+    outgoing = false;
+  }
 
   let id = `msg-${String(i + 1).padStart(3, "0")}`;
   if (i === 42) id = "MsgCollide";
   if (i === 43) id = "msgcollide";
 
-  const ts = i === 43 ? baseMs + 42 * 60000 : baseMs + i * 60000;
+  const ts = isAdminRow && scenario !== "e2ee-cipher-admin-timed" ? null : i === 43 ? baseMs + 42 * 60000 : baseMs + i * 60000;
   let bits = 1; // text
   let text = `synthetic message ${i + 1}`;
   let isUnsent = false;
@@ -388,7 +399,7 @@ function buildRowDom(spec) {
 
   const message = {
     messageId: spec.id,
-    timestampMs: msPair(spec.ts),
+    timestampMs: spec.ts === null ? undefined : msPair(spec.ts),
     senderId: [0, spec.senderIdNum],
     text: spec.text || undefined,
     isUnsent: spec.isUnsent,
@@ -411,12 +422,12 @@ function buildRowDom(spec) {
   // 50's host is two same-props fibers; row 52's body is past the host walk's limit; row
   // 54's direct text component is past the row walk's limit.
   let renderedText;
-  if ((scenario === "e2ee-cipher" || scenario === "e2ee-cipher-noack") && spec.text) {
+  if (isE2ee && spec.text) {
     message.text = spec.index === 24 && spec.mountCount >= 2 ? undefined : cipherOf(spec.index, spec.index !== 5);
     renderedText = spec.index === 7 ? false
       : spec.index === 8 ? { late: spec.text }
       : spec.index === 16 ? { emoji: "❤️" }
-      : spec.index === 18 ? { admin: "synthetic admin notice" }
+      : spec.index === 18 ? (scenario === "e2ee-cipher-admin-hostless" ? spec.text : { admin: "synthetic admin notice" })
       : spec.index === 26 ? { emoji: "decoy first body", second: "decoy second body" }
       : spec.index === 28 ? { emoji: "decoy host body", direct: spec.text }
       : spec.index === 36 ? { emoji: "decoy beside ambiguous", otherHost: "ambiguous" }

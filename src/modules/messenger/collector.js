@@ -85,13 +85,17 @@
   const MOVED_TEXT = "This tab moved to another conversation. Go back to the conversation this panel was opened on, or close this panel.";
   const movedAway = () => pathOf() !== launchPath;
 
-  // Facebook sometimes shows its own generic tab title instead of the conversation's.
+  // Facebook sometimes shows its own generic tab title instead of the conversation's. Only
+  // the English forms seen live are known; a generic title in another locale is kept as if
+  // it named the conversation.
   const GENERIC_TITLE = /^(messenger|facebook)( \| (messenger|facebook))?$/i;
   const specific = (t) => (t && !GENERIC_TITLE.test(t) ? t : null);
+  // fixed for the panel's life, so read once
+  const titleAtLaunch = specific(cleanTitle(launchTitle));
 
   const heading = document.createElement("div");
   // nothing is collected yet, so only a specific launch title names the panel
-  heading.textContent = `Leket: ${nameOf(specific(cleanTitle(launchTitle)))}`;
+  heading.textContent = `Leket: ${nameOf(titleAtLaunch)}`;
   heading.style.cssText = "font-weight:bold;margin-bottom:4px";
   panel.appendChild(heading);
 
@@ -116,10 +120,15 @@
   let totalVideos = 0;
   let totalBytes = 0;
 
+  // An admin notice (the encryption one, seen live 11-29) carries a sender id of its own but
+  // no time and no sender name; its same-id layout has exactly { cta, message }
+  // (isAdminNoticeHost), noticed when its text is walked. Neither kind of row is a person.
+  const isNotice = (entry) => entry.adminNotice || (entry.msg.time === null && entry.msg.sender === null);
+
   const isGroup = () => {
     const ids = new Set();
-    for (const { msg } of seen.values()) {
-      if (msg.sender_id !== null) ids.add(msg.sender_id);
+    for (const entry of seen.values()) {
+      if (entry.msg.sender_id !== null && !isNotice(entry)) ids.add(entry.msg.sender_id);
     }
     return ids.size > 2;
   };
@@ -127,18 +136,27 @@
   // The conversation's title. A generic launch title falls back to the tab title read again,
   // which only counts while the tab is still on this thread, then to the one other person who
   // wrote in it (collected rows only, so always this thread's). The tab title goes first: a
-  // group where one person has written so far must not be named after that person.
+  // group where one person has written so far must not be named after that person. Known
+  // limit: a group seen while only one other person has written in it (a short thread, or
+  // a narrow window) is named after that person, as a 1:1 would be; nothing collected tells
+  // them apart.
   const threadTitle = () => {
-    const atLaunch = specific(cleanTitle(launchTitle));
-    if (atLaunch) return atLaunch;
+    if (titleAtLaunch) return titleAtLaunch;
     const now = movedAway() ? null : specific(cleanTitle(document.title));
     if (now) return now;
-    const others = new Set();
-    for (const { msg } of seen.values()) {
-      const name = msg.outgoing === false && typeof msg.sender === "string" ? msg.sender.trim() : "";
-      if (name) others.add(name);
+    // by sender id, so one person whose name is read on only some rows still counts once
+    const others = new Map();
+    for (const entry of seen.values()) {
+      const { msg } = entry;
+      if (msg.outgoing !== false || msg.sender_id === null || isNotice(entry)) continue;
+      if (!others.has(msg.sender_id)) others.set(msg.sender_id, null);
+      if (others.get(msg.sender_id) === null) {
+        // each trimmed before the fallback, so a blank recorded name never hides the row's
+        const name = String(senders.get(msg.sender_id) ?? "").trim() || String(msg.sender ?? "").trim();
+        if (name) others.set(msg.sender_id, name);
+      }
     }
-    return others.size === 1 ? [...others][0] : "";
+    return others.size === 1 ? ([...others.values()][0] ?? "") : "";
   };
 
   const GROUP_WARN_TEXT = "This looks like a group conversation; groups aren't checked yet.";
@@ -395,10 +413,12 @@
     ["hasEmphasisRing", "isSecureMessage", "message"],
     ["cta", "message"],
   ];
-  const isWrappedTextHost = (p) => {
+  const hasExactly = (p, want) => {
     const keys = Object.keys(p).filter((k) => k !== "children").sort();
-    return HOST_KEYS.some((want) => want.length === keys.length && want.every((k, i) => k === keys[i]));
+    return want.length === keys.length && want.every((k, i) => k === keys[i]);
   };
+  const isWrappedTextHost = (p) => HOST_KEYS.some((want) => hasExactly(p, want));
+  const isAdminNoticeHost = (p) => hasExactly(p, HOST_KEYS[1]);
   const WRAPPED_WALK_LIMIT = 200;
   // → { kind: "none" } (walked whole, no body), { kind: "single", text } (the body's text,
   // possibly empty or ciphertext) or { kind: "blocked" } (two or more bodies, or cut short)
@@ -426,14 +446,16 @@
     if (bodies.length === 0) return { kind: "none" };
     return bodies.length === 1 ? { kind: "single", text: bodies[0] } : { kind: "blocked" };
   };
-  // → { text, loading }: text is the plain text or null; loading says the text component
-  // is there but holds no plain text yet (empty, or still the ciphertext). A direct text
+  // → { text, loading, adminNotice }: text is the plain text or null; loading says the text
+  // component is there but holds no plain text yet (empty, or still the ciphertext);
+  // adminNotice says the row holds an admin notice's same-id layout. A direct text
   // component anywhere in the row beats a host's body. A host's body is taken only as the
   // row's one reading: a second readable host, a host whose body is still loading, or a
   // host that could not be read leaves the row unread this time.
   const readRenderedText = (rowFiber, rowId) => {
     let loading = false;
-    if (!rowFiber) return { text: null, loading };
+    let adminNotice = false;
+    if (!rowFiber) return { text: null, loading, adminNotice };
     const stack = [rowFiber.child];
     let visited = 0;
     const wrappedTexts = [];
@@ -449,9 +471,10 @@
       const sameId = p && typeof p === "object" && p.message && typeof p.message === "object"
         && String(p.message.messageId) === String(rowId);
       if (sameId && Object.hasOwn(p, "ranges") && typeof p.text === "string") {
-        if (p.text !== "" && !isCipherText(p.text)) return { text: p.text, loading: false };
+        if (p.text !== "" && !isCipherText(p.text)) return { text: p.text, loading: false, adminNotice };
         loading = true;
       } else if (sameId && isWrappedTextHost(p)) {
+        if (isAdminNoticeHost(p)) adminNotice = true;
         const wrapped = readWrappedText(f, rowId);
         if (wrapped.kind === "blocked") wrappedBlocked = true;
         else if (wrapped.kind === "single") {
@@ -468,9 +491,9 @@
     }
     // a cut-short walk may have missed a direct text component, which would win
     if (wrappedTexts.length === 1 && !wrappedBlocked && !loading && !stack.length) {
-      return { text: wrappedTexts[0], loading: false };
+      return { text: wrappedTexts[0], loading: false, adminNotice };
     }
-    return { text: null, loading };
+    return { text: null, loading, adminNotice };
   };
 
   // Walk backoff for a row that stays mounted with no text component at all (an event
@@ -545,7 +568,8 @@
         let rendered = null;
         const walked = storeCipher && fiber && !(existing && existing.msg.text !== null) && walkDue(existing, fiber);
         let loading = false;
-        if (walked) ({ text: rendered, loading } = readRenderedText(fiber, rowId));
+        let adminNotice = false;
+        if (walked) ({ text: rendered, loading, adminNotice } = readRenderedText(fiber, rowId));
         const norm = normalize(msgObj, senderName, outgoing, rendered);
         if (!norm || !norm.id) continue;
 
@@ -567,6 +591,7 @@
             textUnread: false,
             replyUnread: false,
             replySourceId: null,
+            adminNotice: false,
           };
           seen.set(norm.id, entry);
         } else {
@@ -589,6 +614,8 @@
         entry.textUnread = entry.msg.text === null && (entry.textUnread || storeCipher);
         // recorded on the stored entry, so a miss on first sight counts too
         if (walked) recordWalk(entry, fiber, rendered, loading);
+        // sticky: once seen, the row stays a notice
+        if (adminNotice) entry.adminNotice = true;
         entry.replyUnread = Boolean(entry.msg.reply_to && entry.msg.reply_to.text === null);
         if (entry.replySourceId === null && msgObj.replySourceId != null) entry.replySourceId = String(msgObj.replySourceId);
 
