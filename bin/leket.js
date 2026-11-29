@@ -792,22 +792,22 @@ export async function readFullExports(path, out) {
   const map = await readIdTsv(path, "--full-exports", "file", (f) => (f ? "" : "which is empty"));
   for (const id of Object.keys(map)) {
     const file = resolve(dirname(path), map[id]);
-    try { await access(file, constants.R_OK); } catch {
-      throw new Error(`--full-exports ${path}: the file listed for ${shown(id)}, ${shown(file)}, can't be read`);
-    }
+    let ok = false;
+    try { await access(file, constants.R_OK); ok = (await stat(file)).isFile(); } catch { /* not there or not readable */ }
+    if (!ok) throw new Error(`--full-exports ${path}: the file listed for ${shown(id)}, ${shown(file)}, isn't a file that can be read`);
     map[id] = relative(resolve(out), file).split(sep).join("/");
   }
   return map;
 }
 
 // --site: a folder of <chat id>.txt files, each one chat as gemini.google.com returns it
-// → [{ label, id, text }]. Other files are passed over; a .txt not named for a chat id is
-// an error (the id says which chat its turns belong to).
+// → [{ label, id, text }]. Other files and folders are passed over; a .txt not named for a
+// chat id is an error (the id says which chat its turns belong to).
 export async function readSiteCopies(dir) {
-  let names;
-  try { names = await readdir(dir); } catch (e) { throw new Error(`--site ${dir}: ${e.code === "ENOTDIR" ? "isn't a folder" : e.message}`); }
+  let entries;
+  try { entries = await readdir(dir, { withFileTypes: true }); } catch (e) { throw new Error(`--site ${dir}: ${e.code === "ENOTDIR" ? "isn't a folder" : e.message}`); }
   const copies = [];
-  for (const name of names.filter((n) => /\.txt$/i.test(n)).sort()) {
+  for (const name of entries.filter((d) => d.isFile() && /\.txt$/i.test(d.name)).map((d) => d.name).sort()) {
     const id = name.slice(0, -4);
     if (!/^[0-9a-f]+$/.test(id)) throw new Error(`--site ${dir}: ${shown(name)} isn't named for a chat id (the hex part of gemini.google.com/app/<id>, then .txt)`);
     copies.push({ label: `--site ${join(dir, name)}`, id, text: await readFile(join(dir, name), "utf8") });
@@ -967,7 +967,7 @@ export async function convertGemini(paths, {
   out = ".", user, assistant, tz = "UTC", folders: foldersPath, titles: titlesPath, unlisted = "", other = "",
   site: sitePath, fullExports: fullPath, files: filesPath,
 } = {}) {
-  let planned;
+  let planned, files;
   const skipped = [];
   try {
     const snapshots = [];
@@ -975,7 +975,7 @@ export async function convertGemini(paths, {
     const folders = foldersPath ? await readFolders(foldersPath) : {};
     const titles = titlesPath ? await readTitles(titlesPath) : {};
     const full = fullPath ? await readFullExports(fullPath, out) : {};
-    const files = filesPath ? await readFileNames(filesPath) : new Map();
+    files = filesPath ? await readFileNames(filesPath) : new Map();
     const sites = sitePath ? await readSiteCopies(sitePath) : [];
     const collected = collectGemini(snapshots, sites);
     if (!collected.rows.length) throw new Error(`no Gemini rows in ${paths.length} export(s)${collected.other ? ` (${collected.other} rows of other Google products)` : ""}`);
@@ -994,6 +994,7 @@ export async function convertGemini(paths, {
     s.cut ? `Replies Takeout removed text from: ${s.cut}, in ${s.cutChats} chats${fullPath ? `, ${s.cutNoFull} of them with no full export` : ""}.` : "",
     sitePath ? `Turns read from ${planned.siteCopies} site copies that Takeout left out: ${s.siteTurns}${s.siteOnly ? `, ${s.siteOnly} chats Takeout has none of` : ""}.` : "",
     fullPath ? `Chats linked to a full export: ${s.fullLinked}.` : "",
+    filesPath && files.ambiguous ? `--files names that share a stem with another (shown by their stored names): ${files.ambiguous}.` : "",
     s.short ? `Replies whose Markdown has under 98% of the HTML's letters: ${s.short}.` : "",
     unknown ? `HTML tags kept as text: ${unknown}.` : "",
     s.otherProducts ? `Rows of other Google products passed over: ${s.otherProducts}.` : "",
