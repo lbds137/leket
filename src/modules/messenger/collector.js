@@ -26,7 +26,8 @@
   // the panel's words are English: left to right even on a page an RTL locale mirrors
   panel.dir = "ltr";
   panel.style.cssText =
-    "position:fixed;top:64px;right:12px;z-index:2147483647;background:#1e1f22;color:#fff;max-width:420px;" +
+    "position:fixed;top:64px;right:12px;z-index:2147483647;background:#1e1f22;color:#fff;color-scheme:dark;" +
+    "box-sizing:border-box;max-width:min(420px,calc(100vw - 24px));max-height:calc(100vh - 76px);overflow:auto;" +
     "font:13px/1.5 system-ui,-apple-system,'Segoe UI',sans-serif;text-align:left;padding:8px 12px;border-radius:8px;" +
     "border:1px solid #9499a3;border-top:3px solid #F3C969;box-shadow:0 2px 8px rgba(0,0,0,.5)";
 
