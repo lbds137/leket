@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-11-29T22:22:54Z'
-updated_date: '2026-11-29T22:42:31Z'
+updated_date: '2026-11-29T22:48:09Z'
 labels:
   - messenger
 dependencies: []
@@ -33,4 +33,6 @@ ordinal: 76000
 DECISION (Lila 11-29, AskUserQuestion): optional host permission for Facebook's CDN, requested at Save only when the save has https media; not a manifest host_permission (no re-accept prompt for other users). Reverses docs/messenger-spec.md:189-190 'Add no CDN hosts': update the spec there with this reason in the same PR.
 
 DECISION 2 (Lila 11-29, AskUserQuestion): chrome.permissions.request needs a click on an extension page (the panel Save runs in the site MAIN world, no chrome.*), so the ask is a button in the export tab after Save ("Allow Leket to download N photos and videos from Facebook") then Chrome prompt; asked only when the save has https media and the permission is not held; declining still saves the zip with those items in media_not_captured and why. Plan: optional_host_permissions https://*.fbcdn.net/*; collector records the https url per item instead of settling it; export tab fetches with build.js fetchFile (credentials omit, fbcdn-only host check).
+
+PROBE (11-29, her go-ahead, shape only, no scrolling): the newest 15 rows held no media, so the fetch was tried on a non-message picture on the same page: *.xx.fbcdn.net (32 page images on that host family). fetch(src) from the page MAIN world returned 200 image/jpeg 4655 bytes, also with credentials omit. So the page can read the CDN itself: no host permission and no export-tab button are needed; rulings 1-2 are moot (told Lila). New plan: the collector reads https sources on *.fbcdn.net through readMediaSource (same as blob:); other https hosts keep the settled not-captured reason. Not yet verified: a message photo URL specifically, and whether row images are previews (natural size); both checked on her next save by counts and sizes only.
 <!-- SECTION:NOTES:END -->
