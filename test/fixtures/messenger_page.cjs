@@ -104,10 +104,23 @@ function buildFiberChain(message, outgoing, contactName, renderedText = undefine
     nodes[d].return = nodes[d + 1];
   }
   if (renderedText !== undefined) {
-    const subtree = buildTextSubtree(message, renderedText);
-    // every read of the row's child is one descendant walk
+    // { late: text } = loading on this mount's first walk; rendered only on the very next
+    // harvest (fiberReads is the row's harvest clock), as when a text decrypts just before
+    // the row scrolls away, so a harvest skipped there never sees it
+    const late = renderedText !== null && typeof renderedText === "object";
+    const subtree = buildTextSubtree(message, late ? null : renderedText);
+    const lateSubtree = late ? buildTextSubtree(message, renderedText.late) : null;
+    let firstWalkAt = null;
+    // Counts reads of the row fiber's child. Only readRenderedText reads it today, so each
+    // read is one descendant walk; another reader of `.child` would shift test 36's counts.
     Object.defineProperty(nodes[0], "child", {
-      get() { textWalks[message.messageId] = (textWalks[message.messageId] || 0) + 1; return subtree; },
+      get() {
+        const id = message.messageId;
+        textWalks[id] = (textWalks[id] || 0) + 1;
+        if (!late) return subtree;
+        if (firstWalkAt === null) firstWalkAt = fiberReads[id] || 0;
+        return (fiberReads[id] || 0) === firstWalkAt + 1 ? lateSubtree : subtree;
+      },
     });
   }
   return nodes[0];
@@ -124,15 +137,18 @@ const cipherOf = (i, pad) => {
 // The row's descendants, as seen live: a reply-quote component carrying this message with
 // its ciphertext first, a foreign message's text component, then this row's text
 // component (message + ranges + plain text) a few levels down. renderedText null = the
-// text component has not mounted: in its place a still-loading text component (empty
-// text) and a same-id component without ranges, neither of which is the message's text.
+// text component is still loading: an empty-text text component beside a same-id
+// component without ranges, neither of which is the message's text. renderedText false =
+// no text component at all (an event row).
 function buildTextSubtree(message, renderedText) {
   const quote = { memoizedProps: { message, text: message.text, outgoing: false } };
   const foreign = {
     memoizedProps: { message: { messageId: "decoy-foreign-id" }, text: "decoy foreign text", ranges: [] },
   };
   const wrapper = { memoizedProps: { className: "bubble" } };
-  if (renderedText === null) {
+  if (renderedText === false) {
+    // nothing under the bubble
+  } else if (renderedText === null) {
     const loading = { memoizedProps: { message, ranges: [], renderers: {}, text: "" } };
     loading.sibling = { memoizedProps: { message, text: "decoy no-ranges text" } };
     wrapper.child = loading;
@@ -322,15 +338,19 @@ function buildRowDom(spec) {
   };
 
   // e2ee-cipher: every text is stored encrypted and only the text component holds it.
-  // Row 22 mounts its text component only from its second mount; row 7 never does (an
-  // event row). Row 10's quote has an encrypted replyMessageText beside a plain
-  // replySnippet; rows 12 and 14 have only encrypted quotes, row 12's source (msg-011)
-  // is collected and row 14's never is. Row 5's ciphertext has no `=` padding. Row 24
-  // never mounts its text component, and its second mount lacks the stored text too.
+  // Row 22's text component loads only from its second mount; row 7 has none at all (an
+  // event row). Row 8's text component is loading on its first walk and rendered from
+  // its second, on one mount. Row 10's quote has an encrypted replyMessageText beside a
+  // plain replySnippet; rows 12 and 14 have only encrypted quotes, row 12's source
+  // (msg-011) is collected and row 14's never is. Row 5's ciphertext has no `=` padding.
+  // Row 24's text component never stops loading, and its second mount lacks the stored
+  // text too.
   let renderedText;
   if ((scenario === "e2ee-cipher" || scenario === "e2ee-cipher-noack") && spec.text) {
     message.text = spec.index === 24 && spec.mountCount >= 2 ? undefined : cipherOf(spec.index, spec.index !== 5);
-    renderedText = spec.index === 7 || spec.index === 24 || (spec.index === 22 && spec.mountCount < 2) ? null : spec.text;
+    renderedText = spec.index === 7 ? false
+      : spec.index === 8 ? { late: spec.text }
+      : spec.index === 24 || (spec.index === 22 && spec.mountCount < 2) ? null : spec.text;
     if (spec.index === 10) {
       message.replyMessageText = cipherOf(110, true);
       message.replySnippet = spec.replyText;
