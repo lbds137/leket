@@ -26,13 +26,25 @@
   // the panel's words are English: left to right even on a page an RTL locale mirrors
   panel.dir = "ltr";
   panel.style.cssText =
-    "position:fixed;top:8px;right:8px;z-index:99999;background:#111;color:#eee;max-width:420px;" +
-    "font:13px sans-serif;padding:8px 10px;border-radius:6px;border:1px solid #555";
+    "position:fixed;top:64px;right:12px;z-index:2147483647;background:#1e1f22;color:#fff;max-width:420px;" +
+    "font:13px/1.5 system-ui,-apple-system,'Segoe UI',sans-serif;text-align:left;padding:8px 12px;border-radius:8px;" +
+    "border:1px solid #9499a3;border-top:3px solid #F3C969;box-shadow:0 2px 8px rgba(0,0,0,.5)";
 
-  const btn = (label, fn) => {
+  const btn = (label, fn, primary = false) => {
     const b = document.createElement("button");
     b.textContent = label;
-    b.style.cssText = "margin:6px 6px 0 0;padding:3px 8px;cursor:pointer";
+    b.style.cssText = "margin:6px 6px 0 0;cursor:pointer;box-sizing:border-box;min-height:28px;padding:4px 10px;"
+      + "font:inherit;border-radius:6px;"
+      + (primary ? "background:#b6beff;color:#1e1f22;border:1px solid #b6beff;font-weight:600"
+        : "background:#3f4147;color:#dbdee1;border:1px solid #9499a3");
+    // inline styles can't express :focus-visible, so the focus ring is set by hand
+    b.onfocus = () => {
+      if (typeof b.matches === "function" && b.matches(":focus-visible")) {
+        b.style.outline = "2px solid #b6beff";
+        b.style.outlineOffset = "2px";
+      }
+    };
+    b.onblur = () => { b.style.outline = ""; b.style.outlineOffset = ""; };
     b.onclick = fn;
     panel.appendChild(b);
     return b;
@@ -814,7 +826,7 @@
       if (sweepPromise === p) sweepPromise = null;
     });
     sweepPromise = p;
-  });
+  }, true);
 
   btn("Stop", () => {
     if (!sweeping) return;
@@ -1012,7 +1024,7 @@
     } finally {
       saving = false;
     }
-  });
+  }, true);
 
   btn("Close", () => {
     closed = true;

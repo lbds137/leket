@@ -64,6 +64,7 @@ const renderCard = (module, tab) => {
   p.className = "blurb";
   p.textContent = module.blurb;
   const bar = document.createElement("div");
+  bar.className = "row";
   const line = document.createElement("p");
   line.hidden = true;
   const show = (text, warn = false) => {
