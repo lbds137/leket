@@ -23,6 +23,8 @@
 
   const panel = document.createElement("div");
   panel.id = "leket-messenger-panel";
+  // the panel's words are English: left to right even on a page an RTL locale mirrors
+  panel.dir = "ltr";
   panel.style.cssText =
     "position:fixed;top:8px;right:8px;z-index:99999;background:#111;color:#eee;max-width:420px;" +
     "font:13px sans-serif;padding:8px 10px;border-radius:6px;border:1px solid #555";
