@@ -162,12 +162,23 @@ function buildTextSubtree(message, renderedText) {
       memoizedProps: { message: { messageId: "decoy-quoted-id" } },
       child: { memoizedProps: { ranges: [], text: "decoy quoted text" } },
     };
+    // { deep } puts the body below 210 plain fibers (past the host walk's 200), so the host
+    // is cut short: no reading
+    const padChain = (n, tail) => {
+      let head = tail;
+      for (let i = 0; i < n; i++) head = { memoizedProps: { className: "pad" }, child: head };
+      return head;
+    };
+    const classNode = { memoizedProps: { className: "x" }, child: quoted };
     const outer = {
       memoizedProps: { text: words, transforms: [], withLineBreaks: true },
-      child: { memoizedProps: { className: "x" }, child: quoted },
+      child: renderedText.deep ? padChain(210, classNode) : classNode,
     };
     quoted.sibling = base;
-    const host = { memoizedProps: hostProps, child: outer };
+    const inner = { memoizedProps: hostProps, child: outer };
+    // { nested } draws the host as two fibers with the same props (a memo wrapper and its
+    // inner fiber): still one body, read
+    const host = renderedText.nested ? { memoizedProps: { ...hostProps }, child: inner } : inner;
     const header = {
       memoizedProps: { message, isFirstMessageInGroup: true, outgoing: false },
       child: { memoizedProps: { ranges: [], text: "decoy header text" } },
@@ -185,6 +196,13 @@ function buildTextSubtree(message, renderedText) {
     }
     if (renderedText.direct) {
       host.sibling = { memoizedProps: { message, outgoing: false, ranges: [], renderers: {}, text: renderedText.direct } };
+    }
+    if (renderedText.directPastLimit) {
+      // a direct text component beyond the row walk's 5000 fibers: the walk is cut short
+      // before it, so the host's body (which it would beat) is no reading
+      host.sibling = padChain(5000, {
+        memoizedProps: { message, outgoing: false, ranges: [], renderers: {}, text: renderedText.directPastLimit },
+      });
     }
     wrapper.child = header;
   } else if (renderedText === false) {
@@ -388,7 +406,9 @@ function buildRowDom(spec) {
   // text too. Row 16 is an emoji-only text and row 18 an admin notice, both drawn through
   // a text component that carries no message; row 26's emoji host holds two bodies, and
   // row 28's emoji host comes before a direct text component; rows 36 and 38 each have a
-  // readable host beside a second host that is ambiguous (36) or still loading (38).
+  // readable host beside a second host that is ambiguous (36) or still loading (38). Row
+  // 50's host is two same-props fibers; row 52's body is past the host walk's limit; row
+  // 54's direct text component is past the row walk's limit.
   let renderedText;
   if ((scenario === "e2ee-cipher" || scenario === "e2ee-cipher-noack") && spec.text) {
     message.text = spec.index === 24 && spec.mountCount >= 2 ? undefined : cipherOf(spec.index, spec.index !== 5);
@@ -400,6 +420,9 @@ function buildRowDom(spec) {
       : spec.index === 28 ? { emoji: "decoy host body", direct: spec.text }
       : spec.index === 36 ? { emoji: "decoy beside ambiguous", otherHost: "ambiguous" }
       : spec.index === 38 ? { emoji: "decoy beside pending", otherHost: "pending" }
+      : spec.index === 50 ? { emoji: "synthetic nested emoji", nested: true }
+      : spec.index === 52 ? { emoji: "decoy deep body", deep: true }
+      : spec.index === 54 ? { emoji: "decoy host before cut", directPastLimit: spec.text }
       : spec.index === 24 || (spec.index === 22 && spec.mountCount < 2) ? null : spec.text;
     if (spec.index === 10) {
       message.replyMessageText = cipherOf(110, true);
