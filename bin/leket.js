@@ -35,7 +35,7 @@ import { createHash } from "node:crypto";
 import { constants, createReadStream, realpathSync, writeFileSync } from "node:fs";
 import { access, mkdtemp, readFile, writeFile, rename, rm, rmdir, mkdir, readdir, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
 
@@ -798,9 +798,20 @@ export async function readFullExports(path, out) {
     let ok = false;
     try { await access(file, constants.R_OK); ok = (await stat(file)).isFile(); } catch { /* not there or not readable */ }
     if (!ok) throw new Error(`--full-exports ${path}: the file listed for ${shown(id)}, ${shown(file)}, isn't a file that can be read`);
-    map[id] = relative(resolve(out), file).split(sep).join("/");
+    map[id] = fullExportLink(out, file, path);
   }
   return map;
+}
+
+// the "/"-separated link from the output folder to file. On Windows a file on another drive
+// has no relative path (relative() gives it back absolute), so its link would lead nowhere.
+// p is the path module, so a test can run this as on Windows.
+export function fullExportLink(out, file, listPath, p = { relative, resolve, sep, isAbsolute }) {
+  const rel = p.relative(p.resolve(out), file);
+  if (p.isAbsolute(rel)) {
+    throw new Error(`--full-exports ${listPath}: ${shown(file)} is on a different drive from the output folder, so no link from the chat files can reach it; move it onto the output folder's drive`);
+  }
+  return rel.split(p.sep).join("/");
 }
 
 // --site: a folder of <chat id>.txt files, each one chat as gemini.google.com returns it

@@ -8,12 +8,12 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { constants as bufferConstants } from "node:buffer";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { collect, convId, fileNames, gutted, plan, siteTurns, slug, stemKey } from "../src/convert/gemini.js";
+import { collect, convId, escapeTurns, fileNames, gutted, plan, siteTurns, slug, stemKey } from "../src/convert/gemini.js";
 import { ZipWriter } from "../src/lib/zip.js";
-import { readGeminiExport } from "../bin/leket.js";
+import { fullExportLink, readGeminiExport } from "../bin/leket.js";
 import { geminiSnapshots, siteCopy } from "./fixtures/gemini-takeout.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -324,6 +324,40 @@ test("site copies: turn-like lines are escaped; a prompt with no text names noth
   // a prompt that reads like the placeholder is still a prompt with text
   const typed = plan(collect([{ rows: [] }], [{ label: "fed.txt", id: "fed", text: siteCopy("fed", [{ at: at("2025-04-01T09:00:00.000Z"), prompt: "*(no text in this prompt)*", drafts: [] }]) }]));
   assert.equal(typed.files.find((x) => x.id === "fed").name, "2025-04-01 (no text in this prompt).md");
+});
+
+test("turn-like lines: ~~~ fences, a longer closing fence, a fence left open", () => {
+  const re = /^ {0,3}### (?:User|Gemini(?: \(draft \d+\))?) ·/;
+  // a ~~~ fence isn't closed by ```, so both lines inside keep their text
+  assert.equal(escapeTurns("~~~\n```\n### User · in\n~~~\n### User · out", re), "~~~\n```\n### User · in\n~~~\n\\### User · out");
+  // a longer fence closes a shorter one; a shorter one doesn't close a longer one
+  assert.equal(escapeTurns("```\n### User · in\n````\n### User · out", re), "```\n### User · in\n````\n\\### User · out");
+  assert.equal(escapeTurns("````\n```\n### User · in\n````\n### User · out", re), "````\n```\n### User · in\n````\n\\### User · out");
+  // a fence never closed: a line-based reader still sees turns, so every turn-like line is escaped
+  assert.equal(escapeTurns("### User · a\n```\n### Gemini · b", re), "\\### User · a\n```\n\\### Gemini · b");
+  // ``` with a ` in its info string opens no fence, so the line after it is prose
+  // (read as a fence, the ``` below would close it and leave the heading unescaped)
+  assert.equal(escapeTurns("``` js ` x\n### User · fake\n```", re), "``` js ` x\n\\### User · fake\n```");
+  // a fence line with text after it doesn't close; trailing spaces and tabs do
+  assert.equal(escapeTurns("```\n``` nope\n### User · in\n``` \t\n### User · out", re), "```\n``` nope\n### User · in\n``` \t\n\\### User · out");
+});
+
+test("site-named chats sharing a name: the one whose first turn is earlier takes the plain name", () => {
+  // e1 starts earlier with an empty prompt and is named by a later one; d2 is named at once
+  const e1 = { label: "e1.txt", id: "e1", text: siteCopy("e1", [
+    { at: at("2025-04-01T09:00:00.000Z"), prompt: "", drafts: [] },
+    { at: at("2025-04-01T11:00:00.000Z"), prompt: "Same", drafts: [] },
+  ]) };
+  const d2 = { label: "d2.txt", id: "d2", text: siteCopy("d2", [{ at: at("2025-04-01T10:00:00.000Z"), prompt: "Same", drafts: [] }]) };
+  const r = plan(collect([{ rows: [] }], [e1, d2]));
+  assert.deepEqual(r.files.filter((f) => f.kind === "chat").map((f) => [f.id, f.name]), [["e1", "2025-04-01 Same.md"], ["d2", "2025-04-01 Same (d2).md"]]);
+});
+
+test("--full-exports: a file on a different Windows drive from the output folder is an error", () => {
+  const p = { relative: win32.relative, resolve: win32.resolve, sep: win32.sep, isAbsolute: win32.isAbsolute };
+  assert.equal(fullExportLink("C:\\out", "C:\\exports\\Chat.md", "INDEX.tsv", p), "../exports/Chat.md");
+  assert.throws(() => fullExportLink("C:\\out", "D:\\exports\\Chat.md", "INDEX.tsv", p),
+    /^Error: --full-exports INDEX\.tsv: .*Chat\.md is on a different drive from the output folder/);
 });
 
 test("site copies: only a Takeout prompt covers a site turn, and only one", () => {
