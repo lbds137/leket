@@ -798,8 +798,8 @@ const readSegments = (path) => readTsvColumns(path, "--segments", ["file", "titl
 const sha256 = (s) => createHash("sha256").update(s, "utf8").digest("hex");
 
 // --redact hashes every word and word pair: a common word is hashed once, not each time it
-// appears. The cache starts over past `max` keys, so a long transcript's many distinct pairs
-// can't grow it without bound.
+// appears. The cache starts over past `max` keys (words and pairs, so short strings), so a
+// long transcript's many distinct pairs can't grow it without bound.
 export function cachedDigest(digest, max = 100_000) {
   let memo = new Map();
   return (s) => {

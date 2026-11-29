@@ -428,15 +428,28 @@ test("segments: an empty title falls back to the row's session's name, then the 
   const named = { ...SEG_B, title: "Named session" };
   assert.match(planSegments([named], [row(2, "x.md", "bbbb", at(0), at(9), "")]).files[0].text, /^# Named session\n/);
   assert.match(planSegments([SEG_B], [row(2, "x.md", "bbbb", at(0), at(9), "")]).files[0].text, /^# B zero\n/);
+  // a blank title counts as empty, and the fallback is the LAST row's session's name
+  const a = { ...SEG_A, title: "First name" };
+  const two = planSegments([a, named], [row(2, "x.md", "aaaa", at(0), at(9), "Row title"), row(3, "x.md", "bbbb", at(0), at(9), "   ")]);
+  assert.match(two.files[0].text, /^# Named session\n/);
 });
 
 test("segments: from and to compare as instants, so a bound without milliseconds or in an offset keeps its turn", () => {
   // the turns are at 14:00:00.000Z and 14:01:00.000Z; as strings "…:00Z" sorts after "…:00.000Z"
   const p = planSegments([SEG_B], [row(2, "x.md", "bbbb", "2024-03-05T14:00:00Z", "2024-03-05T09:01:00-05:00")]);
   assert.equal(p.stats.turns, 2);
-  for (const [from, to] of [["2024-03-05T14:00:00", at(9)], [at(0), "soon"], ["", at(9)]]) {
-    assert.throws(() => planSegments([SEG_B], [row(2, "x.md", "bbbb", from, to)]), /^Error: row 2 has (from|to) ".*", which isn't a UTC time like 2024-03-05T14:00:00Z$/, `${from} ${to}`);
-  }
+  // the real case: the opening prompt at .511 of the second the bound names; one ms either side
+  const odd = sessAt("cccc3333-0001", [{ ...prompt(0, "Opening"), timestamp: "2024-03-05T14:00:37.511Z" }, { ...reply(1, text("Closing")), timestamp: "2024-03-05T14:00:59.999Z" }]);
+  const window = (from, to) => planSegments([odd], [row(2, "x.md", "cccc", from, to)]).stats.turns;
+  assert.equal(window("2024-03-05T14:00:37Z", "2024-03-05T14:00:59.999Z"), 2);
+  assert.equal(window("2024-03-05T14:00:37.512Z", "2024-03-05T14:01:00Z"), 1);
+  assert.equal(window("2024-03-05T14:00:37Z", "2024-03-05T14:00:59.998Z"), 1);
+  const notTime = /^Error: row 2 has (from|to) ".*", which isn't a time with a Z or an offset, like 2024-03-05T14:00:00Z$/;
+  const bad = [["2024-03-05T14:00:00", at(9)], [at(0), "soon"], ["", at(9)], ["2024-02-30T00:00:00Z", at(9)],
+    ["2024-03-05T24:00:00Z", at(9)], ["2024-03-05T14:00:00.0009Z", at(9)], [at(0), "2024-03-05T14:00:00+25:00"]];
+  for (const [from, to] of bad) assert.throws(() => planSegments([SEG_B], [row(2, "x.md", "bbbb", from, to)]), notTime, `${from} ${to}`);
+  // a real leap day passes; a reversed range says so rather than "no turns"
+  assert.throws(() => planSegments([SEG_B], [row(2, "x.md", "bbbb", "2024-02-29T00:00:00Z", "2024-02-28T00:00:00Z")]), /^Error: row 2 has from "2024-02-29T00:00:00Z" after to "2024-02-28T00:00:00Z"$/);
 });
 
 const in2 = (records) => records.map((r) => ({ ...r, sessionId: "sess-0002-bbbb" }));
