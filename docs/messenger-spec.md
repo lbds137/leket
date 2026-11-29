@@ -71,6 +71,22 @@ Each line says what was observed, and where, or marks the claim as inferred.
   any ciphertext `text`. `replySnippet` was plaintext on 3/3 reply rows; `replySourceId`
   names the quoted message. One kind-128 row (an event, 7 rendered characters) had no
   text component and stays "could not be read".
+- **Emoji-only texts and admin notices** (observed 2026-11-29, same thread, prop names and
+  types only): a re-save left 72 text rows unread, 67 of them at the shortest ciphertext
+  size (1–3 characters). Live, 7 of 183 ciphertext rows never matched over 9–12 walks each,
+  none loading. 6 were emoji-only texts, drawn by `MWV2ChatEmoji`: a same-id host with
+  props `{ hasEmphasisRing, isSecureMessage, message }`, whose text components below
+  (`{ text, transforms, … }`, then `{ ranges, text, transforms }`) carry no `message`. The
+  seventh was the encryption notice (`MWV2AdminMsgE2EEDescription` → `MWAdminTextLayout`
+  `{ cta, message }`, same shape below). A host is matched by its exact prop key set: the
+  ordinary bubble container (`MWV2ChatBubbleContainer`) also has a boolean
+  `hasEmphasisRing`, beside other keys, and held 8 `ranges` + `text` descendants on each of
+  15 rows. A second scroll met 5 hosts (4 emoji, 1 admin), each with exactly one `ranges` +
+  `text` descendant and no branch naming another message. The collector takes that one
+  body only when it is the row's sole reading, and reads nothing from an ambiguous,
+  cut-short or still-loading host. The row header (`{ message, isFirstMessageInGroup, … }`)
+  is same-id too and is not a host. Kind-128 rows (22 in that save, all at the shortest size)
+  were not on screen during the probe; untested whether they use the emoji host.
 - **Video bytes**: NOT read. The probe saw `<video>` elements with `blob:` srcs and finite
   durations (13–37 s) but did not fetch one. If the blob URL is a MediaSource, `fetch` fails,
   and the collector must report that rather than hide it. Check during unit C's live check.

@@ -651,21 +651,39 @@ test("36. e2ee ciphertext: texts and quotes come from the row's text component, 
   // neither the loading (empty) text component nor a same-id component without ranges is
   // taken for the text
   assert.ok(!exp.messages.some((m) => m.text === "decoy no-ranges text" || m.text === ""));
+  // an emoji-only text and an admin notice are read through the text component inside
+  // their same-id host (TASK-49), not the same-id header's descendant; each in one walk
+  // (without the host match both save as null, are listed, and back off)
+  assert.equal(msgOf("msg-017").text, String.fromCharCode(0x2764, 0xfe0f));
+  assert.equal(msgOf("msg-019").text, "synthetic admin notice");
+  assert.equal(page.textWalks["msg-017"], 1);
+  assert.equal(page.textWalks["msg-019"], 1);
+  // a host with two bodies is no reading (no guess by walk order); a direct text component
+  // beats a host body met earlier; a quoted preview of another message inside a host is
+  // never its body
+  assert.equal(msgOf("msg-027").text, null);
+  assert.equal(msgOf("msg-029").text, "synthetic message 29");
+  // a readable host beside an ambiguous or a still-loading host is no reading either
+  assert.equal(msgOf("msg-037").text, null);
+  assert.equal(msgOf("msg-039").text, null);
+  const decoys = ["decoy header text", "decoy quoted text", "decoy first body", "decoy second body", "decoy host body",
+    "decoy beside ambiguous", "decoy beside pending", "decoy other body a", "decoy other body b"];
+  assert.ok(!exp.messages.some((m) => decoys.includes(m.text)));
   // still unread after a second mount that lacked the stored text: a missing prop is not a reading
   assert.equal(page.rowVisits["msg-025"], 2);
   assert.equal(msgOf("msg-025").text, null);
   assert.deepEqual(
     exp.text_not_read.map((x) => [x.message_id, x.part]),
-    [["msg-008", "text"], ["msg-015", "reply"], ["msg-025", "text"]],
+    [["msg-008", "text"], ["msg-015", "reply"], ["msg-025", "text"], ["msg-027", "text"], ["msg-037", "text"], ["msg-039", "text"]],
   );
-  assert.match(page.statusAfterSweep, / 3 texts were still encrypted and saved as "could not be read"\.$/);
-  assert.match(page.statusAfterSave, / 3 texts were still encrypted/);
+  assert.match(page.statusAfterSweep, / 6 texts were still encrypted and saved as "could not be read"\.$/);
+  assert.match(page.statusAfterSave, / 6 texts were still encrypted/);
 });
 
 test("36b. the fallback download's status counts the texts that stayed encrypted", async () => {
   const page = await runPage("e2ee-cipher-noack");
   assert.equal(page.downloaded, true);
-  assert.match(page.statusAfterSave, /^The extension didn't answer .* 3 texts were still encrypted and saved as "could not be read"\.$/);
+  assert.match(page.statusAfterSave, /^The extension didn't answer .* 6 texts were still encrypted and saved as "could not be read"\.$/);
 });
 
 test("37. plain threads carry an empty text_not_read and no encrypted note", async () => {
