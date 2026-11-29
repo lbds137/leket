@@ -4,7 +4,8 @@
 //
 //   - their prompts (records with turnOrigin "human"; other prompts, such as a scheduled
 //     task's, a headless run's or a background task's notice, end the reply before them but
-//     aren't shown), with <system-reminder> blocks taken out
+//     aren't shown), with <system-reminder> blocks taken out; not a compaction's summary
+//     (isCompactSummary), though it is recorded as theirs
 //   - each reply's text, except text written before a tool call, which was never shown as
 //     a reply (the next text replaces it)
 //   - each AskUserQuestion: the question and its options, then their answers
@@ -101,7 +102,9 @@ export function turns() {
     }
     flush(); // a new prompt, theirs or not, ends the reply before it
     if ("turnOrigin" in d) origins++;
-    if (d.turnOrigin !== "human") return;
+    // a compaction's summary of the session so far is written as a prompt of the person's
+    // (turnOrigin "human"), but nobody typed it
+    if (d.turnOrigin !== "human" || d.isCompactSummary === true) return;
     if (Array.isArray(content)) content = content.filter((b) => obj(b)?.type === "text").map((b) => str(b.text)).join("\n\n");
     const text = pyStrip(str(content).replace(REMINDER, ""));
     if (text) out.push({ at: when, role: "user", text });

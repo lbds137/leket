@@ -136,6 +136,20 @@ test("a prompt not typed by the person ends the reply but isn't shown; reminders
   assert.equal(s.origins, 4);
 });
 
+test("a compaction's summary is recorded as the person's prompt but isn't shown; it ends the reply before it", () => {
+  const s = run([
+    prompt(0, "Keep going"),
+    reply(1, text("On it.")),
+    { ...prompt(2, "This session is being continued from a previous conversation. Summary: …"), isCompactSummary: true, isVisibleInTranscriptOnly: true },
+    reply(3, text("Picking up.")),
+    prompt(4, "Thanks"),
+  ]);
+  assert.deepEqual(shape(s), [["user", "Keep going"], ["assistant", "On it."], ["assistant", "Picking up."], ["user", "Thanks"]]);
+  assert.equal(titleOf({ ...run([{ ...prompt(0, "Summary first"), isCompactSummary: true }, prompt(1, "Real start")]), title: "" }), "Real start");
+  const last = run([prompt(0, "Go"), reply(1, text("Done.")), { ...prompt(2, "Summary last"), isCompactSummary: true }]);
+  assert.deepEqual(shape(last), [["user", "Go"], ["assistant", "Done."]]);
+});
+
 test("subagents' records, other record types and odd shapes are passed over; a half-written line is counted", () => {
   const s = run([
     { type: "custom-title", customTitle: "Old name", sessionId: "sess-0001-aaaa" },
