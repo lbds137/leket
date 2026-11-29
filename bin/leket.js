@@ -176,12 +176,15 @@ usage: leket convert claude-code <transcript>... [--out DIR] [--user LABEL]
   --segments FILE    write only the chats FILE lists, not every session: a tab-separated
                      file with the columns file (the path under DIR, ending in .md, its
                      folder created; a name unsafe on Windows is made safe, : becoming -), title, session (the start of a session id, which
-                     must match one transcript), from and to (UTC times; the turns at or
-                     between them are kept). Rows with the same file are one chat, in row
-                     order, titled by the last row's title. Not with --json.
-  --redact FILE      replace names with [old name]: a tab-separated file with the columns
-                     sha256 (of a name or two-word phrase, lowercased, one space between
-                     the words) and words (1 or 2). The names are not stored or printed.
+                     must match one transcript), from and to (times with a Z or an offset,
+                     like 2024-03-05T14:00:00Z; the turns at or between them are kept). Rows
+                     with the same file are one chat, in row order, titled by the last row's
+                     title (empty: its session's name, else the chat's first prompt). Not
+                     with --json.
+  --redact FILE      replace names with [old name] in titles, text and the transcript paths
+                     the header names: a tab-separated file with the columns sha256 (of a
+                     name or two-word phrase, lowercased, one space between the words) and
+                     words (1 or 2). The names are not stored or printed.
   --index-header     each file's header in the form an index builder reads (Source, Created,
                      Updated and Messages lines); its times are the transcripts' own UTC
                      times, so not with --tz or --json.
@@ -794,6 +797,22 @@ const readSegments = (path) => readTsvColumns(path, "--segments", ["file", "titl
 
 const sha256 = (s) => createHash("sha256").update(s, "utf8").digest("hex");
 
+// --redact hashes every word and word pair: a common word is hashed once, not each time it
+// appears. The cache starts over past `max` keys, so a long transcript's many distinct pairs
+// can't grow it without bound.
+export function cachedDigest(digest, max = 100_000) {
+  let memo = new Map();
+  return (s) => {
+    let h = memo.get(s);
+    if (h === undefined) {
+      if (memo.size >= max) memo = new Map();
+      h = digest(s);
+      memo.set(s, h);
+    }
+    return h;
+  };
+}
+
 // --redact: → Map of lowercase sha256 → words (1 or 2). A bad row names only its row: the
 // names themselves are never stored, printed or logged, and the file holds only hashes.
 async function readRedact(path) {
@@ -1017,7 +1036,7 @@ export async function convertClaudeCode(paths, { out = ".", user, assistant, tz 
   let planned, rows = [];
   try {
     const sessions = await readClaudeCodeSessions(paths);
-    const redaction = redact !== undefined ? { hashes: await readRedact(redact), digest: sha256 } : undefined;
+    const redaction = redact !== undefined ? { hashes: await readRedact(redact), digest: cachedDigest(sha256) } : undefined;
     const common = { user, assistant, timeZone: tz, index, redaction };
     if (segments !== undefined) {
       rows = await readSegments(segments);
