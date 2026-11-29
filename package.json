@@ -9,7 +9,7 @@
     "leket": "bin/leket.js"
   },
   "devDependencies": {
-    "backlog.md": "1.55.3"
+    "backlog.md": "1.57.4"
   },
   "scripts": {
     "test": "node --test \"test/*.test.js\"",
