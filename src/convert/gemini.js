@@ -218,25 +218,36 @@ function fileLines(e, files) {
 const FROM_SITE = "*(read from gemini.google.com; Takeout left this turn out)*";
 const reText = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-// one row → Markdown. md maps reply HTML to Markdown; canvas(e) gives the link to its
-// document, relative to the file being written; full says whether the chat has a full export.
-function renderRow(e, { md, user, assistant, timeZone, canvas, inChat, files, full }) {
+// the line that starts a turn of user or assistant (a draft's too), as a regex
+const turnLine = (user, assistant) => new RegExp(`^ {0,3}### (?:${reText(user)}|${reText(assistant)}(?: \\(draft \\d+\\))?) ·`);
+
+// prompts, replies and the site's drafts are Markdown: a line in one that reads like a
+// turn's heading is escaped, so it can't start a turn of its own. Lines in fenced code are
+// left alone, where a backslash would change the code, unless the text leaves a fence open:
+// a line-based reader of the file would still take such a line for a turn, so then every
+// turn-like line is escaped. Fences follow CommonMark: a closing one is the same character,
+// at least as long, with nothing after it; a ``` whose info string holds a ` opens nothing.
+export function escapeTurns(text, turnLike) {
+  const lines = text.split("\n");
+  let fence = null;
+  const inCode = lines.map((l) => {
+    const f = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(l);
+    const opens = f && !fence && !(f[1][0] === "`" && f[2].includes("`"));
+    const closes = f && fence && f[1][0] === fence[0] && f[1].length >= fence.length && !f[2].trim();
+    if (opens) fence = f[1];
+    else if (closes) fence = null;
+    return !!(opens || closes || fence);
+  });
+  const leftOpen = fence !== null;
+  return lines.map((l, i) => ((leftOpen || !inCode[i]) && turnLike.test(l) ? l.replace(/^( {0,3})/, "$1\\") : l)).join("\n");
+}
+
+// one row → Markdown. md maps reply HTML to Markdown; turnLike is turnLine()'s regex;
+// canvas(e) gives the link to its document, relative to the file being written; full says
+// whether the chat has a full export.
+function renderRow(e, { md, user, assistant, turnLike, timeZone, canvas, inChat, files, full }) {
   const t = stamp(secs(e), timeZone);
-  // prompts, replies and the site's drafts are Markdown: a line in one that reads like a
-  // turn's heading (drafts' too) is escaped, so it can't start a turn of its own; lines in
-  // fenced code are left alone, where a backslash would change the code
-  const turnLike = new RegExp(`^ {0,3}### (?:${reText(user)}|${reText(assistant)}(?: \\(draft \\d+\\))?) ·`);
-  const own = (text) => {
-    let fence = null;
-    return text.split("\n").map((l) => {
-      const f = /^ {0,3}(`{3,}|~{3,})/.exec(l);
-      if (f && (!fence || (f[1][0] === fence[0] && f[1].length >= fence.length && !l.trim().slice(f[1].length).trim()))) {
-        fence = fence ? null : f[1];
-        return l;
-      }
-      return !fence && turnLike.test(l) ? l.replace(/^( {0,3})/, "$1\\") : l;
-    }).join("\n");
-  };
+  const own = (text) => escapeTurns(text, turnLike);
   const out = [];
   if (e.site) out.push(`### ${user} · ${t}`, FROM_SITE, "", own(e.title.slice(PROMPTED.length)));
   else if (e.title.startsWith(PROMPTED)) out.push(`### ${user} · ${t}`, own(e.title.slice(PROMPTED.length)));
@@ -328,14 +339,17 @@ export function plan({ rows, other: otherProducts = 0, siteTurns: siteAdded = 0 
   // a chat with a Takeout prompt is named from it, so turns added from the site later don't
   // rename its file; chats whose name comes from the site (Takeout has no prompt of theirs)
   // are named after those, so they can't take such a chat's name (among themselves they are
-  // ordered by time, so an earlier one added later takes the plain name). A site prompt with
-  // no text names nothing: the next one with text does, or "untitled".
+  // ordered by their first turn's time, the one their file's date comes from, so an earlier
+  // one added later takes the plain name). A site prompt with no text names nothing: the next
+  // one with text does, or "untitled".
+  const turnLike = turnLine(user, assistant);
+  const when = (o) => secs(o.siteNamed ? o.from : o.first);
   const order = [...convs].map(([cid, es]) => {
     const takeout = es.filter((e) => !e.site), named = takeout.find(isPrompt);
     const site = es.filter((e) => e.site && isPrompt(e));
     const first = named || site.find((e) => !e.noText) || { ...site[0], title: "" };
     return { cid, es, first, from: takeout[0] || es[0], siteNamed: !named, onlySite: !takeout.length };
-  }).sort((a, b) => a.siteNamed - b.siteNamed || secs(a.first) - secs(b.first) || (a.cid < b.cid ? -1 : 1));
+  }).sort((a, b) => a.siteNamed - b.siteNamed || when(a) - when(b) || (a.cid < b.cid ? -1 : 1));
   for (const { cid, es, first, from, onlySite } of order) {
     const folder = Object.hasOwn(folders, cid) ? folders[cid] : unlisted;
     const base = `${day(from)} ${safeTitle(slug(first))}`;
@@ -359,7 +373,7 @@ export function plan({ rows, other: otherProducts = 0, siteTurns: siteAdded = 0 
         "has the reply text Takeout removed, and Gemini's thinking steps)");
       fullLinked++;
     }
-    const ctx = { md, user, assistant, timeZone, canvas: canvasLink(folder), inChat: true, files: realNames, full: hasFull };
+    const ctx = { md, user, assistant, turnLike, timeZone, canvas: canvasLink(folder), inChat: true, files: realNames, full: hasFull };
     const body = es.map((e) => renderRow(e, ctx)).join("\n\n");
     const c = es.reduce((k, e) => k + replies(e).filter(gutted).length, 0);
     prompts += n; cut += c; if (c) cutChats++; if (c && !hasFull) cutNoFull++; if (onlySite) siteOnly++;
@@ -367,7 +381,7 @@ export function plan({ rows, other: otherProducts = 0, siteTurns: siteAdded = 0 
   }
 
   if (loose.length) {
-    const ctx = { md, user, assistant, timeZone, canvas: canvasLink(other), inChat: false, files: realNames, full: false };
+    const ctx = { md, user, assistant, turnLike, timeZone, canvas: canvasLink(other), inChat: false, files: realNames, full: false };
     files.push({
       folder: other, name: "other-activity.md", kind: "other",
       text: "# Gemini activity outside the chats\n\n" +
