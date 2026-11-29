@@ -4,6 +4,7 @@ title: In-page panels show run state on their buttons; Close asks before discard
 status: To Do
 assignee: []
 created_date: '2026-11-29T20:34:39Z'
+updated_date: '2026-11-29T20:38:47Z'
 labels: []
 dependencies: []
 priority: medium
@@ -13,7 +14,7 @@ ordinal: 74000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Owner ruling (2026-11-29, 'File as described'). Today Close during a run, or before Save, discards everything collected without a word (messenger collector.js Close handler: stopRequested + panel.remove()). Across the Discord, Messenger and YouTube panels: Start disabled while a run is going; Stop disabled when idle, neutral style (it keeps the data); Save disabled until at least one item is collected; Close, while unsaved items exist, turns red and asks in place ('Close and discard N messages?', a second click confirms; no window.confirm). Colour never the only signal: native disabled state and wording carry it; AA contrast in both themes.
+Owner ruling (2026-11-29, 'File as described'). Today Close during a run, or before Save, discards everything collected without a word (messenger collector.js Close handler: stopRequested + panel.remove()). Scope, per panel: MESSENGER in full: Start disabled while a run is going; Stop disabled when idle, neutral style (it keeps the data); Save disabled until at least one message is collected. DISCORD: its one Auto-scroll/Stop toggle already shows the state in its label, and collecting is passive (the observer harvests whether or not auto-scroll runs), so only the Save and Close parts apply; discord/collector.js is mirrored in another repo, so its change follows the mirror rule in CLAUDE.md. YOUTUBE: out of scope (its panel is a click-through status line with no buttons). Close, on Messenger and Discord, while unsaved items exist: turns red and asks in place ('Close and discard N messages?', a second click confirms; no window.confirm). Unsaved = collected since the last successful Save (a Save resets the count). Colour never the only signal: native disabled state and wording carry it; AA contrast in both themes.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
