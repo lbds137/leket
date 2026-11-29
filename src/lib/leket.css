@@ -1,0 +1,40 @@
+/* Leket's shared look: the popup and the extension pages link this one file.
+   The in-page panels sit on other sites' pages and carry their own inline styles. */
+:root{
+  color-scheme:light dark;
+  --bg:#fff;--fg:#1e1f22;--surface:#f4f5f8;--muted:#4e5058;--line:#e3e5e8;
+  --accent:#3945d1;--accent-fg:#fff;--border:#767a85;
+  --warn:#7d4600;--ok:#116329;
+  --brand:#8A3B1F;--brand-fg:#FFF6E0;--wheat:#F3C969;
+  --radius:8px;--radius-control:6px;
+  --s1:4px;--s2:8px;--s3:12px;--s4:16px;
+  --font:system-ui,-apple-system,"Segoe UI",sans-serif;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#313338;--fg:#dbdee1;--surface:#2b2d31;--muted:#bec5cd;--line:#3f4147;
+    --accent:#b6beff;--accent-fg:#1e1f22;--border:#9499a3;
+    --warn:#f5bc36;--ok:#6ede75;
+  }
+}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 var(--font)}
+h1{margin:0 0 var(--s1)}
+a{color:var(--accent)}
+button{
+  font:inherit;box-sizing:border-box;min-height:32px;padding:var(--s1) var(--s3);
+  border-radius:var(--radius-control);border:1px solid var(--border);
+  background:transparent;color:var(--fg);cursor:pointer;
+}
+button:hover:not(:disabled){border-color:var(--accent)}
+button:disabled{opacity:.6;cursor:default}
+button:only-child{background:var(--accent);color:var(--accent-fg);border-color:var(--accent);font-weight:600}
+button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+textarea,input{
+  font-family:var(--font);box-sizing:border-box;min-height:32px;
+  border-radius:var(--radius-control);border:1px solid var(--border);
+  background:var(--surface);color:var(--fg);padding:var(--s1) var(--s2);
+}
+progress{accent-color:var(--accent)}
+.warn{color:var(--warn);border-left:3px solid var(--warn);padding-left:var(--s2);font-weight:600}
+.ok{color:var(--ok)}
+.ok::before{content:"✓ "}

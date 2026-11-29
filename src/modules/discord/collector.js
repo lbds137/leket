@@ -575,17 +575,39 @@
   // the panel's words are English: left to right even on a page an RTL locale mirrors
   panel.dir = "ltr";
   panel.style.cssText =
-    "position:fixed;top:8px;right:8px;z-index:99999;background:#111;color:#eee;max-width:420px;" +
-    "font:13px sans-serif;padding:8px 10px;border-radius:6px;border:1px solid #555";
+    "position:fixed;top:64px;right:12px;z-index:2147483647;background:#1e1f22;color:#fff;max-width:420px;" +
+    "font:13px/1.5 system-ui,-apple-system,'Segoe UI',sans-serif;text-align:left;padding:8px 12px;border-radius:8px;" +
+    "border:1px solid #9499a3;border-top:3px solid #F3C969;box-shadow:0 2px 8px rgba(0,0,0,.5)";
+  // the one rule inline styles can't carry: the inputs' placeholder text, at AA on their
+  // #2b2d31 field (#bec5cd, 7.9:1) instead of Chrome's grey (about 3:1); scoped to the panel
+  const placeholderStyle = document.createElement("style");
+  placeholderStyle.textContent = "#leket-panel input::placeholder{color:#bec5cd;opacity:1}";
+  panel.appendChild(placeholderStyle);
   const heading = document.createElement("div");
   heading.textContent = `Leket: ${NAME}`;
   heading.style.cssText = "font-weight:bold;margin-bottom:4px";
   panel.appendChild(heading);
   const status = document.createElement("div");
-  const btn = (label, fn) => {
+  // inline styles can't express :focus-visible, so the focus ring is set by hand
+  const focusRing = (el) => {
+    el.onfocus = () => {
+      if (typeof el.matches === "function" && el.matches(":focus-visible")) {
+        el.style.outline = "2px solid #b6beff";
+        el.style.outlineOffset = "2px";
+      }
+    };
+    el.onblur = () => { el.style.outline = ""; el.style.outlineOffset = ""; };
+  };
+  const fieldStyle = "box-sizing:border-box;min-height:28px;padding:4px 10px;font:inherit;border-radius:6px;"
+    + "background:#2b2d31;color:#dbdee1;border:1px solid #9499a3";
+  const btn = (label, fn, primary = false) => {
     const b = document.createElement("button");
     b.textContent = label;
-    b.style.cssText = "margin:6px 6px 0 0;padding:3px 8px;cursor:pointer";
+    b.style.cssText = "margin:6px 6px 0 0;cursor:pointer;box-sizing:border-box;min-height:28px;padding:4px 10px;"
+      + "font:inherit;border-radius:6px;"
+      + (primary ? "background:#b6beff;color:#1e1f22;border:1px solid #b6beff;font-weight:600"
+        : "background:#3f4147;color:#dbdee1;border:1px solid #9499a3");
+    focusRing(b);
     b.onclick = fn;
     panel.appendChild(b);
     return b;
@@ -651,12 +673,14 @@
   // may have left a gap).
   const startAt = document.createElement("input");
   startAt.placeholder = "start at YYYY-MM-DD (optional)";
-  startAt.style.cssText = "display:block;width:210px";
+  startAt.style.cssText = "display:block;width:210px;" + fieldStyle;
+  focusRing(startAt);
   panel.appendChild(startAt);
   // "stop at": in a busy server channel, scroll back only as far as this day
   const since = document.createElement("input");
   since.placeholder = "stop at YYYY-MM-DD (optional)";
-  since.style.cssText = "display:block;margin-top:6px;width:210px";
+  since.style.cssText = "display:block;margin-top:6px;width:210px;" + fieldStyle;
+  focusRing(since);
   panel.appendChild(since);
   // whether the export tab downloads the attachments into the zip too
   const withFiles = document.createElement("label");
@@ -903,7 +927,7 @@
       (notOpened ? `, ${notOpened} WOULD NOT OPEN: their messages are missing` +
         whereShut([...hidden.values()].filter((g) => !g.opened)) : "") +
       (expandError ? `; ERROR opening blocked/ignored messages: ${expandError}` : "");
-  });
+  }, true);
   btn("Close", () => {
     stopAuto();
     clearTimeout(observer.t);
