@@ -86,6 +86,7 @@ const WARM = [
   ["handoff-not-a-thread"],
   ["settled"],
   ["large"],
+  ["e2ee-cipher"],
 ];
 const POOL = 8;
 const warmQueue = [...WARM];
@@ -607,4 +608,40 @@ test("35. thread pin while waiting for rows: a move to a page with no rows is no
   assert.ok(page.movedLatencyMs <= 900, `moved status ${page.movedLatencyMs} ms after the move`);
   assert.equal(page.scrollsAfterMove, 0);
   assert.equal(page.postsWhileMoved, 0);
+});
+
+test("36. e2ee ciphertext: texts and quotes come from the row's text component, never the store's ciphertext; what stays encrypted is listed and retried", async () => {
+  const page = await runPage("e2ee-cipher");
+  const exp = page.export;
+  const CIPHER = /^(\d+##\d+)AQ[A-Za-z0-9+/]+={0,2}\1$/;
+  const msgOf = (id) => exp.messages.find((m) => m.id === id);
+  assert.equal(exp.count, 60);
+  for (const m of exp.messages) {
+    assert.ok(!CIPHER.test(m.text ?? ""), `no ciphertext text on ${m.id}`);
+    assert.ok(!CIPHER.test((m.reply_to && m.reply_to.text) ?? ""), `no ciphertext quote on ${m.id}`);
+  }
+  // the text component's plain text, past the same-id quote and the foreign-id decoy
+  assert.equal(msgOf("msg-002").text, "synthetic message 2");
+  assert.ok(!exp.messages.some((m) => m.text === "decoy foreign text"));
+  // a ciphertext without `=` padding is recognised too
+  assert.equal(msgOf("msg-006").text, "synthetic message 6");
+  // text component missing on the first mount: the row is read again and filled
+  assert.equal(page.rowVisits["msg-023"], 2);
+  assert.equal(msgOf("msg-023").text, "synthetic message 23");
+  // quotes: the plain replySnippet beats an encrypted replyMessageText; an encrypted-only
+  // quote takes its collected source's words, and stays null when the source never came
+  assert.deepEqual(msgOf("msg-011").reply_to, { text: "earlier synthetic line" });
+  assert.deepEqual(msgOf("msg-013").reply_to, { text: "synthetic message 11" });
+  assert.deepEqual(msgOf("msg-015").reply_to, { text: null });
+  // never rendered: null text, listed, and counted in both statuses
+  assert.equal(msgOf("msg-008").text, null);
+  assert.deepEqual(exp.text_not_read.map((x) => [x.message_id, x.part]), [["msg-008", "text"], ["msg-015", "reply"]]);
+  assert.match(page.statusAfterSweep, / 2 texts were still encrypted and saved as "could not be read"\.$/);
+  assert.match(page.statusAfterSave, / 2 texts were still encrypted/);
+});
+
+test("37. plain threads carry an empty text_not_read and no encrypted note", async () => {
+  const page = await runPage("full");
+  assert.deepEqual(page.export.text_not_read, []);
+  assert.doesNotMatch(page.statusAfterSweep, /encrypted/);
 });

@@ -62,21 +62,37 @@
     return out;
   }
 
-  function normalize(message, senderName = null, outgoing = null) {
+  // A thread migrated to end-to-end encryption can keep each text in the message store as
+  // ciphertext wrapped in two copies of one `<digits>##<digits>` tag; only the page's text
+  // component holds the words the screen shows. The base64 body may or may not end in `=`.
+  const CIPHER_RE = /^(\d+##\d+)AQ[A-Za-z0-9+/]+={0,2}\1$/;
+  function isCipherText(s) {
+    return typeof s === "string" && CIPHER_RE.test(s);
+  }
+
+  // renderedText: the text the row's own text component was given, read by the collector
+  // when the store's text is ciphertext. Ciphertext itself is never kept: an unreadable
+  // text or reply quote is null (a reply quote stays as { text: null } so the reply shows).
+  function normalize(message, senderName = null, outgoing = null, renderedText = null) {
     if (!message || typeof message !== "object") return null;
     const sid = i64(message.senderId);
-    const replyText = message.replyMessageText ?? message.replySnippet ?? null;
+    const replies = [message.replyMessageText, message.replySnippet].filter((r) => r != null).map(String);
+    const replyText = replies.length ? (replies.find((r) => !isCipherText(r)) ?? null) : undefined;
     const edits = Array.isArray(message.editCount) ? i64(message.editCount) : message.editCount;
+    const stored = message.text != null ? String(message.text) : null;
+    const text = isCipherText(stored)
+      ? (typeof renderedText === "string" && !isCipherText(renderedText) ? renderedText : null)
+      : stored;
     return {
       id: message.messageId != null ? String(message.messageId) : null,
       time: toIso(message.timestampMs),
       sender_id: sid !== null ? sid.toString() : null,
       sender: senderName ?? null,
       outgoing: typeof outgoing === "boolean" ? outgoing : null,
-      text: message.text != null ? String(message.text) : null,
+      text,
       unsent: Boolean(message.isUnsent),
       edited: Boolean(edits && Number(edits) > 0),
-      reply_to: replyText !== null ? { text: String(replyText) } : null,
+      reply_to: replyText !== undefined ? { text: replyText } : null,
       kinds: contentKinds(message.displayedContentTypes),
       link: null,
       media: [],
@@ -188,6 +204,14 @@
       list.push(x);
       missing.set(x.message_id, list);
     }
+    // message id -> the parts ("text", "reply") whose words the save could not read
+    const unread = new Map();
+    for (const x of (exp && Array.isArray(exp.text_not_read) ? exp.text_not_read : [])) {
+      if (!x || x.message_id == null) continue;
+      const parts = unread.get(x.message_id) || new Set();
+      parts.add(x.part);
+      unread.set(x.message_id, parts);
+    }
     const dated = [];
     const undated = [];
     for (const m of messages) {
@@ -215,10 +239,14 @@
       const name = oneLine(m.sender) || oneLine(m.sender_id) || "unknown";
       const label = `${escapeInline(name)}${m.outgoing === true ? " (you)" : ""}`;
       const blocks = [`**${label}**${hhmm ? ` ${hhmm}` : ""}`];
+      const unreadParts = unread.get(m.id) || new Set();
       if (m.reply_to && m.reply_to.text != null && String(m.reply_to.text).trim() !== "") {
         blocks.push(paragraphs(m.reply_to.text, "> "));
+      } else if (unreadParts.has("reply")) {
+        blocks.push("> [quoted message, could not be read]");
       }
       if (m.text != null && String(m.text).trim() !== "") blocks.push(paragraphs(m.text));
+      else if (unreadParts.has("text")) blocks.push("[text, could not be read]");
 
       const notes = [];
       if (m.unsent) notes.push("[unsent]");
@@ -263,7 +291,7 @@
     return `${out.join("\n\n")}\n`;
   }
 
-  const api = { i64, toIso, contentKinds, normalize, renderMarkdown, safePart, mediaName, validMediaName, validSaveName };
+  const api = { i64, toIso, contentKinds, isCipherText, normalize, renderMarkdown, safePart, mediaName, validMediaName, validSaveName };
   globalThis.LeketMessengerRead = api;
   if (typeof module === "object" && module) module.exports = api;
 })();
