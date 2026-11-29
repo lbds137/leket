@@ -1,0 +1,27 @@
+---
+id: TASK-61
+title: >-
+  Messenger: photos and videos served over https (Facebook's CDN) are never
+  saved
+status: To Do
+assignee: []
+created_date: '2026-11-29T22:22:54Z'
+labels:
+  - messenger
+dependencies: []
+priority: medium
+ordinal: 76000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+11-29 export page of the e2ee re-save (0.19.2, facebook.com, counts only): 0 photos and 0 videos saved; 61 media seen but not captured, all with reason 'not a data: or blob: source (https)' (55 photos, 6 videos by the listed kinds). By design today: docs/messenger-spec.md:189-190 adds no CDN host permission ('nothing is fetched from them') and :39 marks facebook.com photos unverified; collector.js setNotCaptured for non-data:/blob: srcs. Fix needs a host permission for Facebook's CDN (Lila's call: a new permission is user-visible and may prompt her friend to re-accept; optional_host_permissions asked at Save only when https media exist avoids a forced re-accept). Then fetch those srcs from an extension context (export tab or background), keep the media_not_captured reasons for what still fails, and confirm live on this thread (counts and shape only).
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 A save of a thread whose media are https CDN images saves those photos
+- [ ] #2 https videos are saved or named in media_not_captured with a reason that says why
+- [ ] #3 No CDN permission is used without the permission decision recorded in the task
+<!-- AC:END -->
