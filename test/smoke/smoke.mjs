@@ -301,7 +301,8 @@ const replikaPage = `<!doctype html><html><head><title>my replika</title></head>
   + `<script>localStorage.setItem("auth", JSON.stringify({ userId: "smoke-user", deviceId: "smoke-device", authToken: "smoke-token" }));`
   + `localStorage.setItem("ws", JSON.stringify({ chatId: "smoke-chat" }));`
   + `localStorage.setItem("profile", JSON.stringify({ userProfile: { first_name: "Ada" }, bot: { name: "Echo" } }));</script></body></html>`;
-const messengerCollectorPage = `<!doctype html><html><head><title>(2) Ada Example | Messenger</title>
+// dir="rtl" as Messenger serves it to an RTL locale (Hebrew): the panel must still read left to right
+const messengerCollectorPage = `<!doctype html><html dir="rtl"><head><title>(2) Ada Example | Messenger</title>
 <meta name="leket-poll-ms" content="40"></head><body>`
   + `<div role="main"><div id="scroller" style="height:200px;overflow-y:auto"></div></div>`
   + `<script>(() => {
@@ -1555,6 +1556,9 @@ async function scenarios(cdp, downloads) {
       "the collector panel and bridge mark on the Messenger tab",
     ).catch(soft(() => false));
     check(mounted === true, "messenger-collector: #leket-messenger-panel and bridge mark mounted");
+    const direction = await evalIn(thread.sessionId, `(() => { const p = document.getElementById("leket-messenger-panel");
+      return p && [document.documentElement.dir, getComputedStyle(p).direction, getComputedStyle(p.querySelector("div") || p).direction].join(","); })()`);
+    check(direction === "rtl,ltr,ltr", `messenger-collector: the panel and its lines read left to right on an RTL page (page,panel,line = ${direction})`);
 
     await evalIn(thread.sessionId, `[...document.querySelectorAll("#leket-messenger-panel button")].find((b) => b.textContent === "Start").click(), true`);
     const swept = await waitFor(
