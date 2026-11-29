@@ -3,6 +3,18 @@
 const link = (id) => [{ name: "Gemini Apps", url: `https://gemini.google.com/app/${id}` }];
 const row = (time, title, more = {}) => ({ header: "Gemini Apps", title, time, products: ["Gemini Apps"], activityControls: ["Gemini Apps Activity"], ...more });
 
+// A synthetic site copy: the shape gemini.google.com's hNvQHb batchexecute answer has (a
+// guard line, then length-prefixed JSON lines; the "wrb.fr" one carries the chat as a JSON
+// string whose [0] is its turns). turns: [{ at: [seconds, nanoseconds], prompt, drafts }].
+export function siteCopy(id, turns) {
+  const turn = ({ at, prompt, drafts }) => [[id, `r_${at[0]}`], [`c_${id}`, `r_${at[0]}`, `rc_${at[0]}`],
+    [[prompt, null, null, null, []], 1, null, 0, "x", 0],
+    [drafts.map((d, i) => [`rc_${i}`, [d], []]), null, null, "rc_0", []], at];
+  const wrb = JSON.stringify([["wrb.fr", "hNvQHb", JSON.stringify([turns.map(turn), null, null, []]), null, null, null, "generic"]]);
+  const di = JSON.stringify([["di", 55], ["af.httprm", 54, "-1", 3]]);
+  return `)]}'\n\n${wrb.length}\n${wrb}\n${di.length}\n${di}\n`;
+}
+
 export function geminiSnapshots() {
   const older = [
     row("2025-03-01T09:00:00.250Z", "Prompted Plan a trip to Lisbon: 3 days, *cheap*", {

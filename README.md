@@ -147,10 +147,12 @@ An export is the zip ChatGPT's "Export data" emails you a link to (or the folder
 ### Gemini activity (Google Takeout) to Markdown
 
 ```
-node bin/leket.js convert gemini <takeout>... [--out DIR] [--user LABEL] [--assistant LABEL] [--tz ZONE] [--folders FILE] [--unlisted FOLDER] [--titles FILE] [--other FOLDER]
+node bin/leket.js convert gemini <takeout>... [--out DIR] [--user LABEL] [--assistant LABEL] [--tz ZONE] [--folders FILE] [--unlisted FOLDER] [--titles FILE] [--other FOLDER] [--site DIR] [--full-exports FILE] [--files FILE]
 ```
 
 A Takeout is the zip Google Takeout makes of "My Activity" with Gemini Apps chosen, in JSON (or the folder it unzips to), or the activity JSON file in it, whatever its language names it. Takeout keeps one row per prompt, with Gemini's replies as HTML and a link to the chat each belongs to. This rebuilds one `YYYY-MM-DD First words of the first prompt.md` per chat, with each prompt and reply under a `### User · time` heading, the replies turned into Markdown (no pandoc needed), drafts numbered, and the files and Gem each prompt used listed. A reply Takeout removed text from is marked. Rows that belong to no chat (Canvas documents, feedback, phone Assistant actions) go to `other-activity.md`, and each Canvas document's text to `canvases/`, both under `--other` (default: the output folder). Several Takeouts are merged, oldest first: the first one that has a row keeps its copy, so a newer Takeout made after chats were deleted loses nothing. `--titles` (a tab-separated file with `id` and `title` columns) gives chats the titles Takeout doesn't keep; `--folders` and `--unlisted` work as for ChatGPT; `--assistant` defaults to `Gemini`.
+
+Takeout leaves some turns out (a prompt with no text, a repeated prompt, now and then a whole chat). `--site DIR` takes a folder of `<chat id>.txt` files, each one chat as gemini.google.com returns it (the text of its `hNvQHb` batchexecute call): turns there that no Takeout row lies within 5 seconds of are added, marked as read from the site, and a chat Takeout has none of gets its own file. A chat keeps the name its Takeout rows give it, so adding site copies later renames nothing. `--full-exports FILE` (tab-separated, `id` and `file` columns, each file relative to FILE's folder) links each listed chat's AI Chat Exporter export from a `Full export:` header line; a listed file that isn't there is an error. `--files FILE` (tab-separated, a `name` column) gives the attachments' real names, shown beside the names Takeout stored them under.
 
 ### Character-chat exports to Markdown
 

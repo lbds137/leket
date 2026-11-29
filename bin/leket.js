@@ -45,7 +45,7 @@ import {
 import { mergeSaves, render as renderDiscord } from "../src/modules/discord/convert.js";
 import { collect as collectChatgpt, plan as planChatgpt } from "../src/convert/chatgpt.js";
 import { NOT_A_FOLDER, RESERVED_STEM, UNSAFE, badFolder, safeTitle, word } from "../src/convert/common.js";
-import { collect as collectGemini, plan as planGemini } from "../src/convert/gemini.js";
+import { collect as collectGemini, fileNames, plan as planGemini } from "../src/convert/gemini.js";
 import { collect as collectCharacterChat, plan as planCharacterChat } from "../src/convert/character-chat.js";
 import { turns as claudeCodeTurns, plan as planClaudeCode, planSegments as planClaudeCodeSegments } from "../src/convert/claude-code.js";
 import { digits as smsDigits, keyOf as smsKey, messages as smsMessages, plan as planSms } from "../src/convert/sms.js";
@@ -124,6 +124,7 @@ usage: leket convert chatgpt <export>... [--out DIR] [--user LABEL] [--assistant
 
 usage: leket convert gemini <takeout>... [--out DIR] [--user LABEL] [--assistant LABEL]
          [--tz ZONE] [--folders FILE] [--unlisted FOLDER] [--titles FILE] [--other FOLDER]
+         [--site DIR] [--full-exports FILE] [--files FILE]
 
   Turns Google Takeout's Gemini activity ("My Activity" JSON) into one Markdown file per
   chat, Gemini's replies converted from HTML. A takeout is its folder (searched for the
@@ -137,6 +138,16 @@ usage: leket convert gemini <takeout>... [--out DIR] [--user LABEL] [--assistant
   --titles FILE      a tab-separated file whose header names an id and a title column:
                      the title shown for each listed chat (Takeout has none)
   --other FOLDER     where other-activity.md and canvases/ go (default: DIR)
+  --site DIR         a folder of <chat id>.txt files, each one chat as gemini.google.com
+                     returns it (its hNvQHb batchexecute answer): turns Takeout left out
+                     are added, marked as read from the site, and so are chats Takeout
+                     has none of; a chat keeps the file name its Takeout rows give it
+  --full-exports FILE  a tab-separated file whose header names an id and a file column,
+                     the file (relative to FILE's folder) that chat's AI Chat Exporter
+                     export: a "Full export:" line in that chat's header links it
+  --files FILE       a tab-separated file whose header names a name column: the
+                     attachments' real file names, shown beside the names Takeout stored
+                     them under (matched without the extension and punctuation)
   Exit: as for chatgpt.
 
 usage: leket convert character-chat <export.json>... [--out DIR] [--user LABEL]
@@ -773,6 +784,41 @@ export const readFolders = (path) => readIdTsv(path, "--folders", "folder",
 // --titles: a tab-separated file with a header row naming an "id" and a "title" column
 export const readTitles = (path) => readIdTsv(path, "--titles", "title", (t) => (t ? "" : "which is empty"));
 
+// --full-exports: a tab-separated file with a header row naming an "id" and a "file" column,
+// each file (relative to the list's folder) a chat's AI Chat Exporter export → a map of chat
+// id → that file's path relative to the output folder `out`, "/"-separated. A listed file
+// that isn't there is an error: its link would lead nowhere.
+export async function readFullExports(path, out) {
+  const map = await readIdTsv(path, "--full-exports", "file", (f) => (f ? "" : "which is empty"));
+  for (const id of Object.keys(map)) {
+    const file = resolve(dirname(path), map[id]);
+    try { await access(file, constants.R_OK); } catch {
+      throw new Error(`--full-exports ${path}: the file listed for ${shown(id)}, ${shown(file)}, can't be read`);
+    }
+    map[id] = relative(resolve(out), file).split(sep).join("/");
+  }
+  return map;
+}
+
+// --site: a folder of <chat id>.txt files, each one chat as gemini.google.com returns it
+// → [{ label, id, text }]. Other files are passed over; a .txt not named for a chat id is
+// an error (the id says which chat its turns belong to).
+export async function readSiteCopies(dir) {
+  let names;
+  try { names = await readdir(dir); } catch (e) { throw new Error(`--site ${dir}: ${e.code === "ENOTDIR" ? "isn't a folder" : e.message}`); }
+  const copies = [];
+  for (const name of names.filter((n) => /\.txt$/i.test(n)).sort()) {
+    const id = name.slice(0, -4);
+    if (!/^[0-9a-f]+$/.test(id)) throw new Error(`--site ${dir}: ${shown(name)} isn't named for a chat id (the hex part of gemini.google.com/app/<id>, then .txt)`);
+    copies.push({ label: `--site ${join(dir, name)}`, id, text: await readFile(join(dir, name), "utf8") });
+  }
+  return copies;
+}
+
+// --files: a tab-separated file with a header row naming a "name" column, the attachments'
+// real file names (other columns, e.g. bytes and md5, are passed over)
+export const readFileNames = async (path) => fileNames((await readTsvColumns(path, "--files", ["name"])).map((r) => r.name));
+
 // The tab-separated rows under a header row naming every one of `columns` (any order), each as
 // { row: its line number, [column]: its trimmed cell }; blank lines skipped. Throws, naming the
 // columns the header lacks.
@@ -917,7 +963,10 @@ export async function readGeminiExport(path, { skipped = [], limit = MAX_STRING_
   return found;
 }
 
-export async function convertGemini(paths, { out = ".", user, assistant, tz = "UTC", folders: foldersPath, titles: titlesPath, unlisted = "", other = "" } = {}) {
+export async function convertGemini(paths, {
+  out = ".", user, assistant, tz = "UTC", folders: foldersPath, titles: titlesPath, unlisted = "", other = "",
+  site: sitePath, fullExports: fullPath, files: filesPath,
+} = {}) {
   let planned;
   const skipped = [];
   try {
@@ -925,10 +974,14 @@ export async function convertGemini(paths, { out = ".", user, assistant, tz = "U
     for (const p of paths) snapshots.push(...await readGeminiExport(p, { skipped }));
     const folders = foldersPath ? await readFolders(foldersPath) : {};
     const titles = titlesPath ? await readTitles(titlesPath) : {};
-    const collected = collectGemini(snapshots);
+    const full = fullPath ? await readFullExports(fullPath, out) : {};
+    const files = filesPath ? await readFileNames(filesPath) : new Map();
+    const sites = sitePath ? await readSiteCopies(sitePath) : [];
+    const collected = collectGemini(snapshots, sites);
     if (!collected.rows.length) throw new Error(`no Gemini rows in ${paths.length} export(s)${collected.other ? ` (${collected.other} rows of other Google products)` : ""}`);
     // every file is rendered before any is written, so a render error writes nothing
-    planned = planGemini(collected, { folders, titles, unlisted, other, user, assistant, timeZone: tz });
+    planned = planGemini(collected, { folders, titles, full, files, unlisted, other, user, assistant, timeZone: tz });
+    planned.siteCopies = sites.length;
   } catch (e) {
     process.stderr.write(`leket: ${e.message}; nothing written.\n`);
     return 1;
@@ -938,7 +991,9 @@ export async function convertGemini(paths, { out = ".", user, assistant, tz = "U
   const unknown = Object.entries(s.unknown).map(([k, n]) => `${shown(k)} ${n}`).join(", ");
   process.stderr.write([
     `leket: ${s.chats} chats (${s.prompts} prompts, ${s.replies} replies), ${s.loose} rows outside chats, ${s.canvases} canvases, from ${s.rows} rows in ${paths.length} export(s); times in ${tz}.`,
-    s.cut ? `Replies Takeout removed text from: ${s.cut}, in ${s.cutChats} chats.` : "",
+    s.cut ? `Replies Takeout removed text from: ${s.cut}, in ${s.cutChats} chats${fullPath ? `, ${s.cutNoFull} of them with no full export` : ""}.` : "",
+    sitePath ? `Turns read from ${planned.siteCopies} site copies that Takeout left out: ${s.siteTurns}${s.siteOnly ? `, ${s.siteOnly} chats Takeout has none of` : ""}.` : "",
+    fullPath ? `Chats linked to a full export: ${s.fullLinked}.` : "",
     s.short ? `Replies whose Markdown has under 98% of the HTML's letters: ${s.short}.` : "",
     unknown ? `HTML tags kept as text: ${unknown}.` : "",
     s.otherProducts ? `Rows of other Google products passed over: ${s.otherProducts}.` : "",
@@ -1540,11 +1595,15 @@ const CONVERT_OPTIONS = {
   folders: { type: "string" }, unlisted: { type: "string" }, help: { type: "boolean", short: "h" },
 };
 
-// `convert chatgpt` and `convert gemini`: the same options, gemini adding --titles and --other
+// `convert chatgpt` and `convert gemini`: the same options, gemini adding --titles, --other,
+// --site, --full-exports and --files
 async function convertExportMain(kind, args) {
   let parsed;
   try {
-    const options = kind === "gemini" ? { ...CONVERT_OPTIONS, titles: { type: "string" }, other: { type: "string" } } : CONVERT_OPTIONS;
+    const options = kind === "gemini" ? {
+      ...CONVERT_OPTIONS, titles: { type: "string" }, other: { type: "string" },
+      site: { type: "string" }, "full-exports": { type: "string" }, files: { type: "string" },
+    } : CONVERT_OPTIONS;
     parsed = parseArgs({ args, allowPositionals: true, options });
   } catch (e) {
     process.stderr.write(`leket: ${e.message}\n${CONVERT_USAGE}\n`);
@@ -1558,7 +1617,9 @@ async function convertExportMain(kind, args) {
   if (bad) return fail(bad);
   for (const k of ["unlisted", "other"]) if (v[k] !== undefined && badFolder(v[k])) return fail(`--${k} takes a relative folder (no \\ : * ? " < > |, . or .. parts, no part ending in a dot or space, no Windows reserved name like con, nul, conin$ or conout$, no control characters)`);
   const opts = { out: v.out, user: v.user, assistant: v.assistant, tz: v.tz, folders: v.folders, unlisted: v.unlisted };
-  return kind === "gemini" ? convertGemini(positionals, { ...opts, titles: v.titles, other: v.other }) : convertChatgpt(positionals, opts);
+  return kind === "gemini"
+    ? convertGemini(positionals, { ...opts, titles: v.titles, other: v.other, site: v.site, fullExports: v["full-exports"], files: v.files })
+    : convertChatgpt(positionals, opts);
 }
 
 async function convertMain(rest) {

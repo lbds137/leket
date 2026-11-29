@@ -17,6 +17,12 @@
 //
 // Rows that belong to no chat (a Canvas, feedback, phone Assistant actions) go to
 // other-activity.md, and each Canvas document's text to canvases/.
+//
+// Takeout leaves some turns out (a prompt with no text, a repeated prompt, now and then a
+// whole chat). A site copy is one conversation as gemini.google.com itself returns it (the
+// text of its hNvQHb batchexecute call): turns there that no Takeout row of that chat lies
+// within 5 seconds of are added, marked as read from the site. A chat's file name comes from
+// its Takeout rows when it has any, so adding site copies later never renames a file.
 // Pure: no file access. bin/leket.js reads the exports and writes what plan() returns.
 import { codeSpan, decode, escapeHeading, escapeText, htmlToMarkdown } from "../lib/html-md.js";
 import { safeTitle, stamp } from "./common.js";
@@ -44,10 +50,46 @@ const isGemini = (e) => /Gemini/.test(str(e.header)) || list(e.products).some((p
 const isPrompt = (e) => e.title.startsWith(PROMPTED) || e.title.startsWith(ADDED);
 const secs = (e) => { const t = Date.parse(e.time); return Number.isNaN(t) ? Infinity : t / 1000; };
 
-// Snapshots in the order given ([{ label, rows }]) → { rows (oldest first), other }: the
-// Gemini rows of all of them, each (time, title) once, from the first snapshot that has it;
-// `other` counts rows of other Google products (a whole-account Takeout has those too).
-export function collect(snapshots) {
+const SITE_ONLY_PROMPT = "*(no text in this prompt)*";
+// a turn's time on the site is [seconds, nanoseconds]; a Takeout row this close is the same turn
+const SAME_TURN_SECS = 5;
+
+// One site copy (the text gemini.google.com returns for chat `id`) → the turns in it that no
+// row in `rows` of the same chat covers, shaped like Takeout rows: the prompt in the title,
+// the reply drafts (Markdown, as the site sends them) under `site`. Throws when the text
+// isn't a site copy.
+export function siteTurns(id, text, rows) {
+  const bad = (why) => new Error(`isn't a gemini.google.com chat copy (${why})`);
+  const line = str(text).split("\n").find((l) => l.includes('"wrb.fr"'));
+  if (!line) throw bad('no "wrb.fr" line');
+  let turns;
+  try { turns = JSON.parse(JSON.parse(line)[0][2])[0]; } catch (e) { throw bad(e.message); }
+  if (!Array.isArray(turns)) throw bad("no list of turns");
+  const have = rows.filter((e) => convId(e) === id).map(secs);
+  const out = [];
+  for (const turn of turns) {
+    const at = list(turn)[4];
+    if (!Array.isArray(at) || typeof at[0] !== "number") throw bad("a turn has no time");
+    const ms = Math.floor(at[0] * 1000 + (typeof at[1] === "number" ? at[1] : 0) / 1e6);
+    if (have.some((h) => Math.abs(ms / 1000 - h) < SAME_TURN_SECS)) continue;
+    const prompt = str(list(list(turn[2])[0])[0]) || SITE_ONLY_PROMPT;
+    const drafts = list(list(turn[3])[0]).map((c) => str(list(list(c)[1])[0])).filter(Boolean);
+    out.push({
+      header: "Gemini Apps", time: new Date(ms).toISOString(), title: PROMPTED + prompt,
+      details: [{ url: `https://gemini.google.com/app/${id}` }], site: [...new Set(drafts)],
+    });
+  }
+  return out;
+}
+
+const bySecs = (a, b) => secs(a) - secs(b) || (a.time < b.time ? -1 : a.time > b.time ? 1 : 0);
+
+// Snapshots in the order given ([{ label, rows }]) and site copies ([{ label, id, text }]) →
+// { rows (oldest first), other, siteTurns }: the Gemini rows of all the snapshots, each
+// (time, title) once, from the first snapshot that has it, and the site copies' turns that
+// no Takeout row covers; `other` counts rows of other Google products (a whole-account
+// Takeout has those too).
+export function collect(snapshots, sites = []) {
   const seen = new Map();
   let other = 0;
   for (const s of snapshots) {
@@ -58,8 +100,17 @@ export function collect(snapshots) {
       if (!seen.has(key)) seen.set(key, e);
     }
   }
-  const rows = [...seen.values()].sort((a, b) => secs(a) - secs(b) || (a.time < b.time ? -1 : a.time > b.time ? 1 : 0));
-  return { rows, other };
+  const takeout = [...seen.values()];
+  let added = 0;
+  for (const s of sites) {
+    let found;
+    try { found = siteTurns(s.id, s.text, takeout); } catch (e) { throw new Error(`${s.label} ${e.message}`); }
+    for (const e of found) {
+      const key = JSON.stringify([e.time, e.title]);
+      if (!seen.has(key)) { seen.set(key, e); added++; }
+    }
+  }
+  return { rows: [...seen.values()].sort(bySecs), other, siteTurns: added };
 }
 
 export function canvasDoc(e) {
@@ -93,29 +144,48 @@ export function slug(e) {
   return text || "untitled";
 }
 
-// blockquote lines for what Takeout says about attachments and images
-function fileLines(e) {
+// Takeout's zip changes some extensions and punctuation in a stored file's name; a real
+// file name and its stored one match on this (Python's \W, as the original compared them)
+export const stemKey = (name) => name.replace(/\.[^.]*$/, "").replace(/[^\p{L}\p{N}_]/gu, "_");
+
+// real file names ([name]) → Map of stemKey → the first name with that key
+export function fileNames(names) {
+  const m = new Map();
+  for (const n of names) if (typeof n === "string" && n && !m.has(stemKey(n))) m.set(stemKey(n), n);
+  return m;
+}
+
+// blockquote lines for what Takeout says about attachments and images; files (fileNames)
+// gives a stored file's real name, shown with the stored one beside it
+function fileLines(e, files) {
+  const shownName = (stored) => {
+    const real = files.get(stemKey(stored));
+    return real && real !== stored ? `${codeSpan(real)}, in Takeout as ${codeSpan(stored)}` : codeSpan(stored);
+  };
   const lines = [], named = new Set();
   for (const s of list(e.subtitles)) {
     let text = str(s?.name).trim();
     const url = str(s?.url);
     if (str(s?.name).includes("\n")) continue; // a Canvas document: written to canvases/
     if (/^https?:/.test(url)) text += ` <${url}>`;
-    else if (url) { named.add(url); text += ` (saved as ${codeSpan(url)})`; }
+    else if (url) { named.add(url); text += ` (saved as ${shownName(url)})`; }
     lines.push(`> ${text}`);
   }
   const extra = [...list(e.attachedFiles).filter((x) => typeof x === "string")];
   if (typeof e.imageFile === "string" && e.imageFile) extra.push(e.imageFile);
-  for (const name of new Set(extra)) if (name && !named.has(name)) lines.push(`> file: ${codeSpan(name)}`);
+  for (const name of new Set(extra)) if (name && !named.has(name)) lines.push(`> file: ${shownName(name)}`);
   return lines;
 }
 
+const FROM_SITE = "*(read from gemini.google.com; Takeout left this turn out)*";
+
 // one row → Markdown. md maps reply HTML to Markdown; canvas(e) gives the link to its
-// document, relative to the file being written.
-function renderRow(e, { md, user, assistant, timeZone, canvas, inChat }) {
+// document, relative to the file being written; full says whether the chat has a full export.
+function renderRow(e, { md, user, assistant, timeZone, canvas, inChat, files, full }) {
   const t = stamp(secs(e), timeZone);
   const out = [];
-  if (e.title.startsWith(PROMPTED)) out.push(`### ${user} · ${t}`, e.title.slice(PROMPTED.length));
+  if (e.site) out.push(`### ${user} · ${t}`, FROM_SITE, "", e.title.slice(PROMPTED.length));
+  else if (e.title.startsWith(PROMPTED)) out.push(`### ${user} · ${t}`, e.title.slice(PROMPTED.length));
   else if (e.title.startsWith(ADDED)) out.push(`### ${user} · ${t}`, "*(chat added from a shared link)*", "", e.title.slice(ADDED.length));
   else {
     out.push(`*${escapeText(e.title.trim())} · ${t}*`);
@@ -123,13 +193,15 @@ function renderRow(e, { md, user, assistant, timeZone, canvas, inChat }) {
     if (cid && !inChat) out.push(`https://gemini.google.com/app/${cid}`);
     if (canvasDoc(e)) out.push(`Document: ${canvas(e)}`);
   }
-  const fl = fileLines(e);
+  const fl = fileLines(e, files);
   if (fl.length) out.push("", ...fl);
+  const label = (i) => `### ${i ? `${assistant} (draft ${i + 1})` : assistant} · ${t}`;
   for (const [i, h] of replies(e).entries()) {
-    out.push("", `### ${i ? `${assistant} (draft ${i + 1})` : assistant} · ${t}`);
-    if (gutted(h)) out.push("*(Takeout removed text from this reply; gemini.google.com may still have it)*", "");
+    out.push("", label(i));
+    if (gutted(h)) out.push(`*(Takeout removed text from this reply; ${full ? "the full export in the header has it" : "gemini.google.com may still have it"})*`, "");
     out.push(md.get(h));
   }
+  for (const [i, text] of list(e.site).entries()) out.push("", label(i), text);
   return out.join("\n");
 }
 
@@ -146,9 +218,13 @@ const pathTo = (from, to) => {
 // Every file to write: [{ folder, name, text, kind: "chat" | "other" | "canvas", id?, prompts? }]
 // and the run's numbers. folders maps a chat id to its folder (relative to the output
 // folder), unlisted is where the others go, other is where other-activity.md and canvases/
-// go ("" = the output folder itself). titles maps a chat id to the title to show.
-export function plan({ rows, other: otherProducts = 0 }, {
-  folders = {}, unlisted = "", other = "", titles = {}, user = "User", assistant = "Gemini", timeZone = "UTC",
+// go ("" = the output folder itself). titles maps a chat id to the title to show. full maps
+// a chat id to its full export (the AI Chat Exporter plug-in's), as a path relative to the
+// output folder ("/"-separated, may start with ..). files is fileNames() of the attachments'
+// real names.
+export function plan({ rows, other: otherProducts = 0, siteTurns: siteAdded = 0 }, {
+  folders = {}, unlisted = "", other = "", titles = {}, full = {}, files: realNames = new Map(),
+  user = "User", assistant = "Gemini", timeZone = "UTC",
 } = {}) {
   const fragments = [...new Set(rows.flatMap(replies))];
   const unknown = Object.create(null);
@@ -194,12 +270,16 @@ export function plan({ rows, other: otherProducts = 0 }, {
 
   // the canvases' names are taken too: --folders can send a chat into the canvas folder
   const files = [], taken = new Set(canvasFiles.map((f) => `${f.folder}/${f.name}`.toLowerCase()));
-  let prompts = 0, cut = 0, cutChats = 0;
-  const order = [...convs].map(([cid, es]) => ({ cid, es, first: es.find(isPrompt) }))
-    .sort((a, b) => secs(a.first) - secs(b.first) || (a.cid < b.cid ? -1 : 1));
-  for (const { cid, es, first } of order) {
+  let prompts = 0, cut = 0, cutChats = 0, cutNoFull = 0, siteOnly = 0, fullLinked = 0;
+  // a chat is named from its Takeout rows, so turns added from the site later never rename
+  // its file; chats only the site has are named last, so they never take a Takeout chat's name
+  const order = [...convs].map(([cid, es]) => {
+    const takeout = es.filter((e) => !e.site);
+    return { cid, es, first: takeout.find(isPrompt) || es.find(isPrompt), from: takeout[0] || es[0], onlySite: !takeout.length };
+  }).sort((a, b) => a.onlySite - b.onlySite || secs(a.first) - secs(b.first) || (a.cid < b.cid ? -1 : 1));
+  for (const { cid, es, first, from, onlySite } of order) {
     const folder = Object.hasOwn(folders, cid) ? folders[cid] : unlisted;
-    const base = `${day(es[0])} ${safeTitle(slug(first))}`;
+    const base = `${day(from)} ${safeTitle(slug(first))}`;
     const key = (n) => `${folder}/${n}`.toLowerCase();
     let name = `${base}.md`;
     if (taken.has(key(name))) name = `${base} (${cid.slice(0, 6)}).md`;
@@ -212,15 +292,23 @@ export function plan({ rows, other: otherProducts = 0 }, {
       `Conversation: https://gemini.google.com/app/${cid}`,
       `First: ${stamp(secs(es[0]), timeZone)}`, `Last: ${stamp(secs(es[es.length - 1]), timeZone)}`, `Prompts: ${n}`];
     if (gems.length) head.push(`Gem: ${gems.join(", ")}`);
-    const ctx = { md, user, assistant, timeZone, canvas: canvasLink(folder), inChat: true };
+    const fromSite = es.filter((e) => e.site).length;
+    if (fromSite) head.push(`Read from gemini.google.com: ${fromSite} ${fromSite === 1 ? "turn" : "turns"} Takeout left out${onlySite ? " (Takeout has none of this chat)" : ""}`);
+    const hasFull = Object.hasOwn(full, cid);
+    if (hasFull) {
+      head.push(`Full export: [${escapeText(full[cid])}](${pathTo(folder, full[cid])}) (made with the AI Chat Exporter plug-in; ` +
+        "has the reply text Takeout removed, and Gemini's thinking steps)");
+      fullLinked++;
+    }
+    const ctx = { md, user, assistant, timeZone, canvas: canvasLink(folder), inChat: true, files: realNames, full: hasFull };
     const body = es.map((e) => renderRow(e, ctx)).join("\n\n");
     const c = es.reduce((k, e) => k + replies(e).filter(gutted).length, 0);
-    prompts += n; cut += c; if (c) cutChats++;
+    prompts += n; cut += c; if (c) cutChats++; if (c && !hasFull) cutNoFull++; if (onlySite) siteOnly++;
     files.push({ folder, name, text: `${head.join("\n")}\n\n${body}\n`, kind: "chat", id: cid, prompts: n });
   }
 
   if (loose.length) {
-    const ctx = { md, user, assistant, timeZone, canvas: canvasLink(other), inChat: false };
+    const ctx = { md, user, assistant, timeZone, canvas: canvasLink(other), inChat: false, files: realNames, full: false };
     files.push({
       folder: other, name: "other-activity.md", kind: "other",
       text: "# Gemini activity outside the chats\n\n" +
@@ -239,6 +327,7 @@ export function plan({ rows, other: otherProducts = 0 }, {
     stats: {
       rows: rows.length, chats: convs.size, loose: loose.length, canvases: canvasFiles.length, prompts,
       replies: fragments.length, cut, cutChats, short, unknown, otherProducts, unrecognised,
+      cutNoFull, siteTurns: siteAdded, siteOnly, fullLinked,
     },
   };
 }

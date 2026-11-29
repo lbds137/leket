@@ -10,10 +10,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { collect, convId, gutted, plan, slug } from "../src/convert/gemini.js";
+import { collect, convId, fileNames, gutted, plan, siteTurns, slug, stemKey } from "../src/convert/gemini.js";
 import { ZipWriter } from "../src/lib/zip.js";
 import { readGeminiExport } from "../bin/leket.js";
-import { geminiSnapshots } from "./fixtures/gemini-takeout.js";
+import { geminiSnapshots, siteCopy } from "./fixtures/gemini-takeout.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const BIN = join(here, "..", "bin", "leket.js");
@@ -106,6 +106,7 @@ test("the numbers the summary reports", () => {
   assert.deepEqual({ ...s, unknown: { ...s.unknown } }, {
     rows: 10, chats: 4, loose: 3, canvases: 2, prompts: 6, replies: 6, cut: 1, cutChats: 1,
     short: 0, unknown: {}, otherProducts: 1, unrecognised: false,
+    cutNoFull: 1, siteTurns: 0, siteOnly: 0, fullLinked: 0,
   });
   // a Takeout in another language: links, but no row reads as a prompt
   const r = plan(collect([{ rows: [{ header: "Gemini-Apps", title: "Eingabe: hallo", time: "2025-01-01T00:00:00Z", details: [{ url: "https://gemini.google.com/app/abc" }] }] }]));
@@ -133,7 +134,7 @@ test("small parts: the chat id, the gutted test, the row filter", () => {
   assert.ok(!gutted("<ul><li>.</li><li>ok</li></ul>"));
   // rows that aren't rows are passed over; other products are counted, not kept
   const c = collect([{ rows: [null, 5, { time: 1, title: "x" }, { header: "Maps", title: "Viewed", time: "2025-01-01T00:00:00Z" }] }]);
-  assert.deepEqual(c, { rows: [], other: 1 });
+  assert.deepEqual(c, { rows: [], other: 1, siteTurns: 0 });
 });
 
 // each snapshot as a Takeout folder, its activity file named in another language
@@ -241,6 +242,110 @@ test("CLI: no activity, a bad file, usage errors", () => {
     assert.match(r.stderr, msg);
   }
   assert.match(leket(["convert", "gemini", "--help"]).stdout, /--titles FILE/);
+});
+
+// a site turn's time, [seconds, nanoseconds], from an ISO time
+const at = (iso) => { const ms = Date.parse(iso); return [Math.floor(ms / 1000), (ms % 1000) * 1e6]; };
+const siteCopies = () => [
+  { label: "aaa111.txt", id: "aaa111", text: siteCopy("aaa111", [
+    // Takeout has this turn (its row is at 09:00:00.250): passed over
+    { at: at("2025-03-01T09:00:04.000Z"), prompt: "Plan a trip to Lisbon: 3 days, *cheap*", drafts: ["Here is a plan"] },
+    // Takeout left this one out: a prompt with no text, a draft repeated
+    { at: at("2025-03-01T09:03:00.500Z"), prompt: "", drafts: ["Site **reply**", "Site **reply**", "Another draft"] },
+  ]) },
+  // a turn before the chat's first Takeout row: the file keeps its Takeout day
+  { label: "ddd444.txt", id: "ddd444", text: siteCopy("ddd444", [
+    { at: at("2025-03-03T23:00:00.000Z"), prompt: "earlier", drafts: [] },
+  ]) },
+  // a chat Takeout has none of, its first prompt the same as aaa111's and earlier: it is
+  // named after the Takeout chats, so it never takes their names
+  { label: "fff666.txt", id: "fff666", text: siteCopy("fff666", [
+    { at: at("2025-03-01T08:00:00.000Z"), prompt: "Plan a trip to Lisbon: 3 days, *cheap*", drafts: ["Only on the site"] },
+  ]) },
+];
+
+test("site copies: turns Takeout left out are added and marked; names stay Takeout's", () => {
+  const c = collect(geminiSnapshots(), siteCopies());
+  assert.equal(c.siteTurns, 3);
+  const r = plan(c);
+  const lisbon = byName(r, "2025-03-01 Plan a trip to Lisbon 3 days, cheap.md");
+  assert.equal(lisbon.id, "aaa111");
+  assert.equal(lisbon.prompts, 4);
+  assert.match(lisbon.text, /\nPrompts: 4\nGem: Trip Gem\nRead from gemini\.google\.com: 1 turn Takeout left out\n/);
+  assert.ok(lisbon.text.includes("### User · 2025-03-01T09:03:00Z\n*(read from gemini.google.com; Takeout left this turn out)*\n\n*(no text in this prompt)*\n\n" +
+    "### Gemini · 2025-03-01T09:03:00Z\nSite **reply**\n\n### Gemini (draft 2) · 2025-03-01T09:03:00Z\nAnother draft\n\n### User · 2025-03-01T09:05:00Z\n"));
+  assert.ok(!lisbon.text.includes("Here is a plan\n"));
+  const hebrew = byName(r, "2025-03-04 שלום, מה שלומך היום (טסט).md");
+  assert.match(hebrew.text, /\nFirst: 2025-03-03T23:00:00Z\n/);
+  assert.match(hebrew.text, /### User · 2025-03-03T23:00:00Z\n\*\(read from gemini\.google\.com; Takeout left this turn out\)\*\n\nearlier\n\n### User · 2025-03-04/);
+  const only = r.files.find((f) => f.id === "fff666");
+  assert.equal(only.name, "2025-03-01 Plan a trip to Lisbon 3 days, cheap (fff666).md");
+  assert.match(only.text, /\nRead from gemini\.google\.com: 1 turn Takeout left out \(Takeout has none of this chat\)\n/);
+  assert.equal(r.files.find((f) => f.id === "eee555").name, "2025-03-01 Plan a trip to Lisbon 3 days, cheap (eee555).md");
+  assert.deepEqual([r.stats.siteTurns, r.stats.siteOnly, r.stats.chats], [3, 1, 5]);
+  // without site copies, nothing changes
+  assert.equal(byName(plan(collect(geminiSnapshots(), [])), "2025-03-01 Plan a trip to Lisbon 3 days, cheap.md").text, LISBON);
+});
+
+test("site copies: what isn't one is an error naming the file", () => {
+  assert.throws(() => collect(geminiSnapshots(), [{ label: "x.txt", id: "abc", text: "<html>" }]), /^Error: x\.txt isn't a gemini\.google\.com chat copy \(no "wrb\.fr" line\)/);
+  assert.throws(() => siteTurns("abc", '["wrb.fr", "x", "{not json"]', []), /isn't a gemini\.google\.com chat copy/);
+  assert.throws(() => siteTurns("abc", JSON.stringify([["wrb.fr", "x", JSON.stringify([[[1, 2, 3]]])]]), []), /a turn has no time/);
+  // a site turn with a prompt and no time nanoseconds still lands on its second
+  assert.equal(siteTurns("abc", siteCopy("abc", [{ at: [1740819600], prompt: "hi", drafts: ["yo"] }]), [])[0].time, "2025-03-01T09:00:00.000Z");
+});
+
+test("--files: an attachment's real name beside the one Takeout stored it under", () => {
+  assert.equal(stemKey("map-1a2b.jpg"), "map_1a2b");
+  assert.equal(stemKey("שלום (1).pdf"), "שלום__1_");
+  const files = fileNames(["map-1a2b.jpeg", "notes.txt", "map-1a2b.png", "", 5]);
+  assert.deepEqual([...files], [["map_1a2b", "map-1a2b.jpeg"], ["notes", "notes.txt"]]);
+  const text = byName(run({ files }), "2025-03-01 Plan a trip to Lisbon 3 days, cheap.md").text;
+  assert.match(text, /\n> -  map\.jpg \(saved as `map-1a2b\.jpeg`, in Takeout as `map-1a2b\.jpg`\)\n> file: `notes\.txt`\n/);
+});
+
+test("--full-exports: a header line links the chat's full export", () => {
+  const r = run({ unlisted: "unsorted", full: { aaa111: "../plugin/Gemini-Lisbon (1) [x].md" } });
+  const f = r.files.find((x) => x.id === "aaa111");
+  assert.match(f.text, /\nFull export: \[\.\.\/plugin\/Gemini-Lisbon \(1\) \\\[x\\\]\.md\]\(\.\.\/\.\.\/plugin\/Gemini-Lisbon%20%281%29%20%5Bx%5D\.md\) \(made with the AI Chat Exporter plug-in; /);
+  assert.ok(f.text.includes("*(Takeout removed text from this reply; the full export in the header has it)*"));
+  assert.deepEqual([r.stats.fullLinked, r.stats.cutNoFull], [1, 0]);
+});
+
+test("CLI: --site, --full-exports and --files", () => {
+  const dir = tmp(), out = join(dir, "out");
+  const [one, two] = takeoutDirs(dir);
+  mkdirSync(join(dir, "site"));
+  for (const s of siteCopies()) writeFileSync(join(dir, "site", s.label), s.text);
+  writeFileSync(join(dir, "site", "notes.md"), "passed over");
+  mkdirSync(join(dir, "plugin"));
+  writeFileSync(join(dir, "plugin", "Lisbon.md"), "# full");
+  writeFileSync(join(dir, "plugin", "INDEX.tsv"), "id\tfile\naaa111\tLisbon.md\n");
+  writeFileSync(join(dir, "FILES.tsv"), "name\tbytes\tmd5\nmap-1a2b.jpeg\t3\tx\n");
+  const args = ["convert", "gemini", one, two, "--out", out, "--site", join(dir, "site"),
+    "--full-exports", join(dir, "plugin", "INDEX.tsv"), "--files", join(dir, "FILES.tsv")];
+  let r = leket(args);
+  assert.equal(r.status, 0, r.stderr);
+  const lisbon = readFileSync(join(out, "2025-03-01 Plan a trip to Lisbon 3 days, cheap.md"), "utf8");
+  assert.match(lisbon, /\nFull export: \[\.\.\/plugin\/Lisbon\.md\]\(\.\.\/plugin\/Lisbon\.md\) /);
+  assert.match(lisbon, /`map-1a2b\.jpeg`, in Takeout as `map-1a2b\.jpg`/);
+  assert.ok(readdirSync(out).includes("2025-03-01 Plan a trip to Lisbon 3 days, cheap (fff666).md"));
+  assert.match(r.stderr, /5 chats \(9 prompts, 6 replies\)/);
+  assert.match(r.stderr, /Replies Takeout removed text from: 1, in 1 chats, 0 of them with no full export\./);
+  assert.match(r.stderr, /Turns read from 3 site copies that Takeout left out: 3, 1 chats Takeout has none of\./);
+  assert.match(r.stderr, /Chats linked to a full export: 1\./);
+  // a listed full export that isn't there; a .txt not named for a chat; nothing is written
+  const out2 = join(dir, "out2");
+  writeFileSync(join(dir, "plugin", "INDEX.tsv"), "id\tfile\naaa111\tGone.md\n");
+  r = leket([...args.slice(0, 4), "--out", out2, "--full-exports", join(dir, "plugin", "INDEX.tsv")]);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /--full-exports .*INDEX\.tsv: the file listed for aaa111, .*Gone\.md, can't be read; nothing written/);
+  writeFileSync(join(dir, "site", "README.txt"), "x");
+  r = leket([...args.slice(0, 4), "--out", out2, "--site", join(dir, "site")]);
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /--site .*: README\.txt isn't named for a chat id/);
+  assert.ok(!readdirSync(dir).includes("out2"));
+  assert.match(leket(["convert", "chatgpt", "x", "--site", "s"]).stderr, /Unknown option '--site'/);
 });
 
 test("heading escapes the break-class in chat titles", () => {
