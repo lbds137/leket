@@ -107,7 +107,7 @@ function buildFiberChain(message, outgoing, contactName, renderedText = undefine
     // { late: text } = loading on this mount's first walk; rendered only on the very next
     // harvest (fiberReads is the row's harvest clock), as when a text decrypts just before
     // the row scrolls away, so a harvest skipped there never sees it
-    const late = renderedText !== null && typeof renderedText === "object";
+    const late = renderedText !== null && typeof renderedText === "object" && "late" in renderedText;
     const subtree = buildTextSubtree(message, late ? null : renderedText);
     const lateSubtree = late ? buildTextSubtree(message, renderedText.late) : null;
     let firstWalkAt = null;
@@ -146,7 +146,48 @@ function buildTextSubtree(message, renderedText) {
     memoizedProps: { message: { messageId: "decoy-foreign-id" }, text: "decoy foreign text", ranges: [] },
   };
   const wrapper = { memoizedProps: { className: "bubble" } };
-  if (renderedText === false) {
+  if (renderedText !== null && typeof renderedText === "object" && ("emoji" in renderedText || "admin" in renderedText)) {
+    // the live shapes of an emoji-only text and an admin notice: a same-id host whose text
+    // components below carry no message; beside it, a same-id header whose ranges-bearing
+    // descendant is not the message's text. Inside the host, a quoted preview of another
+    // message (skipped). { second } adds another body under the host (ambiguous, no
+    // reading); { direct } puts a direct text component after the host, which wins.
+    const words = renderedText.emoji ?? renderedText.admin;
+    const hostProps = "emoji" in renderedText
+      ? { hasEmphasisRing: false, isSecureMessage: true, message }
+      : { cta: {}, message };
+    const base = { memoizedProps: { ranges: [], text: words, transforms: [] } };
+    if (renderedText.second) base.sibling = { memoizedProps: { ranges: [], text: renderedText.second } };
+    const quoted = {
+      memoizedProps: { message: { messageId: "decoy-quoted-id" } },
+      child: { memoizedProps: { ranges: [], text: "decoy quoted text" } },
+    };
+    const outer = {
+      memoizedProps: { text: words, transforms: [], withLineBreaks: true },
+      child: { memoizedProps: { className: "x" }, child: quoted },
+    };
+    quoted.sibling = base;
+    const host = { memoizedProps: hostProps, child: outer };
+    const header = {
+      memoizedProps: { message, isFirstMessageInGroup: true, outgoing: false },
+      child: { memoizedProps: { ranges: [], text: "decoy header text" } },
+    };
+    header.sibling = host;
+    if (renderedText.otherHost) {
+      // a second same-id host after this one: "ambiguous" holds two bodies, "pending" an
+      // empty one; either way the first host's body is no reading for the row
+      const kids = renderedText.otherHost === "ambiguous"
+        ? [{ ranges: [], text: "decoy other body a" }, { ranges: [], text: "decoy other body b" }]
+        : [{ ranges: [], text: "" }];
+      const first = { memoizedProps: kids[0] };
+      if (kids[1]) first.sibling = { memoizedProps: kids[1] };
+      host.sibling = { memoizedProps: { ...hostProps }, child: first };
+    }
+    if (renderedText.direct) {
+      host.sibling = { memoizedProps: { message, outgoing: false, ranges: [], renderers: {}, text: renderedText.direct } };
+    }
+    wrapper.child = header;
+  } else if (renderedText === false) {
     // nothing under the bubble
   } else if (renderedText === null) {
     const loading = { memoizedProps: { message, ranges: [], renderers: {}, text: "" } };
@@ -344,12 +385,21 @@ function buildRowDom(spec) {
   // plain replySnippet; rows 12 and 14 have only encrypted quotes, row 12's source
   // (msg-011) is collected and row 14's never is. Row 5's ciphertext has no `=` padding.
   // Row 24's text component never stops loading, and its second mount lacks the stored
-  // text too.
+  // text too. Row 16 is an emoji-only text and row 18 an admin notice, both drawn through
+  // a text component that carries no message; row 26's emoji host holds two bodies, and
+  // row 28's emoji host comes before a direct text component; rows 36 and 38 each have a
+  // readable host beside a second host that is ambiguous (36) or still loading (38).
   let renderedText;
   if ((scenario === "e2ee-cipher" || scenario === "e2ee-cipher-noack") && spec.text) {
     message.text = spec.index === 24 && spec.mountCount >= 2 ? undefined : cipherOf(spec.index, spec.index !== 5);
     renderedText = spec.index === 7 ? false
       : spec.index === 8 ? { late: spec.text }
+      : spec.index === 16 ? { emoji: "❤️" }
+      : spec.index === 18 ? { admin: "synthetic admin notice" }
+      : spec.index === 26 ? { emoji: "decoy first body", second: "decoy second body" }
+      : spec.index === 28 ? { emoji: "decoy host body", direct: spec.text }
+      : spec.index === 36 ? { emoji: "decoy beside ambiguous", otherHost: "ambiguous" }
+      : spec.index === 38 ? { emoji: "decoy beside pending", otherHost: "pending" }
       : spec.index === 24 || (spec.index === 22 && spec.mountCount < 2) ? null : spec.text;
     if (spec.index === 10) {
       message.replyMessageText = cipherOf(110, true);

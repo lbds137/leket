@@ -360,13 +360,61 @@
   // and a plain `text` string. Its sibling reply-quote component carries the same
   // message with ciphertext, so a ciphertext `text` never counts.
   const RENDERED_WALK_LIMIT = 5000;
+  // Two row kinds draw their words through a text component that carries no message (seen
+  // live 11-29): an emoji-only text, whose same-id host has exactly the props
+  // { hasEmphasisRing, isSecureMessage, message }, and an admin notice such as the
+  // encryption one, whose same-id layout has exactly { cta, message }. The ordinary bubble
+  // container also carries a boolean hasEmphasisRing, with other keys, and is no host. A
+  // host's body is its one descendant with ranges and a string text, outside any branch
+  // owned by another message; several, or a cut-short walk, is no reading, since a read
+  // text sticks.
+  const HOST_KEYS = [
+    ["hasEmphasisRing", "isSecureMessage", "message"],
+    ["cta", "message"],
+  ];
+  const isWrappedTextHost = (p) => {
+    const keys = Object.keys(p).filter((k) => k !== "children").sort();
+    return HOST_KEYS.some((want) => want.length === keys.length && want.every((k, i) => k === keys[i]));
+  };
+  const WRAPPED_WALK_LIMIT = 200;
+  // → { kind: "none" } (walked whole, no body), { kind: "single", text } (the body's text,
+  // possibly empty or ciphertext) or { kind: "blocked" } (two or more bodies, or cut short)
+  const readWrappedText = (host, rowId) => {
+    const stack = [host.child];
+    let visited = 0;
+    const bodies = [];
+    while (stack.length) {
+      if (visited >= WRAPPED_WALK_LIMIT) return { kind: "blocked" };
+      const f = stack.pop();
+      if (!f) continue;
+      visited++;
+      const p = f.memoizedProps;
+      if (p && typeof p === "object") {
+        // a branch that names another message (a quoted preview) is not this host's body
+        if (p.message && typeof p.message === "object" && String(p.message.messageId) !== String(rowId)) {
+          if (f.sibling) stack.push(f.sibling);
+          continue;
+        }
+        if (Object.hasOwn(p, "ranges") && typeof p.text === "string") bodies.push(p.text);
+      }
+      if (f.sibling) stack.push(f.sibling);
+      if (f.child) stack.push(f.child);
+    }
+    if (bodies.length === 0) return { kind: "none" };
+    return bodies.length === 1 ? { kind: "single", text: bodies[0] } : { kind: "blocked" };
+  };
   // → { text, loading }: text is the plain text or null; loading says the text component
-  // is there but holds no plain text yet (empty, or still the ciphertext).
+  // is there but holds no plain text yet (empty, or still the ciphertext). A direct text
+  // component anywhere in the row beats a host's body. A host's body is taken only as the
+  // row's one reading: a second readable host, a host whose body is still loading, or a
+  // host that could not be read leaves the row unread this time.
   const readRenderedText = (rowFiber, rowId) => {
     let loading = false;
     if (!rowFiber) return { text: null, loading };
     const stack = [rowFiber.child];
     let visited = 0;
+    const wrappedTexts = [];
+    let wrappedBlocked = false;
     while (stack.length && visited < RENDERED_WALK_LIMIT) {
       const f = stack.pop();
       if (!f) continue;
@@ -375,16 +423,25 @@
       // only the text component itself: it also takes the entity ranges it styles. A
       // weaker match would stick (a read text is never replaced), so none is taken; an
       // empty text is a component still loading, read again on a later visit
-      if (
-        p && typeof p === "object" && p.message && typeof p.message === "object"
-        && String(p.message.messageId) === String(rowId)
-        && Object.hasOwn(p, "ranges") && typeof p.text === "string"
-      ) {
+      const sameId = p && typeof p === "object" && p.message && typeof p.message === "object"
+        && String(p.message.messageId) === String(rowId);
+      if (sameId && Object.hasOwn(p, "ranges") && typeof p.text === "string") {
         if (p.text !== "" && !isCipherText(p.text)) return { text: p.text, loading: false };
         loading = true;
+      } else if (sameId && isWrappedTextHost(p)) {
+        const wrapped = readWrappedText(f, rowId);
+        if (wrapped.kind === "blocked") wrappedBlocked = true;
+        else if (wrapped.kind === "single") {
+          if (wrapped.text !== "" && !isCipherText(wrapped.text)) wrappedTexts.push(wrapped.text);
+          else loading = true;
+        }
       }
       if (f.sibling) stack.push(f.sibling);
       if (f.child) stack.push(f.child);
+    }
+    // a cut-short walk may have missed a direct text component, which would win
+    if (wrappedTexts.length === 1 && !wrappedBlocked && !loading && !stack.length) {
+      return { text: wrappedTexts[0], loading: false };
     }
     return { text: null, loading };
   };
@@ -393,9 +450,15 @@
   // row): after k misses on one mount, skip min(2^k - 1, 8) harvests. A row whose text
   // component is still loading is walked every harvest, since a pass sees a row for only
   // a harvest or two and a skipped one can lose the text. A fiber that is neither the one
-  // last walked nor its alternate is a new mount, walked at once.
+  // last walked nor its alternate is a new mount, walked at once. The fiber is held
+  // weakly, so an unmounted row's tree is not kept alive by its entry.
   const WALK_SKIP_MAX = 8;
-  const sameMount = (w, fiber) => fiber === w.fiber || fiber === w.fiber.alternate;
+  // a cleared reference resets the backoff (mount identity can't be shown), never skips
+  const holdFiber = (f) => new WeakRef(f);
+  const sameMount = (w, fiber) => {
+    const last = w.fiber.deref();
+    return Boolean(last) && (fiber === last || fiber === last.alternate);
+  };
   const walkDue = (entry, fiber) => {
     const w = entry && entry.walk;
     if (!w || !sameMount(w, fiber)) return true;
@@ -405,7 +468,7 @@
   const recordWalk = (entry, fiber, rendered, loading) => {
     if (rendered !== null || loading) { entry.walk = null; return; }
     const misses = entry.walk && sameMount(entry.walk, fiber) ? entry.walk.misses + 1 : 1;
-    entry.walk = { fiber, misses, skip: Math.min(2 ** misses - 1, WALK_SKIP_MAX) };
+    entry.walk = { fiber: holdFiber(fiber), misses, skip: Math.min(2 ** misses - 1, WALK_SKIP_MAX) };
   };
 
   // An encrypted quote counts as read once its source message's text was collected.
