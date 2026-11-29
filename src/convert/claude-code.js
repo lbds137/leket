@@ -51,6 +51,9 @@ const str = (x) => (typeof x === "string" ? x : "");
 // --segments chat's) as they were listed
 const idsOf = (s) => s.ids ?? [s.id];
 const sourcesOf = (s) => s.sources ?? [s.source];
+// a --segments bound → its epoch ms, or NaN unless it is an ISO date and time with a Z or an
+// offset (a bare time would be read in the machine's own zone)
+const instant = (x) => (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/i.test(x) ? Date.parse(x) : NaN);
 
 // A session's turns, from its lines in order: feed(line) each, then end() →
 // { turns: [{ at, role: "user" | "assistant", answer?, text }], title, sessionId, unparsed,
@@ -227,11 +230,13 @@ export function redact(text, hashes, digest) {
   return out;
 }
 
-// A session with its title, turns and text redacted (names are replaced before anything is
-// named or rendered from it); ids and sources are not redacted
+// A session with its title, turns, text and source path redacted (names are replaced before
+// anything is named or rendered from it; a folder named "first-last" matches as a pair). Ids
+// are not: they are the transcripts' own session ids, and --segments rows match them.
 const redactSession = (s, { hashes, digest }) => ({
   ...s,
   title: redact(s.title, hashes, digest),
+  source: redact(str(s.source), hashes, digest),
   turns: s.turns.map((t) => ({ ...t, text: redact(t.text, hashes, digest) })),
 });
 
@@ -275,9 +280,11 @@ export function plan(sessions, { json = false, index = false, redaction, ...opts
 // --segments: rows ({ row, file, title, session, from, to }; row is its line number, for
 // errors) → the chats they list, { files: [{ folder, name, text, id }], stats: { chats,
 // turns, unparsed } }. A row keeps the turns of the one session read whose id starts with
-// its session, from ≤ at ≤ to (the UTC ISO times compared as strings, both ends kept). Rows
+// its session, from ≤ at ≤ to (both ends kept; from and to are ISO times with a Z or an offset,
+// compared as instants, so 14:00:00Z keeps a turn at 14:00:00.123Z). Rows
 // with the same file are one chat: their turns in row order, its title the last row's (""
-// falls back to the session's name or first prompt). file: a relative path ending in .md
+// falls back to that row's session's name, then the chat's first prompt). Redacted, as are its
+// sources' paths. file: a relative path ending in .md
 // whose folder passes badFolder; its name is made safe on Windows as safeTitle makes any
 // title (a ":" becomes "-"; stats.renamed counts the chats so renamed), and no two may
 // land on one file, compared without case. Sessions no
@@ -301,7 +308,11 @@ export function planSegments(sessions, rows, { index = false, redaction, ...opts
     const hits = sessions.filter((s) => s.id.startsWith(r.session));
     if (hits.length !== 1) throw new Error(`row ${r.row}: session ${q(r.session)} matches ${hits.length} transcripts`);
     const [hit] = hits;
-    const kept = hit.turns.filter((t) => r.from <= t.at && t.at <= r.to);
+    const from = instant(r.from), to = instant(r.to);
+    for (const [k, v] of [["from", from], ["to", to]]) {
+      if (Number.isNaN(v)) throw new Error(`row ${r.row} has ${k} ${q(r[k])}, which isn't a UTC time like 2024-03-05T14:00:00Z`);
+    }
+    const kept = hit.turns.filter((t) => { const a = Date.parse(str(t.at)); return from <= a && a <= to; });
     if (!kept.length) throw new Error(`row ${r.row} (${shown(file)}): no turns in session ${shown(r.session)} from ${shown(r.from)} to ${shown(r.to)}`);
     let chat = chats.get(file);
     if (!chat) {
@@ -309,8 +320,8 @@ export function planSegments(sessions, rows, { index = false, redaction, ...opts
       chats.set(file, chat);
       lower.set(key, file);
     }
-    chat.title = red(r.title);
-    if (!chat.ids.includes(hit.id)) { chat.ids.push(hit.id); chat.sources.push(hit.source); }
+    chat.title = red(r.title || hit.title);
+    if (!chat.ids.includes(hit.id)) { chat.ids.push(hit.id); chat.sources.push(red(str(hit.source))); }
     for (const t of kept) chat.turns.push(redaction ? { ...t, text: red(t.text) } : t);
     turns += kept.length;
   }

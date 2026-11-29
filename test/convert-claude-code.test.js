@@ -408,6 +408,37 @@ test("redact: names in the turns and the title are replaced before the file is n
   assert.doesNotMatch(j.files[0].text, /Zorblat/);
 });
 
+test("redact: the source path's parts are replaced in every header form and the JSON; ids are kept", () => {
+  const redaction = { hashes: hashesOf("Quimby Fenn", "Zorblat"), digest };
+  const s = { ...sessAt("aaaa1111-0001", [prompt(0, "Hi"), reply(1, text("Hello."))]), source: "/home/x/-home-x-Projects-quimby-fenn/zorblat/aaaa1111-0001.jsonl" };
+  const forms = [plan([s], { redaction }), plan([s], { index: true, redaction }), plan([s], { json: true, redaction })];
+  for (const p of forms) {
+    assert.doesNotMatch(p.files[0].text, /quimby|fenn|zorblat/i);
+    assert.match(p.files[0].text, /\/home\/x\/-home-x-Projects-\[old name\]\/\[old name\]\/aaaa1111-0001\.jsonl/);
+  }
+  assert.match(forms[1].files[0].text, /^Source: Claude Code session `aaaa1111-0001`, from `/m);
+  // --segments: each source the chat lists, and the session's name it falls back to
+  const named = { ...s, title: "Zorblat notes" };
+  const seg = planSegments([named], [row(2, "x.md", "aaaa", at(0), at(9), "")], { index: true, redaction });
+  assert.match(seg.files[0].text, /^# \\\[old name\\\] notes\n/);
+  assert.doesNotMatch(seg.files[0].text, /quimby|fenn|zorblat/i);
+});
+
+test("segments: an empty title falls back to the row's session's name, then the chat's first prompt", () => {
+  const named = { ...SEG_B, title: "Named session" };
+  assert.match(planSegments([named], [row(2, "x.md", "bbbb", at(0), at(9), "")]).files[0].text, /^# Named session\n/);
+  assert.match(planSegments([SEG_B], [row(2, "x.md", "bbbb", at(0), at(9), "")]).files[0].text, /^# B zero\n/);
+});
+
+test("segments: from and to compare as instants, so a bound without milliseconds or in an offset keeps its turn", () => {
+  // the turns are at 14:00:00.000Z and 14:01:00.000Z; as strings "…:00Z" sorts after "…:00.000Z"
+  const p = planSegments([SEG_B], [row(2, "x.md", "bbbb", "2024-03-05T14:00:00Z", "2024-03-05T09:01:00-05:00")]);
+  assert.equal(p.stats.turns, 2);
+  for (const [from, to] of [["2024-03-05T14:00:00", at(9)], [at(0), "soon"], ["", at(9)]]) {
+    assert.throws(() => planSegments([SEG_B], [row(2, "x.md", "bbbb", from, to)]), /^Error: row 2 has (from|to) ".*", which isn't a UTC time like 2024-03-05T14:00:00Z$/, `${from} ${to}`);
+  }
+});
+
 const in2 = (records) => records.map((r) => ({ ...r, sessionId: "sess-0002-bbbb" }));
 const seg = (...lines) => `${lines.join("\n")}\n`;
 
@@ -486,4 +517,33 @@ test("CLI: --index-header writes the index header, and the plain form is unchang
   const plain = leket(["convert", "claude-code", src, "--out", join(d, "plain")]);
   assert.equal(plain.status, 0, plain.stderr);
   assert.match(readFileSync(join(d, "plain", "2024-03-05 Hello there.md"), "utf8"), /^# Hello there\n\nClaude Code session `sess-0001-aaaa`, 2024-03-05 14:00 to/);
+});
+
+test("CLI: --redact without --segments, alone and with --index-header, replaces names in the file name, text and source path", () => {
+  const d = tmp(), src = join(d, "zorblat-project");
+  mkdirSync(src);
+  writeFileSync(join(src, "sess-0001-aaaa.jsonl"), jsonl([prompt(0, "Zorblat says hello"), reply(1, text("Hi, Zorblat."))]));
+  const redPath = join(d, "redact.tsv");
+  writeFileSync(redPath, seg("sha256\twords", `${digest("zorblat")}\t1`));
+  for (const extra of [[], ["--index-header"]]) {
+    const out = join(d, `out${extra.length}`);
+    const r = leket(["convert", "claude-code", src, "--out", out, "--redact", redPath, ...extra]);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(readdirSync(out), ["2024-03-05 [old name] says hello.md"]);
+    const t = readFileSync(join(out, "2024-03-05 [old name] says hello.md"), "utf8");
+    assert.doesNotMatch(t, /zorblat/i);
+    assert.match(t, /\[old name\]-project\/sess-0001-aaaa\.jsonl`/);
+    assert.match(t, extra.length ? /\nSource: Claude Code session `sess-0001-aaaa`, from `/ : /\nClaude Code session `sess-0001-aaaa`, 2024-03-05 14:00 to /);
+  }
+});
+
+test("cachedDigest: a repeated key is hashed once, and the cache starts over past its size", async () => {
+  const { cachedDigest } = await import("../bin/leket.js");
+  let calls = 0;
+  const h = cachedDigest((s) => { calls++; return `#${s}`; }, 2);
+  assert.deepEqual(["a", "a", "b", "a"].map(h), ["#a", "#a", "#b", "#a"]);
+  assert.equal(calls, 2);
+  h("c"); // the third key: the cache starts over with it
+  h("a");
+  assert.equal(calls, 4);
 });
