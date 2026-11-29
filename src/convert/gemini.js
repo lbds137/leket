@@ -20,9 +20,12 @@
 //
 // Takeout leaves some turns out (a prompt with no text, a repeated prompt, now and then a
 // whole chat). A site copy is one conversation as gemini.google.com itself returns it (the
-// text of its hNvQHb batchexecute call): turns there that no Takeout row of that chat lies
-// within 5 seconds of are added, marked as read from the site. A chat's file name comes from
-// its Takeout rows when it has any, so adding site copies later never renames a file.
+// text of its hNvQHb batchexecute call): turns there that no Takeout prompt row of that chat
+// lies within 5 seconds of are added, marked as read from the site. A chat's file name comes
+// from its Takeout rows when it has any, so adding site copies later never renames a chat
+// Takeout has a prompt of; chats named from the site can still trade names among themselves
+// when a later run adds an earlier one of the same name. A linked conversation with no prompt
+// in Takeout moves from other-activity.md to a chat file once a site copy gives it one.
 // Pure: no file access. bin/leket.js reads the exports and writes what plan() returns.
 import { codeSpan, decode, escapeHeading, escapeText, htmlToMarkdown } from "../lib/html-md.js";
 import { safeTitle, stamp } from "./common.js";
@@ -65,6 +68,11 @@ export function siteTurns(id, text, rows) {
   let turns;
   try { turns = JSON.parse(JSON.parse(line)[0][2])[0]; } catch (e) { throw bad(e.message); }
   if (!Array.isArray(turns)) throw bad("no list of turns");
+  // each turn names its chat as c_<id>: a copy saved under another chat's id is an error
+  for (const turn of turns) {
+    const c = list(list(turn)[0])[0];
+    if (typeof c === "string" && /^c_[0-9a-f]+$/.test(c) && c !== `c_${id}`) throw bad(`its turns are chat ${c.slice(2)}'s, not ${id}'s`);
+  }
   // Takeout's prompt rows of this chat; each covers at most one site turn, the nearest
   // (a Canvas or feedback row near a turn is no evidence Takeout has that turn)
   const have = rows.filter((e) => convId(e) === id && isPrompt(e)).map(secs);
@@ -90,11 +98,11 @@ export function siteTurns(id, text, rows) {
   const out = [];
   for (const [i, { turn, ms }] of timed.entries()) {
     if (covered.has(i)) continue;
-    const prompt = str(list(list(turn[2])[0])[0]) || SITE_ONLY_PROMPT;
+    const prompt = str(list(list(turn[2])[0])[0]);
     const drafts = list(list(turn[3])[0]).map((c) => str(list(list(c)[1])[0])).filter(Boolean);
     out.push({
-      header: "Gemini Apps", time: new Date(ms).toISOString(), title: PROMPTED + prompt,
-      details: [{ url: `https://gemini.google.com/app/${id}` }], site: [...new Set(drafts)],
+      header: "Gemini Apps", time: new Date(ms).toISOString(), title: PROMPTED + (prompt || SITE_ONLY_PROMPT),
+      details: [{ url: `https://gemini.google.com/app/${id}` }], site: [...new Set(drafts)], noText: !prompt.trim(),
     });
   }
   return out;
@@ -208,15 +216,31 @@ function fileLines(e, files) {
 }
 
 const FROM_SITE = "*(read from gemini.google.com; Takeout left this turn out)*";
+const reText = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // one row → Markdown. md maps reply HTML to Markdown; canvas(e) gives the link to its
 // document, relative to the file being written; full says whether the chat has a full export.
 function renderRow(e, { md, user, assistant, timeZone, canvas, inChat, files, full }) {
   const t = stamp(secs(e), timeZone);
+  // prompts, replies and the site's drafts are Markdown: a line in one that reads like a
+  // turn's heading (drafts' too) is escaped, so it can't start a turn of its own; lines in
+  // fenced code are left alone, where a backslash would change the code
+  const turnLike = new RegExp(`^ {0,3}### (?:${reText(user)}|${reText(assistant)}(?: \\(draft \\d+\\))?) ·`);
+  const own = (text) => {
+    let fence = null;
+    return text.split("\n").map((l) => {
+      const f = /^ {0,3}(`{3,}|~{3,})/.exec(l);
+      if (f && (!fence || (f[1][0] === fence[0] && f[1].length >= fence.length && !l.trim().slice(f[1].length).trim()))) {
+        fence = fence ? null : f[1];
+        return l;
+      }
+      return !fence && turnLike.test(l) ? l.replace(/^( {0,3})/, "$1\\") : l;
+    }).join("\n");
+  };
   const out = [];
-  if (e.site) out.push(`### ${user} · ${t}`, FROM_SITE, "", e.title.slice(PROMPTED.length));
-  else if (e.title.startsWith(PROMPTED)) out.push(`### ${user} · ${t}`, e.title.slice(PROMPTED.length));
-  else if (e.title.startsWith(ADDED)) out.push(`### ${user} · ${t}`, "*(chat added from a shared link)*", "", e.title.slice(ADDED.length));
+  if (e.site) out.push(`### ${user} · ${t}`, FROM_SITE, "", own(e.title.slice(PROMPTED.length)));
+  else if (e.title.startsWith(PROMPTED)) out.push(`### ${user} · ${t}`, own(e.title.slice(PROMPTED.length)));
+  else if (e.title.startsWith(ADDED)) out.push(`### ${user} · ${t}`, "*(chat added from a shared link)*", "", own(e.title.slice(ADDED.length)));
   else {
     out.push(`*${escapeText(e.title.trim())} · ${t}*`);
     const cid = convId(e);
@@ -229,9 +253,9 @@ function renderRow(e, { md, user, assistant, timeZone, canvas, inChat, files, fu
   for (const [i, h] of replies(e).entries()) {
     out.push("", label(i));
     if (gutted(h)) out.push(`*(Takeout removed text from this reply; ${full ? "see the full export in the header" : "gemini.google.com may still have it"})*`, "");
-    out.push(md.get(h));
+    out.push(own(md.get(h)));
   }
-  for (const [i, text] of list(e.site).entries()) out.push("", label(i), text);
+  for (const [i, text] of list(e.site).entries()) out.push("", label(i), own(text));
   return out.join("\n");
 }
 
@@ -301,12 +325,16 @@ export function plan({ rows, other: otherProducts = 0, siteTurns: siteAdded = 0 
   // the canvases' names are taken too: --folders can send a chat into the canvas folder
   const files = [], taken = new Set(canvasFiles.map((f) => `${f.folder}/${f.name}`.toLowerCase()));
   let prompts = 0, cut = 0, cutChats = 0, cutNoFull = 0, siteOnly = 0, fullLinked = 0;
-  // a chat is named from its Takeout rows, so turns added from the site later never rename
-  // its file; chats whose name comes from the site (Takeout has no prompt of theirs) are
-  // named last, so they never take the name of a chat Takeout has
+  // a chat with a Takeout prompt is named from it, so turns added from the site later don't
+  // rename its file; chats whose name comes from the site (Takeout has no prompt of theirs)
+  // are named after those, so they can't take such a chat's name (among themselves they are
+  // ordered by time, so an earlier one added later takes the plain name). A site prompt with
+  // no text names nothing: the next one with text does, or "untitled".
   const order = [...convs].map(([cid, es]) => {
     const takeout = es.filter((e) => !e.site), named = takeout.find(isPrompt);
-    return { cid, es, first: named || es.find(isPrompt), from: takeout[0] || es[0], siteNamed: !named, onlySite: !takeout.length };
+    const site = es.filter((e) => e.site && isPrompt(e));
+    const first = named || site.find((e) => !e.noText) || { ...site[0], title: "" };
+    return { cid, es, first, from: takeout[0] || es[0], siteNamed: !named, onlySite: !takeout.length };
   }).sort((a, b) => a.siteNamed - b.siteNamed || secs(a.first) - secs(b.first) || (a.cid < b.cid ? -1 : 1));
   for (const { cid, es, first, from, onlySite } of order) {
     const folder = Object.hasOwn(folders, cid) ? folders[cid] : unlisted;

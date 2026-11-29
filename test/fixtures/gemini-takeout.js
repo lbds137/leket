@@ -7,7 +7,7 @@ const row = (time, title, more = {}) => ({ header: "Gemini Apps", title, time, p
 // guard line, then length-prefixed JSON lines; the "wrb.fr" one carries the chat as a JSON
 // string whose [0] is its turns). turns: [{ at: [seconds, nanoseconds], prompt, drafts }].
 export function siteCopy(id, turns) {
-  const turn = ({ at, prompt, drafts }) => [[id, `r_${at[0]}`], [`c_${id}`, `r_${at[0]}`, `rc_${at[0]}`],
+  const turn = ({ at, prompt, drafts }) => [[`c_${id}`, `r_${at[0]}`], [`c_${id}`, `r_${at[0]}`, `rc_${at[0]}`],
     [[prompt, null, null, null, []], 1, null, 0, "x", 0],
     [drafts.map((d, i) => [`rc_${i}`, [d], []]), null, null, "rc_0", []], at];
   const wrb = JSON.stringify([["wrb.fr", "hNvQHb", JSON.stringify([turns.map(turn), null, null, []]), null, null, null, "generic"]]);

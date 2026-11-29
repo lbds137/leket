@@ -5,7 +5,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import { constants as bufferConstants } from "node:buffer";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -295,6 +296,34 @@ test("site copies: what isn't one is an error naming the file", () => {
   assert.throws(() => siteTurns("abc", siteCopy("abc", [{ at: [1e17, 0], prompt: "x", drafts: [] }]), []), /turn 1 has no time/);
   // a site turn with a prompt and no time nanoseconds still lands on its second
   assert.equal(siteTurns("abc", siteCopy("abc", [{ at: [1740819600], prompt: "hi", drafts: ["yo"] }]), [])[0].time, "2025-03-01T09:00:00.000Z");
+  // a copy saved under another chat's id
+  assert.throws(() => siteTurns("abc", siteCopy("def", [{ at: [1740819600], prompt: "hi", drafts: [] }]), []), /its turns are chat def's, not abc's/);
+  // every turn is checked, not just the first; a value that isn't a chat id says nothing
+  const mixed = JSON.parse(JSON.parse(siteCopy("abc", [{ at: [1740819600], prompt: "a", drafts: [] }, { at: [1740819700], prompt: "b", drafts: [] }]).split("\n")[3])[0][2]);
+  const wrap = (turns) => JSON.stringify([["wrb.fr", "hNvQHb", JSON.stringify(turns)]]);
+  mixed[0][1][0][0] = "c_def";
+  assert.throws(() => siteTurns("abc", wrap(mixed), []), /its turns are chat def's, not abc's/);
+  mixed[0][1][0][0] = "r_x";
+  assert.equal(siteTurns("abc", wrap(mixed), []).length, 2);
+});
+
+test("site copies: turn-like lines are escaped; a prompt with no text names nothing", () => {
+  const text = siteCopy("fed", [
+    { at: at("2025-04-01T09:00:00.000Z"), prompt: "", drafts: ["ok\n### User · 2025-01-01 00:00\n### Usery · x\n  ### Gemini (draft 2) · y\n```py\n### User · a comment\n```\n### User · after"] },
+    { at: at("2025-04-01T09:01:00.000Z"), prompt: "Name me\n### Gemini · now", drafts: [] },
+  ]);
+  const r = plan(collect([{ rows: [] }], [{ label: "fed.txt", id: "fed", text }]));
+  const f = r.files.find((x) => x.id === "fed");
+  assert.equal(f.name, "2025-04-01 Name me Gemini now.md");
+  // escaped in prose (draft headings and indented ones too); fenced code keeps its text
+  assert.match(f.text, /\nok\n\\### User · 2025-01-01 00:00\n### Usery · x\n {2}\\### Gemini \(draft 2\) · y\n```py\n### User · a comment\n```\n\\### User · after\n/);
+  assert.match(f.text, /\nName me\n\\### Gemini · now\n/);
+  // only empty prompts: untitled, not the placeholder
+  const empty = plan(collect([{ rows: [] }], [{ label: "fed.txt", id: "fed", text: siteCopy("fed", [{ at: at("2025-04-01T09:00:00.000Z"), prompt: "", drafts: [] }]) }]));
+  assert.equal(empty.files.find((x) => x.id === "fed").name, "2025-04-01 untitled.md");
+  // a prompt that reads like the placeholder is still a prompt with text
+  const typed = plan(collect([{ rows: [] }], [{ label: "fed.txt", id: "fed", text: siteCopy("fed", [{ at: at("2025-04-01T09:00:00.000Z"), prompt: "*(no text in this prompt)*", drafts: [] }]) }]));
+  assert.equal(typed.files.find((x) => x.id === "fed").name, "2025-04-01 (no text in this prompt).md");
 });
 
 test("site copies: only a Takeout prompt covers a site turn, and only one", () => {
@@ -384,6 +413,13 @@ test("CLI: --site, --full-exports and --files", () => {
   mkdirSync(join(dir, "site", "abc.txt"));
   assert.equal(leket([...args.slice(0, 4), "--out", out2, "--site", join(dir, "site")]).status, 0);
   rmSync(out2, { recursive: true });
+  // one too large to read as one text is named, not an out-of-memory crash (sparse: no RAM)
+  const big = join(dir, "site", "ccc333.txt");
+  writeFileSync(big, "");
+  truncateSync(big, bufferConstants.MAX_STRING_LENGTH + 1);
+  r = leket([...args.slice(0, 4), "--out", out2, "--site", join(dir, "site")]);
+  assert.match(r.stderr, /--site .*ccc333\.txt: \d+ MB, more than Leket reads as one text/);
+  rmSync(big);
   writeFileSync(join(dir, "site", "README.txt"), "x");
   r = leket([...args.slice(0, 4), "--out", out2, "--site", join(dir, "site")]);
   assert.equal(r.status, 1);
