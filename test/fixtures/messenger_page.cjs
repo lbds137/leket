@@ -69,6 +69,11 @@ const cdnStore = new Map([
   ["https://scontent.xx.fbcdn.net/v/t1/moved.jpg", { bytes: makeJpegBytes(112), type: "image/jpeg", url: "https://images.example.org/moved.jpg" }],
   ["https://scontent.xx.fbcdn.net/v/t1/partial.jpg", { status: 206 }],
   ["https://scontent.xx.fbcdn.net/v/t1/stalled.jpg", { stall: true }],
+  ["https://scontent.xx.fbcdn.net/v/t1/labelled_html.jpg", { bytes: makeJpegBytes(113), type: "text/html" }],
+  ["https://scontent.xx.fbcdn.net/v/t1/octet.jpg", { bytes: makeJpegBytes(114), type: "application/octet-stream" }],
+  ["https://scontent.xx.fbcdn.net/v/t1/fake_jpeg.jpg", { bytes: Buffer.from("\n<!doctype html><p>error</p>"), type: "image/jpeg" }],
+  ["https://scontent.xx.fbcdn.net/v/t1/bom_json.jpg", { bytes: Buffer.from("\ufeff [{\"error\":1}]"), type: "image/jpeg" }],
+  ["https://scontent.xx.fbcdn.net/v/t1/avif.jpg", { bytes: Buffer.from([0, 0, 0, 0x1c, 0x66, 0x74, 0x79, 0x70, 0x61, 0x76, 0x69, 0x66, 1, 2, 3, 4]), type: "image/avif" }],
 ]);
 
 const msPair = (ms) => [Math.floor(ms / 2 ** 32), ms | 0];
@@ -368,7 +373,7 @@ for (let i = 0; i < TOTAL_ROWS; i++) {
   } else if (i === 40) {
     bits = 3;
     text = "media row with small icons and one real photo";
-  } else if ((i >= 44 && i <= 48 && (scenario === "settled" || scenario === "cdn")) || (i === 48 && scenario === "cdn-stall")) {
+  } else if ((i >= 44 && i <= 48 && (scenario === "settled" || scenario === "cdn")) || (i === 48 && (scenario === "cdn-stall" || scenario === "cdn-mime"))) {
     bits = 3;
     text = `https media row ${i}`;
   } else if (i === 42 || i === 43) {
@@ -677,10 +682,16 @@ function buildRowDom(spec) {
       naturalHeight: 300,
       getBoundingClientRect: () => ({ width: 300, height: 300 }),
     }));
-  } else if (spec.index === 48 && (scenario === "cdn" || scenario === "cdn-stall")) {
+  } else if (spec.index === 48 && (scenario === "cdn" || scenario === "cdn-stall" || scenario === "cdn-mime")) {
     // CDN answers that are not a usable photo: an error page with 200, a redirect off the
-    // CDN and a partial 206; cdn-stall: a read that never finishes
-    for (const name of scenario === "cdn-stall" ? ["stalled"] : ["error_page", "moved", "partial"]) {
+    // CDN and a partial 206; cdn-stall: a read that never finishes; cdn-mime: labels that
+    // disagree with the bytes
+    const names = {
+      cdn: ["error_page", "moved", "partial"],
+      "cdn-stall": ["stalled"],
+      "cdn-mime": ["labelled_html", "octet", "fake_jpeg", "bom_json", "avif"],
+    }[scenario];
+    for (const name of names) {
       row.appendChild(makeEl("img", {
         src: `https://scontent.xx.fbcdn.net/v/t1/${name}.jpg?oh=sig`,
         complete: true,
@@ -992,6 +1003,7 @@ const blobSlices = [];
 const fetchedBlobs = new Set();
 
 const cdnFetchOpts = [];
+let cdnAborts = 0;
 const fakeFetch = async (url, opts) => {
   const s = String(url);
   fetchCalls.push(s);
@@ -1001,7 +1013,13 @@ const fakeFetch = async (url, opts) => {
     const cdn = cdnStore.get(path);
     if (!cdn) throw new Error(`unexpected https fetch: ${path}`);
     cdnFetchOpts.push(opts);
-    if (cdn.stall) return new Promise(() => {});
+    // a stall answers nothing until its signal aborts (as a real fetch does)
+    if (cdn.stall) {
+      return new Promise((_, reject) => {
+        const signal = opts && opts.signal;
+        if (signal) signal.addEventListener("abort", () => { cdnAborts++; reject(new Error("aborted")); });
+      });
+    }
     if (cdn.status) return { ok: cdn.status < 300, status: cdn.status, url: s, blob: async () => new Blob([]) };
     return { ok: true, status: 200, url: cdn.url || s, blob: async () => new Blob([cdn.bytes], { type: cdn.type }) };
   }
@@ -1086,6 +1104,7 @@ const sandbox = {
   atob: (b64) => Buffer.from(b64, "base64").toString("binary"),
   btoa: (bin) => Buffer.from(bin, "binary").toString("base64"),
   fetch: fakeFetch,
+  AbortController,
   // the real URL class (the collector parses hosts with it), with the object-URL statics stubbed
   URL: class extends URL {
     static createObjectURL(blob) {
@@ -1456,6 +1475,7 @@ const isSweepTerminal = (s) =>
     panelCount,
     fetchCalls,
     cdnFetchOpts,
+    cdnAborts,
     fullBlobArrayBufferCalls,
     blobSlices: collectorBlobSlices,
     nonPanelClicks,

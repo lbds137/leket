@@ -6,7 +6,7 @@ title: >-
 status: In Progress
 assignee: []
 created_date: '2026-11-29T22:22:54Z'
-updated_date: '2026-11-29T22:54:24Z'
+updated_date: '2026-11-29T23:13:10Z'
 labels:
   - messenger
 dependencies: []
@@ -37,4 +37,6 @@ DECISION 2 (Lila 11-29, AskUserQuestion): chrome.permissions.request needs a cli
 PROBE (11-29, her go-ahead, shape only, no scrolling): the newest 15 rows held no media, so the fetch was tried on a non-message picture on the same page: *.xx.fbcdn.net (32 page images on that host family). fetch(src) from the page MAIN world returned 200 image/jpeg 4655 bytes, also with credentials omit. So the page can read the CDN itself: no host permission and no export-tab button are needed; rulings 1-2 are moot (told Lila). New plan: the collector reads https sources on *.fbcdn.net through readMediaSource (same as blob:); other https hosts keep the settled not-captured reason. Not yet verified: a message photo URL specifically, and whether row images are previews (natural size); both checked on her next save by counts and sizes only.
 
 BUILT (0.19.5, branch task-61): collector isCdnSource (https + host fbcdn.net or *.fbcdn.net) joins data:/blob: in isReadableSource; read by the existing page fetch, deduped by bytes (byteSig) when a remount changes the signed query; non-ok status = fetch failed (retried); other hosts, look-alikes and http keep the settled reason, renamed "not a data:, blob: or Facebook CDN source (<scheme>)". No permission, no manifest change, no export-tab change. Tests: 38 (cdn scenario), 27/33 moved to a non-CDN host. AC1/AC2 wait on her live re-save (counts only); AC3: no permission used at all, decision above.
+
+REVIEW #247 round 1 (claude-review BLOCK, medium): a timed-out CDN read now aborts its request (AbortController), so stalls free their connection; a CDN photo or video label is kept unless the body is text (an avif ftyp box would sniff as mp4); any other label takes the sniffed type or is refused. Declined: keying the timeout memory on path without the query (council gpt-6.2: fbcdn's query can pick the variant, e.g. stp= size). LIVE CHECKS for the re-save (counts only): (1) do share/preview rows (1032/1033) add photos? compare photos saved with the 61 media count; (2) do any CDN reads fail as timed out or 'redirected off Facebook's CDN' (if redirects never occur, redirect:'error' would stop an off-CDN hop before it is contacted).
 <!-- SECTION:NOTES:END -->

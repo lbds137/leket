@@ -351,8 +351,13 @@ the photo link, the placeholders, and line-start escaping.
      https host, a look-alike or plain http is never fetched), are read with
      `await (await fetch(src)).blob()` (a non-ok status is a failed fetch; a CDN read sends no
      cookies, keeps only a 200 answer from a CDN host after any redirect, with a non-empty
-     body that is a photo or video by type or by its first bytes, and gives up after 5
-     minutes, after which that same URL is not waited on again in the save), hashing and sniffing with
+     body that is a photo or video, and gives up after 5 minutes, aborting the request so it
+     frees its connection, after which that same full URL is not waited on again in the save;
+     a CDN body under an image/ or video/ label keeps that label (the sniffer reads any
+     `ftyp` box as MP4, so it would mislabel an AVIF or HEIC photo) unless it starts, after
+     any byte-order mark and blank space, with `<`, `{` or `[`; under any other label it is
+     saved under its sniffed photo or video type, or refused when the bytes are not one),
+     hashing and sniffing with
      `blob.slice(0, 64)`, `blob.slice(Math.max(0, size - 64))` and `blob.size` (never
      calling `arrayBuffer()` on the whole blob, and keeping the Blob itself for posting),
      sniffing the first 12 bytes when `blob.type` is empty (JPEG `FF D8 FF`, PNG `89 50 4E 47`, GIF `47 49 46 38`, WEBP

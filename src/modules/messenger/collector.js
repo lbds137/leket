@@ -295,16 +295,22 @@
   // → the CDN item's Blob: no cookies (none are needed), only a full 200 answer, never one
   // that a redirect brought from another host, and never an empty body
   // a source that timed out once is not waited on again in this save (a row is visited many
-  // times; a remount with a fresh signed URL is a new source and is read)
+  // times). The key is the full URL: a remount with a fresh signed URL is a new source and is
+  // read, and the query can also pick the variant (fbcdn's stp= size), so it is not dropped
   const timedOutSources = new Set();
   const readCdnBlob = (src) => new Promise((resolve, reject) => {
     if (timedOutSources.has(src)) return reject(new Error("timed out"));
+    // the abort ends the request and any unread body, so a stalled read does not keep holding
+    // one of the browser's few connections to that CDN host after its deadline; the deadline
+    // rejects on its own too, so a fetch that ignores the signal still cannot hold the sweep
+    const ctl = new AbortController();
     const timer = setTimeout(() => {
       timedOutSources.add(src);
+      ctl.abort();
       reject(new Error("timed out"));
     }, CDN_READ_MS);
     (async () => {
-      const res = await fetch(src, { credentials: "omit" });
+      const res = await fetch(src, { credentials: "omit", signal: ctl.signal });
       if (!res || res.status !== 200) throw new Error(`HTTP ${res ? res.status : "no answer"}`);
       if (res.url && !isCdnSource(String(res.url))) throw new Error("redirected off Facebook's CDN");
       const blob = await res.blob();
@@ -312,9 +318,21 @@
       return blob;
     })().then(
       (blob) => { clearTimeout(timer); resolve(blob); },
-      (err) => { clearTimeout(timer); reject(err); },
+      // a refused answer's unread body is cancelled too
+      (err) => { clearTimeout(timer); ctl.abort(); reject(err); },
     );
   });
+  // an error page starts with markup or JSON (after any UTF-8 byte-order mark and blank
+  // space), whatever type it is labelled with; a heuristic, not a media validator
+  const looksLikeText = (head) => {
+    let i = head[0] === 0xef && head[1] === 0xbb && head[2] === 0xbf ? 3 : 0;
+    for (; i < head.length; i++) {
+      const b = head[i];
+      if (b === 0x20 || b === 0x09 || b === 0x0a || b === 0x0d) continue;
+      return b === 0x3c || b === 0x7b || b === 0x5b;
+    }
+    return false;
+  };
 
   const readMediaSource = async (src) => {
     if (src.startsWith("data:")) {
@@ -344,12 +362,21 @@
     const head = new Uint8Array(await blob.slice(0, 64).arrayBuffer());
     const tail = new Uint8Array(await blob.slice(Math.max(0, size - 64)).arrayBuffer());
     const rawMime = String(blob.type || "").split(";")[0].trim().toLowerCase();
-    const mime = rawMime || sniffMime(head);
-    // a CDN answer can be an error page served with 200: keep only a photo or a video
-    if (cdn && !(/^(image|video)\//.test(mime) || /^(image|video)\//.test(sniffMime(head)))) {
-      throw new Error(`not a photo or video (${mime || "no type"})`);
+    const sniffed = sniffMime(head);
+    let mime = rawMime || sniffed;
+    // a CDN answer can be an error page served with 200. A photo or video label is kept (the
+    // sniffer reads any ftyp box as mp4, so it would mislabel a real avif or heic photo) unless
+    // the body is text; any other label is replaced by sniffed photo or video bytes, or refused
+    if (cdn) {
+      const mediaLabel = /^(image|video)\/[a-z0-9]/.test(rawMime);
+      if (mediaLabel ? looksLikeText(head) : !sniffed) {
+        throw new Error(`not a photo or video (${rawMime || "no type"})`);
+      }
+      if (!mediaLabel) mime = sniffed;
     }
-    return { size, head, tail, blob, mime };
+    // the saved file carries the type its name says (slice re-labels without copying)
+    const out = cdn && blob.type !== mime ? blob.slice(0, size, mime) : blob;
+    return { size, head, tail, blob: out, mime };
   };
 
   const withCollisionSuffix = (base, k) => {

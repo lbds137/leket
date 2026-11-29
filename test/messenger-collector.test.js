@@ -92,6 +92,7 @@ const WARM = [
   ["large"],
   ["cdn"],
   ["cdn-stall"],
+  ["cdn-mime"],
   ["e2ee-cipher"],
   ["e2ee-cipher-noack"],
   ["e2ee-cipher", ["Messenger | Facebook"]],
@@ -803,6 +804,23 @@ test("38b. a CDN read that never finishes gives up at its deadline, is not waite
   assert.match(page.statusAfterSweep, /^Done:/);
   assert.ok(page.rowVisits["msg-049"] >= 2, "the row was visited again");
   assert.equal(page.fetchCalls.filter((u) => u.includes("stalled.jpg")).length, 1, "one wait, not one per visit");
+  assert.equal(page.cdnAborts, 1, "the timed-out request itself is aborted, freeing its connection");
   assert.ok(page.export.media_not_captured.some((x) => x.message_id === "msg-049" && x.reason === "fetch failed: timed out"));
   assert.equal(page.export.messages.find((x) => x.id === "msg-049").media.length, 0);
+});
+
+test("38c. a CDN answer's bytes decide its type: photo bytes labelled text/html or octet-stream are saved as the photo they are, an error page or JSON answer labelled image/jpeg is not, and a real avif photo keeps its label (its ftyp box would sniff as mp4)", async () => {
+  const page = await runPage("cdn-mime");
+  const media = page.export.messages.find((x) => x.id === "msg-049").media;
+  assert.deepEqual(media.map((m) => m.mime), ["image/jpeg", "image/jpeg", "image/avif"]);
+  for (const m of media) {
+    const posted = page.posted.files.find((f) => f.name === m.file);
+    assert.ok(posted, `${m.file} is in the zip`);
+    assert.equal(posted.type, m.mime, "the saved file carries the type its name says");
+  }
+  const why = page.export.media_not_captured.filter((x) => x.message_id === "msg-049").map((x) => x.reason);
+  assert.deepEqual(why, [
+    "fetch failed: not a photo or video (image/jpeg)",
+    "fetch failed: not a photo or video (image/jpeg)",
+  ], "an HTML page and a BOM-prefixed JSON answer, both labelled image/jpeg");
 });
