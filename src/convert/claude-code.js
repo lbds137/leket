@@ -52,8 +52,16 @@ const str = (x) => (typeof x === "string" ? x : "");
 const idsOf = (s) => s.ids ?? [s.id];
 const sourcesOf = (s) => s.sources ?? [s.source];
 // a --segments bound → its epoch ms, or NaN unless it is an ISO date and time with a Z or an
-// offset (a bare time would be read in the machine's own zone)
-const instant = (x) => (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/i.test(x) ? Date.parse(x) : NaN);
+// offset (a bare time would be read in the machine's own zone), at most milliseconds (finer
+// digits would be cut off unseen) and a real date and time (Date.parse would roll 02-30 over
+// to 03-01, and take 24:00)
+const BOUND = /^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,3})?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/i;
+const instant = (x) => {
+  const m = BOUND.exec(str(x));
+  const day = m ? Date.parse(`${m[1]}T00:00:00Z`) : NaN;
+  if (Number.isNaN(day) || new Date(day).toISOString().slice(0, 10) !== m[1]) return NaN;
+  return Date.parse(x);
+};
 
 // A session's turns, from its lines in order: feed(line) each, then end() →
 // { turns: [{ at, role: "user" | "assistant", answer?, text }], title, sessionId, unparsed,
@@ -310,8 +318,9 @@ export function planSegments(sessions, rows, { index = false, redaction, ...opts
     const [hit] = hits;
     const from = instant(r.from), to = instant(r.to);
     for (const [k, v] of [["from", from], ["to", to]]) {
-      if (Number.isNaN(v)) throw new Error(`row ${r.row} has ${k} ${q(r[k])}, which isn't a UTC time like 2024-03-05T14:00:00Z`);
+      if (Number.isNaN(v)) throw new Error(`row ${r.row} has ${k} ${q(r[k])}, which isn't a time with a Z or an offset, like 2024-03-05T14:00:00Z`);
     }
+    if (from > to) throw new Error(`row ${r.row} has from ${q(r.from)} after to ${q(r.to)}`);
     const kept = hit.turns.filter((t) => { const a = Date.parse(str(t.at)); return from <= a && a <= to; });
     if (!kept.length) throw new Error(`row ${r.row} (${shown(file)}): no turns in session ${shown(r.session)} from ${shown(r.from)} to ${shown(r.to)}`);
     let chat = chats.get(file);
@@ -320,7 +329,7 @@ export function planSegments(sessions, rows, { index = false, redaction, ...opts
       chats.set(file, chat);
       lower.set(key, file);
     }
-    chat.title = red(r.title || hit.title);
+    chat.title = red(pyStrip(str(r.title)) ? r.title : str(hit.title));
     if (!chat.ids.includes(hit.id)) { chat.ids.push(hit.id); chat.sources.push(red(str(hit.source))); }
     for (const t of kept) chat.turns.push(redaction ? { ...t, text: red(t.text) } : t);
     turns += kept.length;
