@@ -61,6 +61,12 @@ const blobStore = new Map([
   ["blob:https://www.messenger.com/photo-remount-2", { bytes: makeJpegBytes(85), type: "image/jpeg" }],
 ]);
 
+const cdnStore = new Map([
+  ["https://scontent-abc1-1.xx.fbcdn.net/v/t1/photo_1.jpg", { bytes: makeJpegBytes(110), type: "image/jpeg" }],
+  ["https://video-abc1-1.xx.fbcdn.net/v/t2/clip_1.mp4", { bytes: makeMp4Bytes(111), type: "video/mp4" }],
+  ["https://scontent.xx.fbcdn.net/v/t1/photo_gone.jpg", { status: 403 }],
+]);
+
 const msPair = (ms) => [Math.floor(ms / 2 ** 32), ms | 0];
 const baseMs = Date.UTC(2026, 10, 15, 10, 0, 0);
 
@@ -296,7 +302,7 @@ function matchesSelector(el, sel) {
   return false;
 }
 
-const isE2ee = ["e2ee-cipher", "e2ee-cipher-noack", "e2ee-cipher-admin-timed", "e2ee-cipher-admin-hostless"].includes(scenario);
+const isE2ee = ["e2ee-cipher", "e2ee-cipher-noack", "e2ee-cipher-admin-timed", "e2ee-cipher-admin-hostless", "e2ee-cipher-group"].includes(scenario);
 const TOTAL_ROWS = scenario === "short" ? 5 : scenario === "pin" ? 0 : 60;
 const rowSpecs = [];
 
@@ -305,7 +311,7 @@ for (let i = 0; i < TOTAL_ROWS; i++) {
   let senderIdNum = isAda ? 101 : 102;
   let senderName = isAda ? "Ada Example" : "Bo Example";
   let outgoing = isAda;
-  if (scenario === "group" && i % 3 === 2) {
+  if ((scenario === "group" || scenario === "e2ee-cipher-group") && i % 3 === 2) {
     senderIdNum = 103;
     senderName = "Cy Example";
     outgoing = false;
@@ -358,7 +364,7 @@ for (let i = 0; i < TOTAL_ROWS; i++) {
   } else if (i === 40) {
     bits = 3;
     text = "media row with small icons and one real photo";
-  } else if (i >= 44 && i <= 48 && scenario === "settled") {
+  } else if (i >= 44 && i <= 48 && (scenario === "settled" || scenario === "cdn")) {
     bits = 3;
     text = `https media row ${i}`;
   } else if (i === 42 || i === 43) {
@@ -587,7 +593,8 @@ function buildRowDom(spec) {
       getBoundingClientRect: () => ({ width: 180, height: 180 }),
     }));
   } else if (spec.index === 44 && scenario === "settled") {
-    // a 100x100 https avatar (filtered) and a large https preview: nothing here is ever capturable
+    // a 100x100 https avatar (filtered) and a large https preview on a host that is not
+    // Facebook's CDN: nothing here is ever capturable
     row.appendChild(makeEl("img", {
       src: "https://scontent.xx.fbcdn.net/v/avatar_100x100.jpg",
       complete: true,
@@ -596,7 +603,7 @@ function buildRowDom(spec) {
       getBoundingClientRect: () => ({ width: 100, height: 100 }),
     }));
     row.appendChild(makeEl("img", {
-      src: "https://scontent.xx.fbcdn.net/v/preview_1032.jpg",
+      src: "https://media.example.org/v/preview_1032.jpg",
       complete: true,
       naturalWidth: 1032,
       naturalHeight: 540,
@@ -604,7 +611,7 @@ function buildRowDom(spec) {
     }));
   } else if (spec.index === 45 && scenario === "settled") {
     row.appendChild(makeEl("video", {
-      src: "https://video.xx.fbcdn.net/v/clip.mp4",
+      src: "https://media.example.org/v/clip.mp4",
       videoWidth: 640,
       videoHeight: 360,
       duration: 4.0,
@@ -612,7 +619,7 @@ function buildRowDom(spec) {
   } else if (spec.index === 46 && scenario === "settled") {
     // an https preview plus a tiny still-loading emoji: the emoji is filtered, so the row settles
     row.appendChild(makeEl("img", {
-      src: "https://scontent.xx.fbcdn.net/v/preview_800.jpg",
+      src: "https://media.example.org/v/preview_800.jpg",
       complete: true,
       naturalWidth: 800,
       naturalHeight: 600,
@@ -625,6 +632,46 @@ function buildRowDom(spec) {
       naturalWidth: 0,
       naturalHeight: 0,
       getBoundingClientRect: () => ({ width: 24, height: 24 }),
+    }));
+  } else if (spec.index === 44 && scenario === "cdn") {
+    // a photo on Facebook's CDN whose signed query changes on every mount (same bytes)
+    row.appendChild(makeEl("img", {
+      src: `https://scontent-abc1-1.xx.fbcdn.net/v/t1/photo_1.jpg?oh=sig${spec.mountCount}`,
+      complete: true,
+      naturalWidth: 960,
+      naturalHeight: 720,
+      getBoundingClientRect: () => ({ width: 480, height: 360 }),
+    }));
+  } else if (spec.index === 45 && scenario === "cdn") {
+    row.appendChild(makeEl("video", {
+      src: "https://video-abc1-1.xx.fbcdn.net/v/t2/clip_1.mp4?oh=sig",
+      videoWidth: 640,
+      videoHeight: 360,
+      duration: 4.0,
+    }));
+  } else if (spec.index === 46 && scenario === "cdn") {
+    // look-alike hosts and plain http are not Facebook's CDN: never fetched, settled
+    for (const src of [
+      "https://scontent.fbcdn.net.example.org/v/photo_2.jpg",
+      "https://notfbcdn.net/v/photo_3.jpg",
+      "http://scontent.xx.fbcdn.net/v/photo_4.jpg",
+    ]) {
+      row.appendChild(makeEl("img", {
+        src,
+        complete: true,
+        naturalWidth: 400,
+        naturalHeight: 400,
+        getBoundingClientRect: () => ({ width: 400, height: 400 }),
+      }));
+    }
+  } else if (spec.index === 47 && scenario === "cdn") {
+    // a CDN photo whose link has expired (403): a failed fetch, tried again on a later visit
+    row.appendChild(makeEl("img", {
+      src: "https://scontent.xx.fbcdn.net/v/t1/photo_gone.jpg?oh=old",
+      complete: true,
+      naturalWidth: 300,
+      naturalHeight: 300,
+      getBoundingClientRect: () => ({ width: 300, height: 300 }),
     }));
   } else if (spec.index === 47 && scenario === "settled") {
     // a blob: video whose first read fails and a later one works
@@ -931,6 +978,14 @@ const fetchedBlobs = new Set();
 const fakeFetch = async (url) => {
   const s = String(url);
   fetchCalls.push(s);
+  if (s.startsWith("https://")) {
+    // Facebook's CDN (scenario "cdn"): the signed query is ignored, as a remount changes it
+    const path = s.split("?")[0];
+    const cdn = cdnStore.get(path);
+    if (!cdn) throw new Error(`unexpected https fetch: ${path}`);
+    if (cdn.status) return { ok: false, status: cdn.status, blob: async () => new Blob([]) };
+    return { ok: true, status: 200, blob: async () => new Blob([cdn.bytes], { type: cdn.type }) };
+  }
   if (!s.startsWith("blob:")) throw new Error(`unexpected non-blob fetch: ${s}`);
   if (s === "blob:https://www.messenger.com/video-flaky") {
     flakyReads++;
@@ -1012,13 +1067,14 @@ const sandbox = {
   atob: (b64) => Buffer.from(b64, "base64").toString("binary"),
   btoa: (bin) => Buffer.from(bin, "binary").toString("base64"),
   fetch: fakeFetch,
-  URL: {
-    createObjectURL(blob) {
+  // the real URL class (the collector parses hosts with it), with the object-URL statics stubbed
+  URL: class extends URL {
+    static createObjectURL(blob) {
       return { _blob: blob, _blobText: blob ? null : null };
-    },
-    revokeObjectURL(u) {
+    }
+    static revokeObjectURL(u) {
       revokedUrls.push(Boolean(u));
-    },
+    }
   },
   getComputedStyle(el) {
     if (el === scrollerEl && !isShort) return { overflowY: "auto" };

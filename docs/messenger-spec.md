@@ -36,7 +36,12 @@ Each line says what was observed, and where, or marks the claim as inferred.
   `<img>` whose `src` is a `data:image/jpeg;base64,…` URL (natural sizes seen 540x720 up to
   946x2049; whether that is the full-size photo or a preview capped near 720 px is NOT
   checked: compare with the media viewer before unit C), and a video row holds a `<video>`
-  with a `blob:` src. Photos on facebook.com and on plain threads are unverified; `1024` link-preview card (has an
+  with a `blob:` src. On facebook.com, rows from before a thread became encrypted (and plain
+  threads) hold https `<img>`/`<video>` sources on Facebook's CDN (`*.fbcdn.net`): 61 such
+  items, 0 saved, on one 6531-message re-save (11-29, TASK-61). The page itself can `fetch()`
+  them (200 image/jpeg on a `*.xx.fbcdn.net` image, with or without cookies; observed 11-29
+  on a non-message image of the same page), so they are read like `blob:` sources. Whether a
+  row's CDN photo is full size or a preview is NOT checked; `1024` link-preview card (has an
   `a[href^="http"]`; its thumbnail is a `blob:` img); `1032`/`1033` share or preview
   variants (fbcdn https imgs, links); `16384` sticker-like (one `blob:` img 220x259, no
   link); `4`, `4096`, `536870912` (2^29) unknown (no image, no link).
@@ -187,7 +192,9 @@ the photo link, the placeholders, and line-start escaping.
   not path), and refuses `/t/` with no id, `messenger.com` without www, `m.facebook.com`,
   `facebook.com/messages/` bare, `/e2ee/t/abc`, `http:`, `/t/<id>/extra` and the bare hosts.
 - `manifest.json`: add `https://www.messenger.com/*` and `https://www.facebook.com/*` to
-  `host_permissions`. Add no CDN hosts, because nothing is fetched from them. Update the
+  `host_permissions`. Add no CDN hosts: the CDN media are fetched by the page itself (in the
+  collector, which runs in the page), so the extension needs no permission for them
+  (TASK-61 weighed an optional `*.fbcdn.net` permission and dropped it). Update the
   description to name Messenger. The whole `www.facebook.com/*` is needed, not just
   `/messages/*`: the `leket:ready` handler reads `sender.tab.url`, which Chrome fills only
   for a host the extension holds, and Facebook navigates in-page. New host permissions make
@@ -340,7 +347,9 @@ the photo link, the placeholders, and line-start escaping.
      the bytes, an item whose kind, size, and first and last 64 bytes equal an item already
      captured in the same message is also dropped. `data:` URLs are decoded with `atob`
      (never `fetch`, which the page's CSP may block) with MIME from the URL header; `blob:`
-     URLs are read with `await (await fetch(src)).blob()`, hashing and sniffing with
+     URLs, and https URLs whose host is `fbcdn.net` or ends in `.fbcdn.net` (any other
+     https host, a look-alike or plain http is never fetched), are read with
+     `await (await fetch(src)).blob()` (a non-ok status is a failed fetch), hashing and sniffing with
      `blob.slice(0, 64)`, `blob.slice(Math.max(0, size - 64))` and `blob.size` (never
      calling `arrayBuffer()` on the whole blob, and keeping the Blob itself for posting),
      sniffing the first 12 bytes when `blob.type` is empty (JPEG `FF D8 FF`, PNG `89 50 4E 47`, GIF `47 49 46 38`, WEBP
@@ -350,8 +359,9 @@ the photo link, the placeholders, and line-start escaping.
      is the 1-based capture order within the message; case-insensitive collisions across the
      save insert `-2`, `-3`, … before the extension while staying ≤ 120 chars and passing
      `validMediaName`). Seen media not captured by the end of the sweep gets one
-     `media_not_captured` entry `{ message_id, kind, reason }`: non-`data:`/`blob:` photo
-     `not a data: or blob: source (<scheme>)` (photo and video alike), incomplete photo `the photo never finished
+     `media_not_captured` entry `{ message_id, kind, reason }`: a source that is not
+     `data:`, `blob:` or Facebook's CDN `not a data:, blob: or Facebook CDN source (<scheme>)`
+     (photo and video alike; such a row settles), incomplete photo `the photo never finished
      loading`, sourceless video `no video source`, failed fetch `fetch failed: <message>`,
      and a media row where nothing was seen on any visit gets one `photo` entry with reason
      `no media element`. Every not-captured branch skips when the slot or key is already

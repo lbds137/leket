@@ -122,7 +122,10 @@
 
   // An admin notice (the encryption one, seen live 11-29) carries a sender id of its own but
   // no time and no sender name; its same-id layout has exactly { cta, message }
-  // (isAdminNoticeHost), noticed when its text is walked. Neither kind of row is a person.
+  // (isAdminNoticeHost), noticed when its text is walked, unless a same-id direct text
+  // component comes first in the walk. Neither kind of row is a person. Known limit: a real
+  // person whose rows so far all lack both a time and a name is left out of the group count
+  // too, so a group warning can come late or not at all; nothing is lost from the save.
   const isNotice = (entry) => entry.adminNotice || (entry.msg.time === null && entry.msg.sender === null);
 
   const isGroup = () => {
@@ -144,7 +147,8 @@
     if (titleAtLaunch) return titleAtLaunch;
     const now = movedAway() ? null : specific(cleanTitle(document.title));
     if (now) return now;
-    // by sender id, so one person whose name is read on only some rows still counts once
+    // by sender id, so one person whose name is read on only some rows still counts once; a
+    // row whose sender id was not read gives no name here, even when its name was read
     const others = new Map();
     for (const entry of seen.values()) {
       const { msg } = entry;
@@ -271,6 +275,21 @@
     if (b.length >= 4 && b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) return "video/webm";
     return "";
   };
+
+  // Facebook's CDN serves the photos and videos of plain (and pre-encryption) threads over
+  // https. The page itself may read them (seen live 11-29: 200 with or without cookies), so
+  // they are fetched like blob: sources; every other https host stays not captured.
+  const isCdnSource = (src) => {
+    if (!src.startsWith("https://")) return false;
+    try {
+      const host = new URL(src).hostname.toLowerCase();
+      return host === "fbcdn.net" || host.endsWith(".fbcdn.net");
+    } catch {
+      return false;
+    }
+  };
+  const isReadableSource = (src) => src.startsWith("data:") || src.startsWith("blob:") || isCdnSource(src);
+  const UNREADABLE_SOURCE = "not a data:, blob: or Facebook CDN source";
 
   const readMediaSource = async (src) => {
     if (src.startsWith("data:")) {
@@ -409,16 +428,17 @@
   // host's body is its one descendant with ranges and a string text, outside any branch
   // owned by another message; several, or a cut-short walk, is no reading, since a read
   // text sticks.
+  const ADMIN_NOTICE_KEYS = ["cta", "message"];
   const HOST_KEYS = [
     ["hasEmphasisRing", "isSecureMessage", "message"],
-    ["cta", "message"],
+    ADMIN_NOTICE_KEYS,
   ];
   const hasExactly = (p, want) => {
     const keys = Object.keys(p).filter((k) => k !== "children").sort();
     return want.length === keys.length && want.every((k, i) => k === keys[i]);
   };
   const isWrappedTextHost = (p) => HOST_KEYS.some((want) => hasExactly(p, want));
-  const isAdminNoticeHost = (p) => hasExactly(p, HOST_KEYS[1]);
+  const isAdminNoticeHost = (p) => hasExactly(p, ADMIN_NOTICE_KEYS);
   const WRAPPED_WALK_LIMIT = 200;
   // → { kind: "none" } (walked whole, no body), { kind: "single", text } (the body's text,
   // possibly empty or ciphertext) or { kind: "blocked" } (two or more bodies, or cut short)
@@ -633,11 +653,11 @@
               if (!(img.naturalWidth >= 150 && img.naturalHeight >= 150)) continue;
               entry.everSawMedia = true;
               const src = String(img.currentSrc || img.src || "");
-              if (!src.startsWith("data:") && !src.startsWith("blob:")) {
+              if (!isReadableSource(src)) {
                 const key = src ? sourceKey(src) : null;
                 if (isSlotOrKeyCaptured(entry, slot, key)) continue;
                 const scheme = (src.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):/) || [null, "none"])[1].toLowerCase();
-                setNotCaptured(entry, slot, key, "photo", `not a data: or blob: source (${scheme})`);
+                setNotCaptured(entry, slot, key, "photo", `${UNREADABLE_SOURCE} (${scheme})`);
                 continue;
               }
               const key = sourceKey(src);
@@ -698,11 +718,11 @@
               setNotCaptured(entry, slot, null, "video", "no video source");
               continue;
             }
-            if (!src.startsWith("blob:") && !src.startsWith("data:")) {
+            if (!isReadableSource(src)) {
               const key = sourceKey(src);
               if (isSlotOrKeyCaptured(entry, slot, key)) continue;
               const scheme = (src.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):/) || [null, "none"])[1].toLowerCase();
-              setNotCaptured(entry, slot, key, "video", `not a data: or blob: source (${scheme})`);
+              setNotCaptured(entry, slot, key, "video", `${UNREADABLE_SOURCE} (${scheme})`);
               continue;
             }
             const key = sourceKey(src);
@@ -748,7 +768,7 @@
           // captured failed for a reason a later visit cannot change (its source scheme); a
           // failed fetch, a missing video source or a photo still loading is tried again
           entry.settled = (entry.msg.media.length > 0 || entry.notCaptured.size > 0)
-            && [...entry.notCaptured.values()].every((v) => v.reason.startsWith("not a data: or blob: source"));
+            && [...entry.notCaptured.values()].every((v) => v.reason.startsWith(UNREADABLE_SOURCE));
         }
         unreadableRows.delete(rowKey);
       } catch {
