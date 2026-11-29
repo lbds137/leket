@@ -634,15 +634,22 @@ test("36. e2ee ciphertext: texts and quotes come from the row's text component, 
   assert.deepEqual(msgOf("msg-011").reply_to, { text: "earlier synthetic line" });
   assert.deepEqual(msgOf("msg-013").reply_to, { text: "synthetic message 11" });
   assert.deepEqual(msgOf("msg-015").reply_to, { text: null });
-  // never rendered: null text, listed, and counted in both statuses; neither the loading
-  // (empty) text component nor a same-id component without ranges is taken for the text
+  // no text component: null text, listed, and counted in both statuses
   assert.equal(msgOf("msg-008").text, null);
-  // a row that stays mounted without its text backs off from its first miss (6 walks over
-  // this mount without the backoff, 3 when the first-sight miss went unrecorded), and a
-  // read row is walked once
+  // a row with no text component backs off from its first miss (6 walks over this mount
+  // without the backoff, 3 when the first-sight miss went unrecorded), and a read row is
+  // walked once
   assert.equal(page.rowVisits["msg-008"], 1);
   assert.equal(page.textWalks["msg-008"], 2);
   assert.equal(page.textWalks["msg-002"], 1);
+  // a text component still loading is walked again on the very next harvest, so text that
+  // renders later on the same mount is read
+  // (with the backoff applied to it, that harvest is skipped and msg-009 saves as null)
+  assert.equal(page.rowVisits["msg-009"], 1);
+  assert.equal(msgOf("msg-009").text, "synthetic message 9");
+  assert.equal(page.textWalks["msg-009"], 2);
+  // neither the loading (empty) text component nor a same-id component without ranges is
+  // taken for the text
   assert.ok(!exp.messages.some((m) => m.text === "decoy no-ranges text" || m.text === ""));
   // still unread after a second mount that lacked the stored text: a missing prop is not a reading
   assert.equal(page.rowVisits["msg-025"], 2);

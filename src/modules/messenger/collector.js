@@ -345,8 +345,11 @@
   // and a plain `text` string. Its sibling reply-quote component carries the same
   // message with ciphertext, so a ciphertext `text` never counts.
   const RENDERED_WALK_LIMIT = 5000;
+  // → { text, loading }: text is the plain text or null; loading says the text component
+  // is there but holds no plain text yet (empty, or still the ciphertext).
   const readRenderedText = (rowFiber, rowId) => {
-    if (!rowFiber) return null;
+    let loading = false;
+    if (!rowFiber) return { text: null, loading };
     const stack = [rowFiber.child];
     let visited = 0;
     while (stack.length && visited < RENDERED_WALK_LIMIT) {
@@ -360,18 +363,22 @@
       if (
         p && typeof p === "object" && p.message && typeof p.message === "object"
         && String(p.message.messageId) === String(rowId)
-        && Object.hasOwn(p, "ranges")
-        && typeof p.text === "string" && p.text !== "" && !isCipherText(p.text)
-      ) return p.text;
+        && Object.hasOwn(p, "ranges") && typeof p.text === "string"
+      ) {
+        if (p.text !== "" && !isCipherText(p.text)) return { text: p.text, loading: false };
+        loading = true;
+      }
       if (f.sibling) stack.push(f.sibling);
       if (f.child) stack.push(f.child);
     }
-    return null;
+    return { text: null, loading };
   };
 
-  // Walk backoff for a row that stays mounted without its text component: after k misses
-  // on one mount, skip min(2^k - 1, 8) harvests. A fiber that is neither the one last
-  // walked nor its alternate is a new mount, walked at once.
+  // Walk backoff for a row that stays mounted with no text component at all (an event
+  // row): after k misses on one mount, skip min(2^k - 1, 8) harvests. A row whose text
+  // component is still loading is walked every harvest, since a pass sees a row for only
+  // a harvest or two and a skipped one can lose the text. A fiber that is neither the one
+  // last walked nor its alternate is a new mount, walked at once.
   const WALK_SKIP_MAX = 8;
   const sameMount = (w, fiber) => fiber === w.fiber || fiber === w.fiber.alternate;
   const walkDue = (entry, fiber) => {
@@ -380,8 +387,8 @@
     if (w.skip > 0) { w.skip--; return false; }
     return true;
   };
-  const recordWalk = (entry, fiber, rendered) => {
-    if (rendered !== null) { entry.walk = null; return; }
+  const recordWalk = (entry, fiber, rendered, loading) => {
+    if (rendered !== null || loading) { entry.walk = null; return; }
     const misses = entry.walk && sameMount(entry.walk, fiber) ? entry.walk.misses + 1 : 1;
     entry.walk = { fiber, misses, skip: Math.min(2 ** misses - 1, WALK_SKIP_MAX) };
   };
@@ -432,7 +439,8 @@
         // walk down only while this message's text is still unread, with a backoff
         let rendered = null;
         const walked = storeCipher && fiber && !(existing && existing.msg.text !== null) && walkDue(existing, fiber);
-        if (walked) rendered = readRenderedText(fiber, rowId);
+        let loading = false;
+        if (walked) ({ text: rendered, loading } = readRenderedText(fiber, rowId));
         const norm = normalize(msgObj, senderName, outgoing, rendered);
         if (!norm || !norm.id) continue;
 
@@ -475,7 +483,7 @@
         // sticky: a later read without the ciphertext (props still loading) is not a reading
         entry.textUnread = entry.msg.text === null && (entry.textUnread || storeCipher);
         // recorded on the stored entry, so a miss on first sight counts too
-        if (walked) recordWalk(entry, fiber, rendered);
+        if (walked) recordWalk(entry, fiber, rendered, loading);
         entry.replyUnread = Boolean(entry.msg.reply_to && entry.msg.reply_to.text === null);
         if (entry.replySourceId === null && msgObj.replySourceId != null) entry.replySourceId = String(msgObj.replySourceId);
 
