@@ -65,6 +65,10 @@ const cdnStore = new Map([
   ["https://scontent-abc1-1.xx.fbcdn.net/v/t1/photo_1.jpg", { bytes: makeJpegBytes(110), type: "image/jpeg" }],
   ["https://video-abc1-1.xx.fbcdn.net/v/t2/clip_1.mp4", { bytes: makeMp4Bytes(111), type: "video/mp4" }],
   ["https://scontent.xx.fbcdn.net/v/t1/photo_gone.jpg", { status: 403 }],
+  ["https://scontent.xx.fbcdn.net/v/t1/error_page.jpg", { bytes: Buffer.from("<html>error</html>"), type: "text/html" }],
+  ["https://scontent.xx.fbcdn.net/v/t1/moved.jpg", { bytes: makeJpegBytes(112), type: "image/jpeg", url: "https://images.example.org/moved.jpg" }],
+  ["https://scontent.xx.fbcdn.net/v/t1/partial.jpg", { status: 206 }],
+  ["https://scontent.xx.fbcdn.net/v/t1/stalled.jpg", { stall: true }],
 ]);
 
 const msPair = (ms) => [Math.floor(ms / 2 ** 32), ms | 0];
@@ -364,7 +368,7 @@ for (let i = 0; i < TOTAL_ROWS; i++) {
   } else if (i === 40) {
     bits = 3;
     text = "media row with small icons and one real photo";
-  } else if (i >= 44 && i <= 48 && (scenario === "settled" || scenario === "cdn")) {
+  } else if ((i >= 44 && i <= 48 && (scenario === "settled" || scenario === "cdn")) || (i === 48 && scenario === "cdn-stall")) {
     bits = 3;
     text = `https media row ${i}`;
   } else if (i === 42 || i === 43) {
@@ -673,6 +677,18 @@ function buildRowDom(spec) {
       naturalHeight: 300,
       getBoundingClientRect: () => ({ width: 300, height: 300 }),
     }));
+  } else if (spec.index === 48 && (scenario === "cdn" || scenario === "cdn-stall")) {
+    // CDN answers that are not a usable photo: an error page with 200, a redirect off the
+    // CDN and a partial 206; cdn-stall: a read that never finishes
+    for (const name of scenario === "cdn-stall" ? ["stalled"] : ["error_page", "moved", "partial"]) {
+      row.appendChild(makeEl("img", {
+        src: `https://scontent.xx.fbcdn.net/v/t1/${name}.jpg?oh=sig`,
+        complete: true,
+        naturalWidth: 300,
+        naturalHeight: 300,
+        getBoundingClientRect: () => ({ width: 300, height: 300 }),
+      }));
+    }
   } else if (spec.index === 47 && scenario === "settled") {
     // a blob: video whose first read fails and a later one works
     row.appendChild(makeEl("video", {
@@ -975,7 +991,8 @@ let fullBlobArrayBufferCalls = 0;
 const blobSlices = [];
 const fetchedBlobs = new Set();
 
-const fakeFetch = async (url) => {
+const cdnFetchOpts = [];
+const fakeFetch = async (url, opts) => {
   const s = String(url);
   fetchCalls.push(s);
   if (s.startsWith("https://")) {
@@ -983,8 +1000,10 @@ const fakeFetch = async (url) => {
     const path = s.split("?")[0];
     const cdn = cdnStore.get(path);
     if (!cdn) throw new Error(`unexpected https fetch: ${path}`);
-    if (cdn.status) return { ok: false, status: cdn.status, blob: async () => new Blob([]) };
-    return { ok: true, status: 200, blob: async () => new Blob([cdn.bytes], { type: cdn.type }) };
+    cdnFetchOpts.push(opts);
+    if (cdn.stall) return new Promise(() => {});
+    if (cdn.status) return { ok: cdn.status < 300, status: cdn.status, url: s, blob: async () => new Blob([]) };
+    return { ok: true, status: 200, url: cdn.url || s, blob: async () => new Blob([cdn.bytes], { type: cdn.type }) };
   }
   if (!s.startsWith("blob:")) throw new Error(`unexpected non-blob fetch: ${s}`);
   if (s === "blob:https://www.messenger.com/video-flaky") {
@@ -1352,7 +1371,9 @@ const isSweepTerminal = (s) =>
     return;
   } else {
     // Wait for sweep to finish, or cap at 60 virtual seconds so a termination bug fails the test's virtual-time bound assertion cleanly
-    await waitUntil(() => isSweepTerminal(getStatusText()) || vnow - startVnow >= 60000);
+    // (cdn-stall: one CDN read waits out its 5-minute deadline first)
+    const capMs = scenario === "cdn-stall" ? 15 * 60000 : 60000;
+    await waitUntil(() => isSweepTerminal(getStatusText()) || vnow - startVnow >= capMs);
   }
 
   const statusAfterSweep = getStatusText();
@@ -1434,6 +1455,7 @@ const isSweepTerminal = (s) =>
     scrollHistory,
     panelCount,
     fetchCalls,
+    cdnFetchOpts,
     fullBlobArrayBufferCalls,
     blobSlices: collectorBlobSlices,
     nonPanelClicks,

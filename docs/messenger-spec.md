@@ -349,7 +349,10 @@ the photo link, the placeholders, and line-start escaping.
      (never `fetch`, which the page's CSP may block) with MIME from the URL header; `blob:`
      URLs, and https URLs whose host is `fbcdn.net` or ends in `.fbcdn.net` (any other
      https host, a look-alike or plain http is never fetched), are read with
-     `await (await fetch(src)).blob()` (a non-ok status is a failed fetch), hashing and sniffing with
+     `await (await fetch(src)).blob()` (a non-ok status is a failed fetch; a CDN read sends no
+     cookies, keeps only a 200 answer from a CDN host after any redirect, with a non-empty
+     body that is a photo or video by type or by its first bytes, and gives up after 5
+     minutes, after which that same URL is not waited on again in the save), hashing and sniffing with
      `blob.slice(0, 64)`, `blob.slice(Math.max(0, size - 64))` and `blob.size` (never
      calling `arrayBuffer()` on the whole blob, and keeping the Blob itself for posting),
      sniffing the first 12 bytes when `blob.type` is empty (JPEG `FF D8 FF`, PNG `89 50 4E 47`, GIF `47 49 46 38`, WEBP

@@ -290,6 +290,31 @@
   };
   const isReadableSource = (src) => src.startsWith("data:") || src.startsWith("blob:") || isCdnSource(src);
   const UNREADABLE_SOURCE = "not a data:, blob: or Facebook CDN source";
+  // a stalled CDN read must not hold the sweep: the whole read (headers and body) has a deadline
+  const CDN_READ_MS = 5 * 60 * 1000;
+  // → the CDN item's Blob: no cookies (none are needed), only a full 200 answer, never one
+  // that a redirect brought from another host, and never an empty body
+  // a source that timed out once is not waited on again in this save (a row is visited many
+  // times; a remount with a fresh signed URL is a new source and is read)
+  const timedOutSources = new Set();
+  const readCdnBlob = (src) => new Promise((resolve, reject) => {
+    if (timedOutSources.has(src)) return reject(new Error("timed out"));
+    const timer = setTimeout(() => {
+      timedOutSources.add(src);
+      reject(new Error("timed out"));
+    }, CDN_READ_MS);
+    (async () => {
+      const res = await fetch(src, { credentials: "omit" });
+      if (!res || res.status !== 200) throw new Error(`HTTP ${res ? res.status : "no answer"}`);
+      if (res.url && !isCdnSource(String(res.url))) throw new Error("redirected off Facebook's CDN");
+      const blob = await res.blob();
+      if (!blob.size) throw new Error("empty answer");
+      return blob;
+    })().then(
+      (blob) => { clearTimeout(timer); resolve(blob); },
+      (err) => { clearTimeout(timer); reject(err); },
+    );
+  });
 
   const readMediaSource = async (src) => {
     if (src.startsWith("data:")) {
@@ -308,15 +333,22 @@
       const blob = new Blob([bytes], { type: mime });
       return { size, head, tail, blob, mime };
     }
-    const res = await fetch(src);
-    if (res && res.ok === false) throw new Error(`HTTP ${res.status}`);
-    const blob = await res.blob();
+    const cdn = isCdnSource(src);
+    const blob = cdn ? await readCdnBlob(src) : await (async () => {
+      const res = await fetch(src);
+      if (res && res.ok === false) throw new Error(`HTTP ${res.status}`);
+      return res.blob();
+    })();
     const size = blob.size;
     // Guard (blob slice memory): hash/sniff with blob.slice(0, 64) and blob.slice(Math.max(0, size - 64)) and blob.size; never arrayBuffer() the whole blob
     const head = new Uint8Array(await blob.slice(0, 64).arrayBuffer());
     const tail = new Uint8Array(await blob.slice(Math.max(0, size - 64)).arrayBuffer());
     const rawMime = String(blob.type || "").split(";")[0].trim().toLowerCase();
     const mime = rawMime || sniffMime(head);
+    // a CDN answer can be an error page served with 200: keep only a photo or a video
+    if (cdn && !(/^(image|video)\//.test(mime) || /^(image|video)\//.test(sniffMime(head)))) {
+      throw new Error(`not a photo or video (${mime || "no type"})`);
+    }
     return { size, head, tail, blob, mime };
   };
 

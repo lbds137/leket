@@ -91,6 +91,7 @@ const WARM = [
   ["settled"],
   ["large"],
   ["cdn"],
+  ["cdn-stall"],
   ["e2ee-cipher"],
   ["e2ee-cipher-noack"],
   ["e2ee-cipher", ["Messenger | Facebook"]],
@@ -769,8 +770,12 @@ test("38. Facebook CDN media (TASK-61): https photos and videos on *.fbcdn.net a
   assert.equal(video[0].mime, "video/mp4");
   assert.ok(page.posted.files.some((f) => f.name === video[0].file));
   assert.ok(page.rowVisits["msg-045"] >= 2, "the photo row was mounted more than once");
+  // once its only photo is saved the row settles, so a remount's new signed link is never read
+  assert.equal(page.fetchCalls.filter((u) => u.includes("photo_1.jpg")).length, 1);
 
   const fetched = page.fetchCalls.filter((u) => u.startsWith("http"));
+  assert.ok(page.cdnFetchOpts.length > 0);
+  assert.ok(page.cdnFetchOpts.every((o) => o && o.credentials === "omit"), "CDN reads send no cookies");
   for (const host of ["fbcdn.net.example.org", "notfbcdn.net", "http://"]) {
     assert.ok(!fetched.some((u) => u.includes(host)), `${host} must never be fetched`);
   }
@@ -783,6 +788,21 @@ test("38. Facebook CDN media (TASK-61): https photos and videos on *.fbcdn.net a
   assert.equal(page.fiberReads["msg-047"], 1, "never-fetchable sources settle the row after one read");
   assert.deepEqual(why("msg-048"), ["fetch failed: HTTP 403"]);
   assert.ok(page.fiberReads["msg-048"] >= 2, "an expired link is tried again on a later visit");
+  assert.deepEqual(why("msg-049"), [
+    "fetch failed: not a photo or video (text/html)",
+    "fetch failed: redirected off Facebook's CDN",
+    "fetch failed: HTTP 206",
+  ]);
+  assert.equal(msgOf("msg-049").media.length, 0, "none of them is saved as a photo");
   assert.deepEqual(why("msg-045"), []);
   assert.deepEqual(why("msg-046"), []);
+});
+
+test("38b. a CDN read that never finishes gives up at its deadline, is not waited on again, and the sweep still finishes", async () => {
+  const page = await runPage("cdn-stall");
+  assert.match(page.statusAfterSweep, /^Done:/);
+  assert.ok(page.rowVisits["msg-049"] >= 2, "the row was visited again");
+  assert.equal(page.fetchCalls.filter((u) => u.includes("stalled.jpg")).length, 1, "one wait, not one per visit");
+  assert.ok(page.export.media_not_captured.some((x) => x.message_id === "msg-049" && x.reason === "fetch failed: timed out"));
+  assert.equal(page.export.messages.find((x) => x.id === "msg-049").media.length, 0);
 });
