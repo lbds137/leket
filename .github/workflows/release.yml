@@ -6,10 +6,11 @@ name: Release
 # post-merge job dispatches this one instead (.github/post-merge-workflows). A merge by
 # hand starts it through push (the post-merge job runs only after an automerge, so no
 # merge starts it twice). A version whose release already holds its zip is a no-op.
-# A version is released only from the commit that set it: a version still unreleased when
-# main has moved past that commit (its run failed, or a burst of merges let concurrency
-# replace the waiting run) fails here and says so, rather than shipping later code under
-# it. Rerun this while the bump is main's head, or bump again.
+# A version is released only from commits its own PR brought: the automerge rebases a
+# PR's commits onto main one by one, so main's head may be a review-round commit above the
+# bump, and that releases. A commit from any other PR above the bump (after a failed run,
+# or a burst of merges that let concurrency replace the waiting run) fails here and says
+# so, rather than shipping later code under the version: bump again (tools/release-plan.js).
 # The zip published is the one CI's smoke loaded in this same run (ci.yml's artifact).
 on:
   workflow_dispatch:
@@ -29,6 +30,10 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
       needed: ${{ steps.v.outputs.needed }}
+      bump: ${{ steps.v.outputs.bump }}
+    permissions:
+      contents: read
+      pull-requests: read # which PR each commit since the version bump came in with
     steps:
       - name: Only main is released
         if: github.ref != 'refs/heads/main'
@@ -70,13 +75,9 @@ jobs:
             echo "::error::Tag v$v names $tagged, not $GITHUB_SHA (main's head), and its release has no leket-$v.zip. Bump the version, or delete the tag and its release by hand and run this again."
             exit 1
           fi
-          # only the commit that set the version releases it: a later one would ship code
-          # the version's PR never had
-          bump=$(git log -1 --format=%H -G'"version"' -- manifest.json)
-          if [ "$bump" != "$GITHUB_SHA" ]; then
-            echo "::error::v$v is unreleased, but main's head ($GITHUB_SHA) isn't the commit that set it ($bump). Bump the version to release main's head."
-            exit 1
-          fi
+          # only the version's own PR releases it: every commit from the one that set the
+          # version up to main's head must have come in with that PR (tools/release-plan.js)
+          node tools/release-plan.js >> "$GITHUB_OUTPUT"
           echo "v$v needs its release."
           echo "needed=true" >> "$GITHUB_OUTPUT"
 
@@ -95,10 +96,11 @@ jobs:
     env:
       REPO: ${{ github.repository }}
       V: ${{ needs.plan.outputs.version }}
+      BUMP: ${{ needs.plan.outputs.bump }} # the commit that set the version (plan)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0 # the release notes look up the commit that set the version
+          fetch-depth: 0 # the notes' fallback reads the subject of the commit that set the version
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -111,7 +113,7 @@ jobs:
           zip="$RUNNER_TEMP/release/leket-$V.zip"
           test -f "$zip" || { echo "::error::The tested artifact holds no leket-$V.zip:"; ls -la "$RUNNER_TEMP/release"; exit 1; }
           # the notes: the title of the PR that set this version, else that commit's subject
-          bump=$(git log -1 --format=%H -G'"version"' -- manifest.json)
+          bump="$BUMP"
           if ! title=$(gh api "repos/$REPO/commits/$bump/pulls" --jq '.[0].title // empty' 2>&1); then
             echo "::warning::Could not look up the PR of $bump ($title); the notes use its commit subject."; title=""
           fi

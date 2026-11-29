@@ -1,0 +1,59 @@
+// tools/release-plan.js: a release comes only from commits the version's own PR brought.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { check } from "../tools/release-plan.js";
+
+const PLAN = fileURLToPath(new URL("../tools/release-plan.js", import.meta.url));
+const scratch = () => mkdtempSync(join(process.env.CLAUDE_JOB_DIR ? join(process.env.CLAUDE_JOB_DIR, "tmp") : tmpdir(), "plan-"));
+
+test("check: the bump itself, or the bump with the rest of its own PR above it, releases", () => {
+  const prOf = (s) => ({ a: [7], b: [7], c: [8], d: [] })[s];
+  assert.deepEqual(check({ bump: "a", head: "a", commits: [], prOf }), { ok: true });
+  assert.deepEqual(check({ bump: "a", head: "b", commits: ["b"], prOf }), { ok: true });
+  assert.match(check({ bump: "a", head: "c", commits: ["b", "c"], prOf }).reason, /c, above .* came in with PR #8/);
+  assert.match(check({ bump: "a", head: "d", commits: ["d"], prOf }).reason, /d, above .* came in with no pull request/);
+  assert.match(check({ bump: "d", head: "b", commits: ["b"], prOf }).reason, /came in with no pull request, and main's head \(b\) is past it/);
+  assert.equal(check({ bump: "", head: "a", commits: [], prOf }).ok, false);
+});
+
+// the CLI on a real rebased history: a bump commit, then a review-round commit that
+// leaves manifest.json alone, then (in the refusing case) one from another PR. gh is a
+// stand-in on PATH that answers each commit's PR from a table
+function repo(prs) {
+  const dir = scratch();
+  const run = (...a) => execFileSync("git", a, { cwd: dir, encoding: "utf8" }).trim();
+  run("init", "-q", "-b", "main");
+  run("config", "user.email", "t@example.invalid");
+  run("config", "user.name", "t");
+  const commit = (file, text, msg) => { writeFileSync(join(dir, file), text); run("add", file); run("commit", "-q", "-m", msg); return run("rev-parse", "HEAD"); };
+  commit("manifest.json", JSON.stringify({ minimum_chrome_version: "109", version: "1.0.0" }, null, 2), "1.0.0");
+  const shas = [commit("manifest.json", JSON.stringify({ minimum_chrome_version: "109", version: "1.0.1" }, null, 2), "bump")];
+  shas.push(commit("x.js", "1", "review round"));
+  const bin = join(dir, ".bin");
+  mkdirSync(bin);
+  const table = Object.fromEntries(shas.map((s, i) => [s, prs[i]]));
+  if (prs.length > 2) table[commit("y.js", "2", "other pr")] = prs[2];
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\ncase "$2" in\n${Object.entries(table).map(([s, p]) => `  *${s}*) echo '${JSON.stringify(p)}' ;;\n`).join("")}  *) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;\nesac\n`);
+  chmodSync(join(bin, "gh"), 0o755);
+  const head = run("rev-parse", "HEAD");
+  return { dir, head, bump: shas[0], env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GITHUB_SHA: head, REPO: "o/r" } };
+}
+
+test("CLI: a two-commit PR rebased onto main releases from its head, naming the bump", () => {
+  const r = repo([[5], [5]]);
+  const out = spawnSync(process.execPath, [PLAN], { cwd: r.dir, env: r.env, encoding: "utf8" });
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(out.stdout.trim(), `bump=${r.bump}`);
+});
+
+test("CLI: a commit from another PR above the bump refuses", () => {
+  const r = repo([[5], [5], [6]]);
+  const out = spawnSync(process.execPath, [PLAN], { cwd: r.dir, env: r.env, encoding: "utf8" });
+  assert.equal(out.status, 1);
+  assert.match(out.stderr, /::error::Not releasing .* came in with PR #6/);
+});

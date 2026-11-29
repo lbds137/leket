@@ -13,6 +13,11 @@
 //   - extension-root paths written as string literals ("src/modules/x/page.html"), the
 //     form chrome.scripting.executeScript({ files }), chrome.runtime.getURL and the
 //     background's page table use. A computed path is invisible: write it out whole.
+//     Only literals under src/ or icons/ count, so a file loaded by string from anywhere
+//     else (a root offscreen.html, a _locales/ folder) needs its folder added here and to
+//     the test's orphan walk (default_locale, which brings _locales/, throws as unknown).
+// The scanner matches text, comments included: `// export rows from "x"` reads as a load
+// of x, and a missing x throws. That fails loudly, never silently; reword the comment.
 // A reference to a file that isn't there, a symlink, or a path out of the folder throws:
 // a release never ships a broken load. test/release.test.js catches the other miss, a
 // file nothing here reaches. The folder name stays `leket` across versions so that
