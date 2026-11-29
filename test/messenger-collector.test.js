@@ -633,11 +633,19 @@ test("36. e2ee ciphertext: texts and quotes come from the row's text component, 
   assert.deepEqual(msgOf("msg-011").reply_to, { text: "earlier synthetic line" });
   assert.deepEqual(msgOf("msg-013").reply_to, { text: "synthetic message 11" });
   assert.deepEqual(msgOf("msg-015").reply_to, { text: null });
-  // never rendered: null text, listed, and counted in both statuses
+  // never rendered: null text, listed, and counted in both statuses; neither the loading
+  // (empty) text component nor a same-id component without ranges is taken for the text
   assert.equal(msgOf("msg-008").text, null);
-  assert.deepEqual(exp.text_not_read.map((x) => [x.message_id, x.part]), [["msg-008", "text"], ["msg-015", "reply"]]);
-  assert.match(page.statusAfterSweep, / 2 texts were still encrypted and saved as "could not be read"\.$/);
-  assert.match(page.statusAfterSave, / 2 texts were still encrypted/);
+  assert.ok(!exp.messages.some((m) => m.text === "decoy no-ranges text" || m.text === ""));
+  // still unread after a second mount that lacked the stored text: a missing prop is not a reading
+  assert.equal(page.rowVisits["msg-025"], 2);
+  assert.equal(msgOf("msg-025").text, null);
+  assert.deepEqual(
+    exp.text_not_read.map((x) => [x.message_id, x.part]),
+    [["msg-008", "text"], ["msg-015", "reply"], ["msg-025", "text"]],
+  );
+  assert.match(page.statusAfterSweep, / 3 texts were still encrypted and saved as "could not be read"\.$/);
+  assert.match(page.statusAfterSave, / 3 texts were still encrypted/);
 });
 
 test("37. plain threads carry an empty text_not_read and no encrypted note", async () => {

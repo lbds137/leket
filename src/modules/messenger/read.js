@@ -66,8 +66,9 @@
   // ciphertext wrapped in two copies of one `<digits>##<digits>` tag; only the page's text
   // component holds the words the screen shows. The base64 body may or may not end in `=`.
   const CIPHER_RE = /^(\d+##\d+)AQ[A-Za-z0-9+/]+={0,2}\1$/;
+  // judged on the string a save would write, so nothing that prints as ciphertext gets through
   function isCipherText(s) {
-    return typeof s === "string" && CIPHER_RE.test(s);
+    return s != null && CIPHER_RE.test(String(s));
   }
 
   // renderedText: the text the row's own text component was given, read by the collector
@@ -76,11 +77,13 @@
   function normalize(message, senderName = null, outgoing = null, renderedText = null) {
     if (!message || typeof message !== "object") return null;
     const sid = i64(message.senderId);
-    const replies = [message.replyMessageText, message.replySnippet].filter((r) => r != null).map(String);
-    const replyText = replies.length ? (replies.find((r) => !isCipherText(r)) ?? null) : undefined;
+    const replies = [message.replyMessageText, message.replySnippet].filter((r) => r != null && !isCipherText(r)).map(String);
+    const hasReply = message.replyMessageText != null || message.replySnippet != null;
+    // a non-empty plain field beats an empty one, whichever field holds it
+    const replyText = hasReply ? (replies.find((r) => r.trim() !== "") ?? replies[0] ?? null) : undefined;
     const edits = Array.isArray(message.editCount) ? i64(message.editCount) : message.editCount;
     const stored = message.text != null ? String(message.text) : null;
-    const text = isCipherText(stored)
+    const text = isCipherText(message.text)
       ? (typeof renderedText === "string" && !isCipherText(renderedText) ? renderedText : null)
       : stored;
     return {
