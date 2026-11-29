@@ -92,6 +92,9 @@ const WARM = [
   ["large"],
   ["e2ee-cipher"],
   ["e2ee-cipher-noack"],
+  ["e2ee-cipher", ["Messenger | Facebook"]],
+  ["e2ee-cipher-admin-timed"],
+  ["e2ee-cipher-admin-hostless"],
 ];
 const POOL = 8;
 const warmQueue = [...WARM];
@@ -719,6 +722,23 @@ test("36b. the fallback download's status counts the texts that stayed encrypted
   const page = await runPage("e2ee-cipher-noack");
   assert.equal(page.downloaded, true);
   assert.match(page.statusAfterSave, /^The extension didn't answer .* 8 texts were still encrypted and saved as "could not be read"\.$/);
+});
+
+test("36c. an admin notice with a sender id of its own does not make a 1:1 a group, by either of its marks (TASK-60)", async () => {
+  const GROUP = "This looks like a group conversation; groups aren't checked yet.";
+  // both marks, as seen live: no time and no name, and the { cta, message } layout
+  for (const scenario of ["e2ee-cipher", "e2ee-cipher-admin-timed", "e2ee-cipher-admin-hostless"]) {
+    const page = await runPage(scenario);
+    const notice = page.export.messages.find((m) => m.id === "msg-019");
+    // the row still carries the sender id that used to count as a third person
+    assert.equal(notice.sender_id, "1", scenario);
+    assert.equal(notice.time === null, scenario !== "e2ee-cipher-admin-timed", scenario);
+    assert.equal(page.export.group_warning, false, scenario);
+    assert.ok(!page.statusAfterSweep.includes(GROUP), scenario);
+  }
+  // nor is the notice taken for the other person when a generic tab title is named from them
+  const named = await runPage("e2ee-cipher", ["Messenger | Facebook"]);
+  assert.equal(named.export.title, "Bo Example");
 });
 
 test("37. plain threads carry an empty text_not_read and no encrypted note", async () => {
