@@ -46,14 +46,14 @@
 import { spawn, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { postPage } from "../fixtures/reddit.js";
 import { NO_WORD_MS } from "../../src/lib/download.js";
 import { baseName } from "../../src/modules/youtube/extract.js";
 
 // the extension folder the browser loads (the harness's own imports stay in this checkout)
-const ROOT = process.env.LEKET_EXTENSION || join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const ROOT = process.env.LEKET_EXTENSION ? resolve(process.env.LEKET_EXTENSION) : join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // auto-discovery is Linux-only: Playwright's Linux cache and its two Linux layouts (the

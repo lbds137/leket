@@ -5,14 +5,12 @@ name: Release
 # the review workflow's automerge uses GITHUB_TOKEN and so starts no push workflow; its
 # post-merge job dispatches this one instead (.github/post-merge-workflows). A merge by
 # hand starts it through push (the post-merge job runs only after an automerge, so no
-# merge starts it twice). A version whose release already holds its zip is a no-op, so a
-# run that died before the upload is finished by the next one, as long as main hasn't
-# moved past the commit the tag names (then this fails and says so).
+# merge starts it twice). A version whose release already holds its zip is a no-op.
+# A version is released only from the commit that set it: a version still unreleased when
+# main has moved past that commit (its run failed, or a burst of merges let concurrency
+# replace the waiting run) fails here and says so, rather than shipping later code under
+# it. Rerun this while the bump is main's head, or bump again.
 # The zip published is the one CI's smoke loaded in this same run (ci.yml's artifact).
-# Two merges close together: concurrency keeps one run going and one waiting, and a third
-# replaces the waiting one; each reads the version at main's head when it starts, so a
-# version that was main's head only briefly can go unreleased (run this by hand from main
-# while it is still the head, or bump again).
 on:
   workflow_dispatch:
   push:
@@ -38,6 +36,7 @@ jobs:
           echo "::error::Releases come from main; this run is on $GITHUB_REF."; exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0 # finding the commit that set the version
           persist-credentials: false
       - id: v
         env:
@@ -69,6 +68,13 @@ jobs:
           [ -n "$tagged" ] || tagged=$(awk 'NR==1 { print $1 }' <<< "$tags")
           if [ -n "$tagged" ] && [ "$tagged" != "$GITHUB_SHA" ]; then
             echo "::error::Tag v$v names $tagged, not $GITHUB_SHA (main's head), and its release has no leket-$v.zip. Bump the version, or delete the tag and its release by hand and run this again."
+            exit 1
+          fi
+          # only the commit that set the version releases it: a later one would ship code
+          # the version's PR never had
+          bump=$(git log -1 --format=%H -G'"version"' -- manifest.json)
+          if [ "$bump" != "$GITHUB_SHA" ]; then
+            echo "::error::v$v is unreleased, but main's head ($GITHUB_SHA) isn't the commit that set it ($bump). Bump the version to release main's head."
             exit 1
           fi
           echo "v$v needs its release."
