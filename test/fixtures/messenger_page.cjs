@@ -103,7 +103,13 @@ function buildFiberChain(message, outgoing, contactName, renderedText = undefine
   for (let d = 0; d < nodes.length - 1; d++) {
     nodes[d].return = nodes[d + 1];
   }
-  if (renderedText !== undefined) nodes[0].child = buildTextSubtree(message, renderedText);
+  if (renderedText !== undefined) {
+    const subtree = buildTextSubtree(message, renderedText);
+    // every read of the row's child is one descendant walk
+    Object.defineProperty(nodes[0], "child", {
+      get() { textWalks[message.messageId] = (textWalks[message.messageId] || 0) + 1; return subtree; },
+    });
+  }
   return nodes[0];
 }
 
@@ -144,6 +150,8 @@ function buildTextSubtree(message, renderedText) {
 const nonPanelClicks = [];
 // message id -> how many times a harvest read the row's React fiber
 const fiberReads = {};
+// message id -> how many descendant walks read the row's text subtree
+const textWalks = {};
 const makeEl = (tag, props = {}) => {
   const node = {
     tag: String(tag).toLowerCase(),
@@ -320,7 +328,7 @@ function buildRowDom(spec) {
   // is collected and row 14's never is. Row 5's ciphertext has no `=` padding. Row 24
   // never mounts its text component, and its second mount lacks the stored text too.
   let renderedText;
-  if (scenario === "e2ee-cipher" && spec.text) {
+  if ((scenario === "e2ee-cipher" || scenario === "e2ee-cipher-noack") && spec.text) {
     message.text = spec.index === 24 && spec.mountCount >= 2 ? undefined : cipherOf(spec.index, spec.index !== 5);
     renderedText = spec.index === 7 || spec.index === 24 || (spec.index === 22 && spec.mountCount < 2) ? null : spec.text;
     if (spec.index === 10) {
@@ -719,6 +727,7 @@ const ACK_MODES = {
   "handoff-pending-late": "pending-late",
   "handoff-pending-never": "pending-never",
   "handoff-no-ack": "none",
+  "e2ee-cipher-noack": "none",
   "move-save-noack": "none",
   "save-close": "none",
   "save-close-ack": "none",
@@ -1267,6 +1276,7 @@ const isSweepTerminal = (s) =>
     nonPanelClicks,
     saveElapsedMs,
     fiberReads,
+    textWalks,
     rowVisits: Object.fromEntries(rowSpecs.map((r) => [r.id, r.visits])),
   }));
 })();

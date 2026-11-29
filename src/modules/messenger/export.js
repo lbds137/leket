@@ -5,7 +5,7 @@ import { createPartDownload } from "../../lib/part.js";
 import { esc } from "../../lib/render.js";
 import { foldName, kindOf, listMedia, messagesOf, readMediaFile, settleMedia } from "./media.js";
 
-const { renderMarkdown, validMediaName, validSaveName } = globalThis.LeketMessengerRead;
+const { renderMarkdown, unreadCountText, validMediaName, validSaveName } = globalThis.LeketMessengerRead;
 
 const $ = (id) => document.getElementById(id);
 const say = (text, cls = "") => { $("status").textContent = text; $("status").className = cls; };
@@ -184,8 +184,7 @@ function partLink(blob, name) {
         released = true;
         ask({ type: "leket:release" }).catch(() => {});
       }
-      const unreadTexts = Array.isArray(exp.text_not_read) ? exp.text_not_read.length : 0;
-      const unreadText = unreadTexts ? `, ${unreadTexts} text(s) still encrypted (marked "could not be read")` : "";
+      const unreadText = unreadCountText(exp);
       const countsText = `${messageCount} messages, ${photosSaved} photo(s) and ${videosSaved} video(s) saved, ${notCaptured.length} media seen but not captured${unreadText}`;
       $("detail").textContent = `Unzip it and open ${mdFile} to read it. ${countsText}.`;
       lostBox.replaceChildren();

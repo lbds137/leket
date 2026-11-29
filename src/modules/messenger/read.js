@@ -77,10 +77,12 @@
   function normalize(message, senderName = null, outgoing = null, renderedText = null) {
     if (!message || typeof message !== "object") return null;
     const sid = i64(message.senderId);
-    const replies = [message.replyMessageText, message.replySnippet].filter((r) => r != null && !isCipherText(r)).map(String);
-    const hasReply = message.replyMessageText != null || message.replySnippet != null;
-    // a non-empty plain field beats an empty one, whichever field holds it
-    const replyText = hasReply ? (replies.find((r) => r.trim() !== "") ?? replies[0] ?? null) : undefined;
+    const fields = [message.replyMessageText, message.replySnippet].filter((r) => r != null);
+    const replies = fields.filter((r) => !isCipherText(r)).map(String);
+    // a non-empty plain field beats an empty one, whichever field holds it; beside an
+    // encrypted field an empty plain one says nothing, so the quote stays unread (null)
+    const sealed = replies.length < fields.length;
+    const replyText = fields.length ? (replies.find((r) => r.trim() !== "") ?? (sealed ? null : replies[0])) : undefined;
     const edits = Array.isArray(message.editCount) ? i64(message.editCount) : message.editCount;
     const stored = message.text != null ? String(message.text) : null;
     const text = isCipherText(message.text)
@@ -294,7 +296,13 @@
     return `${out.join("\n\n")}\n`;
   }
 
-  const api = { i64, toIso, contentKinds, isCipherText, normalize, renderMarkdown, safePart, mediaName, validMediaName, validSaveName };
+  // The export page's count of texts saved as "could not be read" (an older save has no list).
+  function unreadCountText(exp) {
+    const n = exp && Array.isArray(exp.text_not_read) ? exp.text_not_read.length : 0;
+    return n ? `, ${n} text(s) still encrypted (marked "could not be read")` : "";
+  }
+
+  const api = { i64, toIso, contentKinds, isCipherText, unreadCountText, normalize, renderMarkdown, safePart, mediaName, validMediaName, validSaveName };
   globalThis.LeketMessengerRead = api;
   if (typeof module === "object" && module) module.exports = api;
 })();
