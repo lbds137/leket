@@ -4,6 +4,8 @@ on:
   pull_request:
   push:
     branches: [main]
+  # the release workflow runs these same checks on the commit it is about to publish
+  workflow_call:
 
 permissions:
   contents: read
@@ -49,4 +51,22 @@ jobs:
       # sandbox needs one ("No usable sandbox!"). Lifted on this throwaway runner, so the
       # browser runs sandboxed, as it does on a desktop, instead of with --no-sandbox
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # The smoke loads the unzipped release zip, not the checkout: the release holds only
+      # what tools/release.js finds the extension loading, so a file it leaves out fails
+      # here (the checkout holds every file and would pass)
+      - name: Build the release zip and unzip it
+        id: package
+        run: |
+          z=$(node tools/release.js "$RUNNER_TEMP/release")
+          echo "zip=$z" >> "$GITHUB_OUTPUT"
+          unzip -q "$z" -d "$RUNNER_TEMP/unzipped"
       - run: npm run smoke
+        env:
+          LEKET_EXTENSION: ${{ runner.temp }}/unzipped/leket
+      # the zip the smoke just loaded: the release workflow publishes these bytes, not a rebuild
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tested-release-zip
+          path: ${{ steps.package.outputs.zip }}
+          if-no-files-found: error
+          retention-days: 3

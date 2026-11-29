@@ -1,0 +1,92 @@
+// tools/release.js: the release zip holds what the extension loads and nothing else.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, relative } from "node:path";
+import { FOLDER, ROOT, closure, manifestFiles, references, releaseFiles, version, writeZip } from "../tools/release.js";
+
+const scratch = () => mkdtempSync(join(process.env.CLAUDE_JOB_DIR ? join(process.env.CLAUDE_JOB_DIR, "tmp") : tmpdir(), "release-"));
+const walk = (dir) => readdirSync(dir, { withFileTypes: true, recursive: true })
+  .filter((e) => e.isFile()).map((e) => relative(ROOT, join(e.parentPath, e.name)).split("\\").join("/"));
+
+test("the release holds the manifest, LICENSE and the files only a string names", () => {
+  const files = releaseFiles();
+  for (const f of ["manifest.json", "LICENSE", "src/background.js", "src/popup/popup.html", "icons/icon128.png",
+    // named only by executeScript({ files }), the background's page table, getURL or a classic <script>
+    "src/modules/discord/collector.js", "src/modules/messenger/read.js", "src/modules/reddit/offscreen.html",
+    "src/modules/discord/export.html", "src/modules/claude-sessions/page.html", "src/modules/youtube/page.js"]) {
+    assert.ok(files.includes(f), `${f} ships`);
+  }
+  for (const f of files) assert.match(f, /^(?:manifest\.json|LICENSE|src\/|icons\/)/, `${f} is extension, not repo`);
+  assert.ok(!files.some((f) => f.startsWith("src/convert/")), "the CLI's converters stay out");
+});
+
+// the inverse: a file the walker can't see (a new kind of reference) would quietly drop
+// out of the release. Every file under src/ and icons/ ships, is the CLI's (reachable
+// from bin/leket.js), or is named here with its reason
+const NOT_SHIPPED = {
+  "icons/source/": "the SVGs the PNGs are drawn from; Chrome loads the PNGs",
+};
+test("every src/ and icons/ file ships, belongs to the CLI, or is excluded with a reason", () => {
+  const shipped = new Set(releaseFiles());
+  const cli = new Set(closure(ROOT, ["bin/leket.js"]));
+  const orphans = [...walk(join(ROOT, "src")), ...walk(join(ROOT, "icons"))]
+    .filter((f) => !shipped.has(f) && !cli.has(f) && !Object.keys(NOT_SHIPPED).some((p) => f.startsWith(p)));
+  assert.deepEqual(orphans, [], "neither loaded by the extension nor by the CLI: a reference tools/release.js can't follow?");
+});
+
+test("references: relative and root paths resolve, URLs and comments in parens don't", () => {
+  const html = `<script src="../messenger/read.js"></script><script type="module" src="export.js?x=1"></script>
+<link rel="stylesheet" href="style.css"><img src="https://example.com/a.png"><a href="#top">`;
+  assert.deepEqual(references("src/modules/discord/export.html", html),
+    ["src/modules/messenger/read.js", "src/modules/discord/export.js", "src/modules/discord/style.css"]);
+  const js = `import {\n  a,\n  b,\n} from "./a.js";\nexport { c } from '../lib/c.js';\nimport "./side.js";
+const m = await import("./lazy.js");\nchrome.scripting.executeScript({ files: ["src/modules/x/y.js"] });
+const page = \`src/modules/x/page.html\`; // (src/lib/not-a-load.js) in prose
+fetch("https://example.com/src/x.js");`;
+  assert.deepEqual(references("src/modules/x/m.js", js),
+    ["src/modules/x/a.js", "src/modules/lib/c.js", "src/modules/x/side.js", "src/modules/x/lazy.js",
+      "src/modules/x/y.js", "src/modules/x/page.html"]);
+});
+
+test("references: .mjs modules, data-src and stylesheets", () => {
+  assert.deepEqual(references("src/a.mjs", `import { x } from "./b.mjs";`), ["src/b.mjs"]);
+  assert.deepEqual(references("src/p.html", `<img data-src="lazy.png" src="real.png">`), ["src/real.png"]);
+  assert.deepEqual(references("src/s.css", `@import "base.css"; .a { background: url(img/bg.png) } .b { src: url("data:x") }`),
+    ["src/base.css", "src/img/bg.png"]);
+});
+
+test("closure: a missing file, a climb out, a symlink or an unknown manifest key throws, naming who asked", () => {
+  const dir = scratch();
+  mkdirSync(join(dir, "src"));
+  writeFileSync(join(dir, "src", "a.js"), `import "./gone.js";`);
+  assert.throws(() => closure(dir, ["src/a.js"]), /src\/a\.js loads src\/gone\.js, which isn't there/);
+  writeFileSync(join(dir, "src", "a.js"), `import "../../outside.js";`);
+  assert.throws(() => closure(dir, ["src/a.js"]), /src\/a\.js reaches outside the extension: \.\.\/outside\.js/);
+  // a seed that climbs out only once normalized
+  assert.throws(() => closure(dir, ["src/../../outside.js"]), /manifest\.json reaches outside the extension/);
+  writeFileSync(join(dir, "real.js"), "");
+  symlinkSync(join(dir, "real.js"), join(dir, "src", "link.js"));
+  assert.throws(() => closure(dir, ["src/link.js"]), /src\/link\.js, a symlink/);
+  symlinkSync(join(dir, "src"), join(dir, "linked"));
+  writeFileSync(join(dir, "src", "plain.js"), "");
+  assert.throws(() => closure(dir, ["linked/plain.js"]), /loads linked\/plain\.js, under the symlink linked/);
+  assert.throws(() => manifestFiles({ manifest_version: 3, sandbox: { pages: ["s.html"] } }), /"sandbox", which tools\/release\.js doesn't read/);
+  // LICENSE goes through the same check
+  writeFileSync(join(dir, "manifest.json"), JSON.stringify({ manifest_version: 3, version: "1.0.0" }));
+  assert.throws(() => releaseFiles(dir), /loads LICENSE, which isn't there/);
+});
+
+test("the zip holds leket/<each release file>, deflated, named for the manifest's version", () => {
+  const dir = scratch();
+  const zip = writeZip(dir);
+  assert.equal(zip, join(dir, `leket-${version()}.zip`));
+  const listing = JSON.parse(execFileSync("python3", ["-I", "-c",
+    "import json,sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); print(json.dumps([[i.filename,i.compress_type] for i in z.infolist()]))", zip],
+  { encoding: "utf8" }));
+  assert.deepEqual(listing.map(([n]) => n).sort(), releaseFiles().map((f) => `${FOLDER}/${f}`));
+  assert.equal(listing.find(([n]) => n === `${FOLDER}/src/background.js`)[1], 8, "deflated");
+  assert.deepEqual(readdirSync(dir), [`leket-${version()}.zip`], "the staging folder is gone");
+});

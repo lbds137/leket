@@ -1,0 +1,126 @@
+name: Release
+
+# Publishes leket-X.Y.Z.zip (tools/release.js: only the files the extension loads) as a
+# GitHub Release tagged vX.Y.Z, once per manifest.json version on main. A merge made by
+# the review workflow's automerge uses GITHUB_TOKEN and so starts no push workflow; its
+# post-merge job dispatches this one instead (.github/post-merge-workflows). A merge by
+# hand starts it through push (the post-merge job runs only after an automerge, so no
+# merge starts it twice). A version whose release already holds its zip is a no-op, so a
+# run that died before the upload is finished by the next one, as long as main hasn't
+# moved past the commit the tag names (then this fails and says so).
+# The zip published is the one CI's smoke loaded in this same run (ci.yml's artifact).
+# Two merges close together: concurrency keeps one run going and one waiting, and a third
+# replaces the waiting one; each reads the version at main's head when it starts, so a
+# version that was main's head only briefly can go unreleased (run this by hand from main
+# while it is still the head, or bump again).
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      needed: ${{ steps.v.outputs.needed }}
+    steps:
+      - name: Only main is released
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Releases come from main; this run is on $GITHUB_REF."; exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          v=$(node -p 'JSON.parse(require("fs").readFileSync("manifest.json", "utf8")).version')
+          if ! [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::manifest.json's version ($v) isn't X.Y.Z"; exit 1
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          # ask GitHub, not the checkout: actions/checkout fetches no tags
+          if out=$(gh api "repos/$REPO/releases/tags/v$v" --jq '.assets[].name' 2>&1); then
+            if grep -qxF "leket-$v.zip" <<< "$out"; then
+              echo "v$v is released with leket-$v.zip; nothing to do."
+              echo "needed=false" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+          else
+            case "$out" in
+              *"HTTP 404"*) ;;
+              *) echo "::error::Could not read release v$v: $out"; exit 1 ;;
+            esac
+          fi
+          # a tag already there (a run that died after creating it) must name this commit,
+          # or the zip would ship this commit's code under another commit's tag. ^{} is an
+          # annotated tag's commit; a lightweight tag has only the plain line
+          tags=$(git ls-remote --tags "https://github.com/$REPO.git" "refs/tags/v$v" "refs/tags/v$v^{}")
+          tagged=$(awk '$2 ~ /\^\{\}$/ { print $1 }' <<< "$tags")
+          [ -n "$tagged" ] || tagged=$(awk 'NR==1 { print $1 }' <<< "$tags")
+          if [ -n "$tagged" ] && [ "$tagged" != "$GITHUB_SHA" ]; then
+            echo "::error::Tag v$v names $tagged, not $GITHUB_SHA (main's head), and its release has no leket-$v.zip. Bump the version, or delete the tag and its release by hand and run this again."
+            exit 1
+          fi
+          echo "v$v needs its release."
+          echo "needed=true" >> "$GITHUB_OUTPUT"
+
+  # the tests and the smoke (against this commit's unzipped release) before anything ships
+  ci:
+    needs: plan
+    if: needs.plan.outputs.needed == 'true'
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: [plan, ci]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: read # the release notes read the title of the PR that set the version
+    env:
+      REPO: ${{ github.repository }}
+      V: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the release notes look up the commit that set the version
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tested-release-zip
+          path: ${{ runner.temp }}/release
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          zip="$RUNNER_TEMP/release/leket-$V.zip"
+          test -f "$zip" || { echo "::error::The tested artifact holds no leket-$V.zip:"; ls -la "$RUNNER_TEMP/release"; exit 1; }
+          # the notes: the title of the PR that set this version, else that commit's subject
+          bump=$(git log -1 --format=%H -G'"version"' -- manifest.json)
+          if ! title=$(gh api "repos/$REPO/commits/$bump/pulls" --jq '.[0].title // empty' 2>&1); then
+            echo "::warning::Could not look up the PR of $bump ($title); the notes use its commit subject."; title=""
+          fi
+          [ -n "$title" ] || title=$(git log -1 --format=%s "$bump")
+          printf '%s\n\nInstall or update: download leket-%s.zip below, then follow the steps in the README: https://github.com/%s#install-once\n' \
+            "$title" "$V" "$REPO" > "$RUNNER_TEMP/notes.md"
+          if out=$(gh api "repos/$REPO/releases/tags/v$V" --jq .id 2>&1); then
+            # a release a failed run left without its zip (plan checked its tag names this
+            # commit). No --clobber: a zip that appeared meanwhile fails this, loudly
+            gh release upload "v$V" "$zip" --repo "$REPO"
+          else
+            case "$out" in
+              *"HTTP 404"*) ;;
+              *) echo "::error::Could not read release v$V: $out"; exit 1 ;;
+            esac
+            gh release create "v$V" "$zip" --repo "$REPO" --target "$GITHUB_SHA" \
+              --title "Leket $V" --notes-file "$RUNNER_TEMP/notes.md"
+          fi

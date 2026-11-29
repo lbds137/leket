@@ -34,12 +34,15 @@
 // each target's requests are intercepted, DNS resolves nothing and no proxy is used.
 //
 //   npm run smoke            (LEKET_CHROME=/path/to/chrome to pick the browser;
-//                             LEKET_SMOKE_KEEP=1 keeps the profile and downloads)
+//                             LEKET_SMOKE_KEEP=1 keeps the profile and downloads;
+//                             LEKET_EXTENSION=/path/to/folder loads that folder instead
+//                             of this checkout, such as an unzipped release)
 //
 // The browser: a Chromium build that still honors --load-extension (branded Google
 // Chrome dropped it). Without LEKET_CHROME it takes the newest Playwright Chromium in
 // ~/.cache/ms-playwright (Linux only); none found exits 2 and says so, never a skipped
-// pass. CI runs it on every pull request (.github/workflows/ci.yml).
+// pass. CI runs it on every pull request (.github/workflows/ci.yml), against the
+// unzipped release zip (tools/release.js), so a file the release leaves out fails here.
 import { spawn, execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -49,7 +52,8 @@ import { postPage } from "../fixtures/reddit.js";
 import { NO_WORD_MS } from "../../src/lib/download.js";
 import { baseName } from "../../src/modules/youtube/extract.js";
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+// the extension folder the browser loads (the harness's own imports stay in this checkout)
+const ROOT = process.env.LEKET_EXTENSION || join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // auto-discovery is Linux-only: Playwright's Linux cache and its two Linux layouts (the
@@ -525,6 +529,12 @@ async function main() {
       + "Without LEKET_CHROME the smoke looks only in Playwright's Linux cache (~/.cache/ms-playwright or PLAYWRIGHT_BROWSERS_PATH).");
     return 2;
   }
+  // a wrong folder would load no extension and fail every scenario with a timeout instead
+  if (!existsSync(join(ROOT, "manifest.json"))) {
+    console.error(`smoke: ${ROOT} holds no manifest.json; LEKET_EXTENSION must name the folder that does`);
+    return 1;
+  }
+  console.log(`smoke: loading the extension in ${ROOT}`);
   const work = mkdtempSync(join(tmpdir(), "leket-smoke-"));
   const profile = join(work, "profile");
   const downloads = join(work, "downloads");
