@@ -6,6 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-11-29T22:22:54Z'
+updated_date: '2026-11-29T22:24:32Z'
 labels:
   - messenger
 dependencies: []
@@ -25,3 +26,9 @@ ordinal: 76000
 - [ ] #2 https videos are saved or named in media_not_captured with a reason that says why
 - [ ] #3 No CDN permission is used without the permission decision recorded in the task
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+DECISION (Lila 11-29, AskUserQuestion): optional host permission for Facebook's CDN, requested at Save only when the save has https media; not a manifest host_permission (no re-accept prompt for other users). Reverses docs/messenger-spec.md:189-190 'Add no CDN hosts': update the spec there with this reason in the same PR.
+<!-- SECTION:NOTES:END -->
