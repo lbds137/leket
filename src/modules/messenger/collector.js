@@ -294,7 +294,7 @@
     // Guard (settled row): or once every seen item is accounted for (captured, or not capturable for a reason that a later visit cannot change)
     if (m.kinds.includes("media") && !entry.settled) return false;
     // Guard (ciphertext): a row whose text or reply quote is still unread is read again on a later visit
-    if (entry.textUnread || entry.replyUnread) return false;
+    if (entry.textUnread || replyStillUnread(entry)) return false;
     return true;
   };
 
@@ -347,7 +347,6 @@
   const RENDERED_WALK_LIMIT = 5000;
   const readRenderedText = (rowFiber, rowId) => {
     if (!rowFiber) return null;
-    let fallback = null;
     const stack = [rowFiber.child];
     let visited = 0;
     while (stack.length && visited < RENDERED_WALK_LIMIT) {
@@ -355,20 +354,28 @@
       if (!f) continue;
       visited++;
       const p = f.memoizedProps;
+      // only the text component itself: it also takes the entity ranges it styles. A
+      // weaker match would stick (a read text is never replaced), so none is taken; an
+      // empty text is a component still loading, read again on a later visit
       if (
         p && typeof p === "object" && p.message && typeof p.message === "object"
         && String(p.message.messageId) === String(rowId)
-        && typeof p.text === "string" && !isCipherText(p.text)
-      ) {
-        // the text component itself also takes the entity ranges it styles
-        if ("ranges" in p) return p.text;
-        if (fallback === null) fallback = p.text;
-      }
+        && Object.hasOwn(p, "ranges")
+        && typeof p.text === "string" && p.text !== "" && !isCipherText(p.text)
+      ) return p.text;
       if (f.sibling) stack.push(f.sibling);
       if (f.child) stack.push(f.child);
     }
-    return fallback;
+    return null;
   };
+
+  // An encrypted quote counts as read once its source message's text was collected.
+  const replyFromSource = (entry) => {
+    if (entry.replySourceId === null) return null;
+    const source = seen.get(entry.replySourceId);
+    return source && source.msg.text !== null ? source.msg.text : null;
+  };
+  const replyStillUnread = (entry) => entry.replyUnread && replyFromSource(entry) === null;
 
   let sweeping = false;
   let stopRequested = false;
@@ -405,7 +412,8 @@
         const { msgObj, outgoing, senderName, fiber } = readRowFiber(row, rowId);
         if (!msgObj) continue;
         const storeCipher = isCipherText(msgObj.text);
-        const rendered = storeCipher ? readRenderedText(fiber, rowId) : null;
+        // walk down only while this message's text is still unread
+        const rendered = storeCipher && !(existing && existing.msg.text !== null) ? readRenderedText(fiber, rowId) : null;
         const norm = normalize(msgObj, senderName, outgoing, rendered);
         if (!norm || !norm.id) continue;
 
@@ -445,7 +453,8 @@
           }
         }
 
-        entry.textUnread = entry.msg.text === null && storeCipher;
+        // sticky: a later read without the ciphertext (props still loading) is not a reading
+        entry.textUnread = entry.msg.text === null && (entry.textUnread || storeCipher);
         entry.replyUnread = Boolean(entry.msg.reply_to && entry.msg.reply_to.text === null);
         if (entry.replySourceId === null && msgObj.replySourceId != null) entry.replySourceId = String(msgObj.replySourceId);
 
@@ -614,13 +623,7 @@
   const unreadNote = (n) => (n > 0 ? ` ${n} ${n === 1 ? "text was" : "texts were"} still encrypted and saved as "could not be read".` : "");
   const unreadCount = () => {
     let n = 0;
-    for (const e of seen.values()) {
-      if (e.textUnread) n++;
-      if (e.replyUnread) {
-        const source = e.replySourceId !== null ? seen.get(e.replySourceId) : null;
-        if (!(source && source.msg.text !== null)) n++;
-      }
-    }
+    for (const e of seen.values()) n += (e.textUnread ? 1 : 0) + (replyStillUnread(e) ? 1 : 0);
     return n;
   };
   const skipNote = () => {
@@ -869,11 +872,8 @@
         const m = entry.msg;
         const resolvedSender = (m.sender_id && senders.get(m.sender_id)) || m.sender || null;
         let replyTo = m.reply_to ? { ...m.reply_to } : null;
-        if (replyTo && replyTo.text === null && entry.replySourceId !== null) {
-          // the quote's own words, when the quoted message was collected and read
-          const source = seen.get(entry.replySourceId);
-          if (source && source.msg.text !== null) replyTo = { text: source.msg.text };
-        }
+        // the quoted message's current text stands in for an encrypted quote
+        if (replyTo && replyTo.text === null && replyFromSource(entry) !== null) replyTo = { text: replyFromSource(entry) };
         if (entry.textUnread) textNotRead.push({ message_id: m.id, part: "text", reason: UNREAD_REASON });
         if (replyTo && replyTo.text === null) textNotRead.push({ message_id: m.id, part: "reply", reason: UNREAD_REASON });
         if (m.kinds.includes("media") && !m.unsent) {

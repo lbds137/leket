@@ -398,5 +398,9 @@ test("normalize: ciphertext text takes the rendered text, else null; quotes pref
   assert.deepEqual(quote({ replyMessageText: "first", replySnippet: "second" }), { text: "first" });
   assert.deepEqual(quote({ replyMessageText: C, replySnippet: C }), { text: null });
   assert.deepEqual(quote({ replySnippet: C }), { text: null });
+  assert.deepEqual(quote({ replyMessageText: "", replySnippet: "quoted" }), { text: "quoted" }, "an empty field loses to a plain one");
+  assert.deepEqual(quote({ replyMessageText: "" }), { text: "" }, "an empty quote alone stays as it was");
+  assert.equal(R.normalize({ ...base, text: { toString: () => C } }).text, null, "what prints as ciphertext is ciphertext");
+  assert.equal(R.isCipherText({ toString: () => C }), true);
   assert.equal(R.normalize(base).reply_to, null, "no quote fields, no quote");
 });

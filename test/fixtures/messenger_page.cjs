@@ -118,14 +118,19 @@ const cipherOf = (i, pad) => {
 // The row's descendants, as seen live: a reply-quote component carrying this message with
 // its ciphertext first, a foreign message's text component, then this row's text
 // component (message + ranges + plain text) a few levels down. renderedText null = the
-// text component has not mounted.
+// text component has not mounted: in its place a still-loading text component (empty
+// text) and a same-id component without ranges, neither of which is the message's text.
 function buildTextSubtree(message, renderedText) {
   const quote = { memoizedProps: { message, text: message.text, outgoing: false } };
   const foreign = {
     memoizedProps: { message: { messageId: "decoy-foreign-id" }, text: "decoy foreign text", ranges: [] },
   };
   const wrapper = { memoizedProps: { className: "bubble" } };
-  if (renderedText !== null) {
+  if (renderedText === null) {
+    const loading = { memoizedProps: { message, ranges: [], renderers: {}, text: "" } };
+    loading.sibling = { memoizedProps: { message, text: "decoy no-ranges text" } };
+    wrapper.child = loading;
+  } else {
     const textNode = { memoizedProps: { message, outgoing: false, ranges: [], renderers: {}, text: renderedText } };
     const inner = { memoizedProps: { message, text: renderedText }, child: null };
     textNode.child = inner;
@@ -312,11 +317,12 @@ function buildRowDom(spec) {
   // Row 22 mounts its text component only from its second mount; row 7 never does (an
   // event row). Row 10's quote has an encrypted replyMessageText beside a plain
   // replySnippet; rows 12 and 14 have only encrypted quotes, row 12's source (msg-011)
-  // is collected and row 14's never is. Row 5's ciphertext has no `=` padding.
+  // is collected and row 14's never is. Row 5's ciphertext has no `=` padding. Row 24
+  // never mounts its text component, and its second mount lacks the stored text too.
   let renderedText;
   if (scenario === "e2ee-cipher" && spec.text) {
-    message.text = cipherOf(spec.index, spec.index !== 5);
-    renderedText = spec.index === 7 || (spec.index === 22 && spec.mountCount < 2) ? null : spec.text;
+    message.text = spec.index === 24 && spec.mountCount >= 2 ? undefined : cipherOf(spec.index, spec.index !== 5);
+    renderedText = spec.index === 7 || spec.index === 24 || (spec.index === 22 && spec.mountCount < 2) ? null : spec.text;
     if (spec.index === 10) {
       message.replyMessageText = cipherOf(110, true);
       message.replySnippet = spec.replyText;
