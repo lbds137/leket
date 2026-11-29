@@ -54,6 +54,10 @@ const WARM = [
   ["short", ["(3) שלום עולם | Messenger"]],
   ["short", ["🎉🚀🌟 | Messenger"]],
   ["short"],
+  ["short", ["(3) Messenger | Facebook"]],
+  ["group", ["Messenger | Facebook"]],
+  ["group", ["Messenger | Facebook", "Book Club | Messenger"]],
+  ["short", ["Messenger | Facebook", "Book Club | Messenger"]],
   ["remint"],
   ["fractional"],
   ["scroll-stuck-down"],
@@ -318,6 +322,30 @@ test("14. title cleanup: Hebrew title with unread count and emoji title produce 
   assert.equal(emoji.export.title, "🎉🚀🌟");
   assert.equal(emoji.file, "messenger-_-789012345.json");
   assert.equal(validSaveName(emoji.file), emoji.file);
+});
+
+test("14b. generic tab title: the tab title read again wins once it names the conversation; else a 1:1 takes the other person's name", async () => {
+  // Facebook's own title at launch; the one person who is not you wrote in this thread
+  const oneToOne = await runPage("short", ["(3) Messenger | Facebook"]);
+  assert.equal(oneToOne.export.title, "Bo Example");
+  assert.equal(oneToOne.file, "messenger-Bo_Example-789012345.json");
+  assert.equal(oneToOne.heading, "Leket: Bo_Example");
+
+  // a group has no single other person: the generic title is never kept as a title
+  const group = await runPage("group", ["Messenger | Facebook"]);
+  assert.equal(group.export.title, null);
+  assert.equal(group.file, "messenger-messenger-789012345.json");
+
+  // the tab title, read again on the same thread, names it later
+  const late = await runPage("group", ["Messenger | Facebook", "Book Club | Messenger"]);
+  assert.equal(late.export.title, "Book Club");
+  assert.equal(late.file, "messenger-Book_Club-789012345.json");
+  assert.equal(late.heading, "Leket: Book_Club");
+
+  // with one other writer so far, a tab title that names the conversation still wins over that writer
+  const oneWriter = await runPage("short", ["Messenger | Facebook", "Book Club | Messenger"]);
+  assert.equal(oneWriter.export.title, "Book Club");
+  assert.equal(oneWriter.file, "messenger-Book_Club-789012345.json");
 });
 
 test("15. short: 5 rows with no overflow and header mounted ends as Done with 5 messages", async () => {
