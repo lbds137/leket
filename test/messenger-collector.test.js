@@ -90,11 +90,13 @@ const WARM = [
   ["handoff-not-a-thread"],
   ["settled"],
   ["large"],
+  ["cdn"],
   ["e2ee-cipher"],
   ["e2ee-cipher-noack"],
   ["e2ee-cipher", ["Messenger | Facebook"]],
   ["e2ee-cipher-admin-timed"],
   ["e2ee-cipher-admin-hostless"],
+  ["e2ee-cipher-group"],
 ];
 const POOL = 8;
 const warmQueue = [...WARM];
@@ -529,8 +531,8 @@ test("27. settled rows and not-captured reasons: https-only media rows are read 
   const page = await runPage("settled");
   const mine = page.export.media_not_captured.filter((x) => x.message_id === "msg-045" || x.message_id === "msg-046");
   assert.deepEqual(mine, [
-    { message_id: "msg-045", kind: "photo", reason: "not a data: or blob: source (https)" },
-    { message_id: "msg-046", kind: "video", reason: "not a data: or blob: source (https)" },
+    { message_id: "msg-045", kind: "photo", reason: "not a data:, blob: or Facebook CDN source (https)" },
+    { message_id: "msg-046", kind: "video", reason: "not a data:, blob: or Facebook CDN source (https)" },
   ]);
   assert.ok(page.rowVisits["msg-045"] >= 2, "the row was mounted more than once");
   assert.equal(page.fiberReads["msg-045"], 1, "a row of only an avatar and an https preview is read once, then settled");
@@ -615,7 +617,7 @@ test("33. completeness: a row is re-read while a qualifying img is loading or a 
   assert.equal(page.fiberReads["msg-047"], 1, "tiny incomplete emoji does not keep the row open");
   assert.deepEqual(
     page.export.media_not_captured.filter((x) => x.message_id === "msg-047"),
-    [{ message_id: "msg-047", kind: "photo", reason: "not a data: or blob: source (https)" }],
+    [{ message_id: "msg-047", kind: "photo", reason: "not a data:, blob: or Facebook CDN source (https)" }],
   );
   // a read that failed once is tried again and kept
   assert.ok(page.fiberReads["msg-048"] >= 2, `flaky video read ${page.fiberReads["msg-048"]} times`);
@@ -739,10 +741,48 @@ test("36c. an admin notice with a sender id of its own does not make a 1:1 a gro
   // nor is the notice taken for the other person when a generic tab title is named from them
   const named = await runPage("e2ee-cipher", ["Messenger | Facebook"]);
   assert.equal(named.export.title, "Bo Example");
+  // and a real third person in the same encrypted thread, beside the notice, still warns
+  const group = await runPage("e2ee-cipher-group");
+  assert.equal(group.export.messages.find((m) => m.id === "msg-019").sender_id, "1");
+  assert.equal(group.export.group_warning, true);
+  assert.ok(group.statusAfterSweep.includes(GROUP));
 });
 
 test("37. plain threads carry an empty text_not_read and no encrypted note", async () => {
   const page = await runPage("full");
   assert.deepEqual(page.export.text_not_read, []);
   assert.doesNotMatch(page.statusAfterSweep, /encrypted/);
+});
+
+test("38. Facebook CDN media (TASK-61): https photos and videos on *.fbcdn.net are read from the page and saved once; look-alike hosts and http are never fetched; an expired link is a failed fetch, tried again", async () => {
+  const page = await runPage("cdn");
+  const msgOf = (id) => page.export.messages.find((x) => x.id === id);
+  const photo = msgOf("msg-045").media;
+  assert.equal(photo.length, 1, "a signed query that changes on remount does not save the photo twice");
+  assert.equal(photo[0].kind, "photo");
+  assert.equal(photo[0].mime, "image/jpeg");
+  assert.deepEqual([photo[0].width, photo[0].height], [960, 720], "the natural size, not the size drawn");
+  assert.ok(page.posted.files.some((f) => f.name === photo[0].file));
+  const video = msgOf("msg-046").media;
+  assert.equal(video.length, 1);
+  assert.equal(video[0].kind, "video");
+  assert.equal(video[0].mime, "video/mp4");
+  assert.ok(page.posted.files.some((f) => f.name === video[0].file));
+  assert.ok(page.rowVisits["msg-045"] >= 2, "the photo row was mounted more than once");
+
+  const fetched = page.fetchCalls.filter((u) => u.startsWith("http"));
+  for (const host of ["fbcdn.net.example.org", "notfbcdn.net", "http://"]) {
+    assert.ok(!fetched.some((u) => u.includes(host)), `${host} must never be fetched`);
+  }
+  const why = (id) => page.export.media_not_captured.filter((x) => x.message_id === id).map((x) => x.reason);
+  assert.deepEqual(why("msg-047"), [
+    "not a data:, blob: or Facebook CDN source (https)",
+    "not a data:, blob: or Facebook CDN source (https)",
+    "not a data:, blob: or Facebook CDN source (http)",
+  ]);
+  assert.equal(page.fiberReads["msg-047"], 1, "never-fetchable sources settle the row after one read");
+  assert.deepEqual(why("msg-048"), ["fetch failed: HTTP 403"]);
+  assert.ok(page.fiberReads["msg-048"] >= 2, "an expired link is tried again on a later visit");
+  assert.deepEqual(why("msg-045"), []);
+  assert.deepEqual(why("msg-046"), []);
 });
