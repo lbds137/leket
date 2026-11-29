@@ -398,6 +398,10 @@ test("normalize: ciphertext text takes the rendered text, else null; quotes pref
   assert.deepEqual(quote({ replyMessageText: "first", replySnippet: "second" }), { text: "first" });
   assert.deepEqual(quote({ replyMessageText: C, replySnippet: C }), { text: null });
   assert.deepEqual(quote({ replySnippet: C }), { text: null });
+  assert.deepEqual(quote({ replyMessageText: C, replySnippet: "" }), { text: null }, "an empty plain field beside ciphertext reads nothing");
+  assert.equal(R.unreadCountText({ text_not_read: [{}, {}] }), ', 2 text(s) still encrypted (marked "could not be read")');
+  assert.equal(R.unreadCountText({ text_not_read: [] }), "");
+  assert.equal(R.unreadCountText({}), "", "an older save without the list");
   assert.deepEqual(quote({ replyMessageText: "", replySnippet: "quoted" }), { text: "quoted" }, "an empty field loses to a plain one");
   assert.deepEqual(quote({ replyMessageText: "" }), { text: "" }, "an empty quote alone stays as it was");
   assert.equal(R.normalize({ ...base, text: { toString: () => C } }).text, null, "what prints as ciphertext is ciphertext");

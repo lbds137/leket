@@ -116,8 +116,9 @@ A classic script, with no `import` or `export`. It is injected into the page bef
   `sticker` (16384) and `other:<bit>` for every other set bit. It takes `[0, n]` or `n`.
 - `normalize(message, senderName, outgoing, renderedText)` → a Message (see Data shape). `sender_id` is `i64(senderId).toString()`.
   A ciphertext `text` (`isCipherText`) becomes `renderedText` when that is plain, else null.
-  `reply_to` is `{ text }` from the first of `replyMessageText`, `replySnippet` that is not
-  ciphertext (null when both are), or null when neither field exists.
+  `reply_to` is `{ text }` from the first non-empty plain (not ciphertext) field of
+  `replyMessageText`, `replySnippet`, else an empty plain one; its text is null when a field
+  is ciphertext and no plain field is non-empty. `reply_to` is null when neither field exists.
 - `renderMarkdown(exp)` → one Markdown document: a title line, then a meta line with the
   host, thread id, message count, first and last date, and save time. After that, each
   day gets a `## YYYY-MM-DD` heading (in the page's time zone, passed in), and each message

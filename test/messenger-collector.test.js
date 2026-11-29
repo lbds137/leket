@@ -87,6 +87,7 @@ const WARM = [
   ["settled"],
   ["large"],
   ["e2ee-cipher"],
+  ["e2ee-cipher-noack"],
 ];
 const POOL = 8;
 const warmQueue = [...WARM];
@@ -636,6 +637,12 @@ test("36. e2ee ciphertext: texts and quotes come from the row's text component, 
   // never rendered: null text, listed, and counted in both statuses; neither the loading
   // (empty) text component nor a same-id component without ranges is taken for the text
   assert.equal(msgOf("msg-008").text, null);
+  // a row that stays mounted without its text backs off from its first miss (6 walks over
+  // this mount without the backoff, 3 when the first-sight miss went unrecorded), and a
+  // read row is walked once
+  assert.equal(page.rowVisits["msg-008"], 1);
+  assert.equal(page.textWalks["msg-008"], 2);
+  assert.equal(page.textWalks["msg-002"], 1);
   assert.ok(!exp.messages.some((m) => m.text === "decoy no-ranges text" || m.text === ""));
   // still unread after a second mount that lacked the stored text: a missing prop is not a reading
   assert.equal(page.rowVisits["msg-025"], 2);
@@ -646,6 +653,12 @@ test("36. e2ee ciphertext: texts and quotes come from the row's text component, 
   );
   assert.match(page.statusAfterSweep, / 3 texts were still encrypted and saved as "could not be read"\.$/);
   assert.match(page.statusAfterSave, / 3 texts were still encrypted/);
+});
+
+test("36b. the fallback download's status counts the texts that stayed encrypted", async () => {
+  const page = await runPage("e2ee-cipher-noack");
+  assert.equal(page.downloaded, true);
+  assert.match(page.statusAfterSave, /^The extension didn't answer .* 3 texts were still encrypted and saved as "could not be read"\.$/);
 });
 
 test("37. plain threads carry an empty text_not_read and no encrypted note", async () => {

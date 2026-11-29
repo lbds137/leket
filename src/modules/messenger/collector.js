@@ -369,6 +369,23 @@
     return null;
   };
 
+  // Walk backoff for a row that stays mounted without its text component: after k misses
+  // on one mount, skip min(2^k - 1, 8) harvests. A fiber that is neither the one last
+  // walked nor its alternate is a new mount, walked at once.
+  const WALK_SKIP_MAX = 8;
+  const sameMount = (w, fiber) => fiber === w.fiber || fiber === w.fiber.alternate;
+  const walkDue = (entry, fiber) => {
+    const w = entry && entry.walk;
+    if (!w || !sameMount(w, fiber)) return true;
+    if (w.skip > 0) { w.skip--; return false; }
+    return true;
+  };
+  const recordWalk = (entry, fiber, rendered) => {
+    if (rendered !== null) { entry.walk = null; return; }
+    const misses = entry.walk && sameMount(entry.walk, fiber) ? entry.walk.misses + 1 : 1;
+    entry.walk = { fiber, misses, skip: Math.min(2 ** misses - 1, WALK_SKIP_MAX) };
+  };
+
   // An encrypted quote counts as read once its source message's text was collected.
   const replyFromSource = (entry) => {
     if (entry.replySourceId === null) return null;
@@ -412,8 +429,10 @@
         const { msgObj, outgoing, senderName, fiber } = readRowFiber(row, rowId);
         if (!msgObj) continue;
         const storeCipher = isCipherText(msgObj.text);
-        // walk down only while this message's text is still unread
-        const rendered = storeCipher && !(existing && existing.msg.text !== null) ? readRenderedText(fiber, rowId) : null;
+        // walk down only while this message's text is still unread, with a backoff
+        let rendered = null;
+        const walked = storeCipher && fiber && !(existing && existing.msg.text !== null) && walkDue(existing, fiber);
+        if (walked) rendered = readRenderedText(fiber, rowId);
         const norm = normalize(msgObj, senderName, outgoing, rendered);
         if (!norm || !norm.id) continue;
 
@@ -455,6 +474,8 @@
 
         // sticky: a later read without the ciphertext (props still loading) is not a reading
         entry.textUnread = entry.msg.text === null && (entry.textUnread || storeCipher);
+        // recorded on the stored entry, so a miss on first sight counts too
+        if (walked) recordWalk(entry, fiber, rendered);
         entry.replyUnread = Boolean(entry.msg.reply_to && entry.msg.reply_to.text === null);
         if (entry.replySourceId === null && msgObj.replySourceId != null) entry.replySourceId = String(msgObj.replySourceId);
 
@@ -974,9 +995,9 @@
       setTimeout(() => URL.revokeObjectURL(objUrl), 1000);
 
       if (hasBridge) {
-        setStatus(`The extension didn't answer (reload this tab and click Leket's button again for photos and videos); saved ${messages.length} messages to Downloads/${file}.`);
+        setStatus(`The extension didn't answer (reload this tab and click Leket's button again for photos and videos); saved ${messages.length} messages to Downloads/${file}.${unreadNote(textNotRead.length)}`);
       } else {
-        setStatus(`Saved ${messages.length} messages to Downloads/${file}.`);
+        setStatus(`Saved ${messages.length} messages to Downloads/${file}.${unreadNote(textNotRead.length)}`);
       }
     } finally {
       saving = false;
