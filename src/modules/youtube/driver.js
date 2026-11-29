@@ -61,7 +61,8 @@ export async function driveYouTube(opts) {
     panel.setAttribute("aria-live", "polite");
     // its words are English: left to right even on a page an RTL locale mirrors
     panel.dir = "ltr";
-    panel.style.cssText = "position:fixed;top:64px;right:12px;z-index:2147483647;max-width:360px;"
+    panel.style.cssText = "position:fixed;top:64px;right:12px;z-index:2147483647;"
+      + "box-sizing:border-box;max-width:min(360px,calc(100vw - 24px));overflow-wrap:anywhere;color-scheme:dark;"
       + "padding:8px 12px;border-radius:8px;background:#1e1f22;color:#fff;pointer-events:none;"
       + "font:13px/1.5 system-ui,-apple-system,'Segoe UI',sans-serif;text-align:left;"
       + "border:1px solid #9499a3;border-top:3px solid #F3C969;box-shadow:0 2px 8px rgba(0,0,0,.5)";
