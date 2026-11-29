@@ -53,6 +53,9 @@ export function safeTitle(title) {
   return s || "untitled";
 }
 
+// Why a folder is refused (what --folders and --segments' file column say of one)
+export const NOT_A_FOLDER = "which isn't a relative folder (no \\ : * ? \" < > |, . or .. parts, no part ending in a dot or space, no Windows reserved name like con, nul, conin$ or conout$, no control characters)";
+
 // A folder from --folders or --unlisted: relative, "/"-separated, no empty, . or .. part,
 // no part ending in a dot or ASCII space or matching a Windows-reserved stem, and none of
 // the characters safeTitle replaces in a name

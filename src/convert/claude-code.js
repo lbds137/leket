@@ -27,15 +27,30 @@
 //   - a question answered with several choices (multiSelect) lists them joined by ", "
 //     (the original printed Python's repr of the list)
 //
+// Also: planSegments() writes only the stretches a segments list names (--segments),
+// redact() replaces listed names, given only as hashes (--redact), and renderIndex() writes
+// the header an index builder reads (--index-header).
+//
 // Pure: no file access. Feed a session's lines to turns() one at a time (a transcript can
 // be larger than one string can hold); bin/leket.js reads the files and writes what plan()
 // returns.
 import { codeSpan, oneLineText } from "../lib/html-md.js";
-import { PYSPACE, pyStrip, safeTitle } from "./common.js";
+import { shown } from "../lib/shown.js";
+import { NOT_A_FOLDER, PYSPACE, badFolder, pyStrip, safeTitle } from "./common.js";
 
 const REMINDER = new RegExp(`<system-reminder>[^]*?</system-reminder>[${PYSPACE}]*`, "g");
+// a word, for --redact: letters, digits, underscores and the combining marks on them (so a
+// decomposed accent doesn't split a name); two words make a pair across whitespace or one
+// hyphen (ASCII, U+2010 or U+2011)
+const WORD = /[\p{L}\p{N}_][\p{L}\p{M}\p{N}_]*/gu;
+const GAP = new RegExp(`^(?:[${PYSPACE}]+|[-${String.fromCharCode(0x2010, 0x2011)}])$`);
+const nameKey = (w) => w.normalize("NFC").toLowerCase();
 const obj = (x) => (x && typeof x === "object" && !Array.isArray(x) ? x : null);
 const str = (x) => (typeof x === "string" ? x : "");
+// a session's id and source as the header lists them: one for a session, several (a
+// --segments chat's) as they were listed
+const idsOf = (s) => s.ids ?? [s.id];
+const sourcesOf = (s) => s.sources ?? [s.source];
 
 // A session's turns, from its lines in order: feed(line) each, then end() →
 // { turns: [{ at, role: "user" | "assistant", answer?, text }], title, sessionId, unparsed,
@@ -145,20 +160,80 @@ export function titleOf(session) {
   return (first && firstLine(first.text)) || "Untitled session";
 }
 
-// One session ({ id, source, ...end()'s result }) → Markdown
+// One session ({ id, source, ...end()'s result }) → Markdown. A chat from several sessions
+// (--segments) carries ids and sources instead, each listed in code, joined by ", ".
 export function render(session, { user = "User", assistant = "Claude", timeZone = "UTC" } = {}) {
   const ts = session.turns;
   const first = minute(ts[0]?.at, timeZone), last = minute(ts.at(-1)?.at, timeZone);
   const span = first || last ? `${first || "undated"} to ${last || "undated"}` : "undated";
+  const ids = idsOf(session), sources = sourcesOf(session);
   const lines = [
     `# ${oneLineText(titleOf(session))}`,
     "",
-    `Claude Code session ${codeSpan(session.id) || "(no id)"}, ${span}; ${ts.length} messages. Source: ${codeSpan(session.source) || "(unnamed)"}.`,
+    `Claude Code ${ids.length > 1 ? "sessions" : "session"} ${ids.map((i) => codeSpan(i) || "(no id)").join(", ")}, ${span}; ${ts.length} messages. Source: ${sources.map((x) => codeSpan(x) || "(unnamed)").join(", ")}.`,
     "",
   ];
   for (const t of ts) lines.push(`## ${oneLineText(t.role === "user" ? user : assistant)} · ${minute(t.at, timeZone) || "undated"}`, "", t.text, "");
   return lines.join("\n");
 }
+
+// One session (or segments chat) → the Markdown an index builder reads (--index-header): a
+// "Source: Claude Code" line, Created and Updated as the turns' own UTC times as written,
+// Messages, then each turn as "### label · time" and its text. Times are not zoned.
+export function renderIndex(session, { user = "User", assistant = "Claude" } = {}) {
+  const ts = session.turns;
+  const ids = idsOf(session), sources = sourcesOf(session);
+  const header = [
+    `# ${oneLineText(titleOf(session))}`,
+    "",
+    `Source: Claude Code ${ids.length > 1 ? "sessions" : "session"} ${ids.map((i) => codeSpan(i) || "(no id)").join(", ")}, from ${sources.map((x) => codeSpan(x) || "(unnamed)").join(", ")}`,
+    `Created: ${ts[0]?.at ?? ""}`,
+    `Updated: ${ts.at(-1)?.at ?? ""}`,
+    `Messages: ${ts.length}`,
+  ].join("\n");
+  const blocks = ts.map((t) => `### ${oneLineText(t.role === "user" ? user : assistant)} · ${t.at ?? ""}\n${t.text}`);
+  return [header, ...blocks].join("\n\n") + "\n";
+}
+
+// Redacts names (--redact) from a text: each word (WORD) is hashed (NFC, lowercased) and a
+// listed one becomes "[old name]", as is a listed two-word name whose words are separated
+// by whitespace or one hyphen. hashes: a Map or Set of the SHA-256 hex digests of the
+// lowercased names and phrases (one ASCII space between two words); digest(string) → their
+// hex. A pair takes precedence over its first word alone. Ported from a private converter's
+// redact(), with deliberate differences, each closing a leak: overlapping matches
+// merge into one "[old name]" (in "A B C" with "A B" and "B C" both listed, all three words
+// go; the original left "C" showing), a decomposed accent stays inside its word, and a
+// hyphen joins a pair.
+export function redact(text, hashes, digest) {
+  const words = [...text.matchAll(WORD)];
+  const spans = [];
+  for (let i = 0; i < words.length; i++) {
+    const m = words[i], next = words[i + 1];
+    if (next && GAP.test(text.slice(m.index + m[0].length, next.index))) {
+      if (hashes.has(digest(`${nameKey(m[0])} ${nameKey(next[0])}`))) {
+        spans.push([m.index, next.index + next[0].length]);
+        continue;
+      }
+    }
+    if (hashes.has(digest(nameKey(m[0])))) spans.push([m.index, m.index + m[0].length]);
+  }
+  const kept = [];
+  for (const s of spans) {
+    const last = kept.at(-1);
+    if (last && s[0] < last[1]) last[1] = Math.max(last[1], s[1]); else kept.push([...s]);
+  }
+  let out = text;
+  for (const [start, end] of kept.reverse()) out = `${out.slice(0, start)}[old name]${out.slice(end)}`;
+  return out;
+}
+
+// A session with its title, turns and text redacted (names are replaced before anything is
+// named or rendered from it); ids and sources are not redacted
+const redactSession = (s, { hashes, digest }) => ({
+  ...s,
+  title: redact(s.title, hashes, digest),
+  turns: s.turns.map((t) => ({ ...t, text: redact(t.text, hashes, digest) })),
+});
 
 // Sessions → { files: [{ name, text, id }], stats }. A session with no prompt or answer from
 // the person is left out, its replies too (counted apart: no prompt typed by a person, such
@@ -168,11 +243,11 @@ export function render(session, { user = "User", assistant = "Claude", timeZone 
 // Sessions are taken oldest first (then by id), so which one gets the suffix doesn't depend
 // on the order given. json: write each session's turns as JSON instead (for a script that
 // picks stretches out of a session or rewrites names before rendering).
-export function plan(sessions, { json = false, ...opts } = {}) {
+export function plan(sessions, { json = false, index = false, redaction, ...opts } = {}) {
   const files = [], taken = new Set();
   const stats = { sessions: 0, turns: 0, noPrompt: 0, noOrigin: 0, unparsed: 0 };
   const at = (s) => { const t = Date.parse(str(s.turns[0]?.at)); return Number.isNaN(t) ? Infinity : t; };
-  const ordered = sessions.filter((s) => {
+  const ordered = (redaction ? sessions.map((s) => redactSession(s, redaction)) : sessions).filter((s) => {
     stats.unparsed += s.unparsed;
     if (s.turns.some((t) => t.role === "user")) return true;
     if (s.origins) stats.noPrompt++; else stats.noOrigin++;
@@ -189,10 +264,62 @@ export function plan(sessions, { json = false, ...opts } = {}) {
     taken.add(name.toLowerCase());
     const text = json
       ? `${JSON.stringify({ id: s.id, source: s.source, title: titleOf(s), turns: s.turns }, null, 1)}\n`
-      : render(s, opts);
+      : index ? renderIndex(s, opts) : render(s, opts);
     files.push({ name, text, id: s.id });
     stats.sessions++;
     stats.turns += s.turns.length;
   }
   return { files, stats };
+}
+
+// --segments: rows ({ row, file, title, session, from, to }; row is its line number, for
+// errors) → the chats they list, { files: [{ folder, name, text, id }], stats: { chats,
+// turns, unparsed } }. A row keeps the turns of the one session read whose id starts with
+// its session, from ≤ at ≤ to (the UTC ISO times compared as strings, both ends kept). Rows
+// with the same file are one chat: their turns in row order, its title the last row's (""
+// falls back to the session's name or first prompt). file: a relative path ending in .md
+// whose folder passes badFolder; its name is made safe on Windows as safeTitle makes any
+// title (a ":" becomes "-"; stats.renamed counts the chats so renamed), and no two may
+// land on one file, compared without case. Sessions no
+// row names are not written. Any error throws, naming the row, before anything is returned.
+export function planSegments(sessions, rows, { index = false, redaction, ...opts } = {}) {
+  const q = (x) => shown(JSON.stringify(x));
+  const red = (x) => (redaction ? redact(x, redaction.hashes, redaction.digest) : x);
+  const chats = new Map(), lower = new Map(); // file → chat; lowercased file → file as first given
+  let turns = 0;
+  for (const r of rows) {
+    const { file } = r;
+    if (!file.endsWith(".md") || file.startsWith("/")) throw new Error(`row ${r.row} has file ${q(file)}, which must be a relative path ending in .md`);
+    const cut = file.lastIndexOf("/");
+    const folder = cut < 0 ? "" : file.slice(0, cut), stem = file.slice(cut + 1, -3);
+    if (cut >= 0 && badFolder(folder)) throw new Error(`row ${r.row} has file ${q(file)}, whose folder part is ${NOT_A_FOLDER.replace(/^which /, "")}`);
+    if (!pyStrip(stem)) throw new Error(`row ${r.row} has file ${q(file)}, which has no name before .md`);
+    const name = `${safeTitle(stem)}.md`;
+    const key = `${folder}/${name}`.toLowerCase();
+    if (lower.has(key) && lower.get(key) !== file) throw new Error(`row ${r.row} has file ${q(file)}, which would be written as the same file as ${q(lower.get(key))} (names are made safe on Windows and compared without case)`);
+    if (!r.session) throw new Error(`row ${r.row} has no session`);
+    const hits = sessions.filter((s) => s.id.startsWith(r.session));
+    if (hits.length !== 1) throw new Error(`row ${r.row}: session ${q(r.session)} matches ${hits.length} transcripts`);
+    const [hit] = hits;
+    const kept = hit.turns.filter((t) => r.from <= t.at && t.at <= r.to);
+    if (!kept.length) throw new Error(`row ${r.row} (${shown(file)}): no turns in session ${shown(r.session)} from ${shown(r.from)} to ${shown(r.to)}`);
+    let chat = chats.get(file);
+    if (!chat) {
+      chat = { folder, name, renamed: name !== `${stem}.md`, ids: [], sources: [], turns: [], title: "" };
+      chats.set(file, chat);
+      lower.set(key, file);
+    }
+    chat.title = red(r.title);
+    if (!chat.ids.includes(hit.id)) { chat.ids.push(hit.id); chat.sources.push(hit.source); }
+    for (const t of kept) chat.turns.push(redaction ? { ...t, text: red(t.text) } : t);
+    turns += kept.length;
+  }
+  const files = [...chats.values()].map((chat) => ({
+    folder: chat.folder,
+    name: chat.name,
+    text: index ? renderIndex(chat, opts) : render(chat, opts),
+    id: chat.ids[0],
+  }));
+  const renamed = [...chats.values()].filter((c) => c.renamed).length;
+  return { files, stats: { chats: files.length, turns, renamed, unparsed: sessions.reduce((n, s) => n + s.unparsed, 0) } };
 }
