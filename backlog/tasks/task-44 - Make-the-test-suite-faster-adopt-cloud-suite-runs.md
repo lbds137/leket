@@ -1,10 +1,10 @@
 ---
 id: TASK-44
 title: Make the test suite faster; adopt cloud suite runs
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-11-27T03:50:00Z'
-updated_date: '2026-11-27T04:39:00Z'
+updated_date: '2026-11-29T11:20:00Z'
 labels:
   - testing
 dependencies: []
