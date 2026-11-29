@@ -1,10 +1,10 @@
 ---
 id: TASK-49
 title: 'Messenger: walk backoff assumes a missing text component means an event row'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-11-29T07:11:00Z'
-updated_date: '2026-11-29T20:12:21Z'
+updated_date: '2026-11-29T21:49:59Z'
 labels:
   - messenger
   - data
@@ -27,4 +27,6 @@ Promoted 11-29: trigger met. re-save of the e2ee thread (0.19.0) gives listed_un
 11-29 shape cuts on the re-save (counts and lengths only): the 94 split 72 text + 22 kind-128 (every kind-128 row in the thread; all at ciphertext length 104). Of the 72, 67 have ciphertext length 104, the shortest size (1-3 character texts; cipher length tracks plain length, r=1.0 over 6,316 read rows). That size reads 314 of 381 (18% unread) against 5 unread in ~5,900 longer texts; 56 of its 67 unread are outgoing (base 50%). The unread rows are singletons (140 of 143 neighbours read). Inference, not runtime-confirmed: very short (likely emoji-only) texts and kind-128 rows render through a component the walk's ranges match never accepts, so the backoff is probably not the cause. Next: one live look at such a row's fiber (prop key names and types only) to pick the match fix.
 
 2026-11-29: cause found live (shape only): emoji-only texts (MWV2ChatEmoji) and the encryption notice (MWAdminTextLayout) render their words via text components with no message prop under a same-id host; backoff was not the cause. Fix in PR #240 (0.19.1): exact-key host match, one-body-only, fail closed on ambiguous/cut/pending hosts. Keep open until Lila re-saves the e2ee thread on 0.19.1 and the emoji/admin rows read; the 22 kind-128 rows are unconfirmed (file a task if they stay unread).
+
+Re-save 2026-11-29 on 0.19.2 (verify_resave, counts only): 6531/6531 messages, 6410/6410 ciphertext texts read, 14/14 quotes, listed_unread 0, text_not_read 0 (was 94: 72 short + 22 kind-128, so the kind-128 rows read too).
 <!-- SECTION:NOTES:END -->
