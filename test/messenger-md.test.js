@@ -183,3 +183,19 @@ test("a save that is not shaped like ours: a non-array messages, non-object entr
     assert.ok(out.includes(`[link preview](<${link}>)`), out);
   }
 });
+
+test("text_not_read: an unreadable text or quote shows a could-not-be-read marker; a read one shows its words", () => {
+  const md = (fields, unread) => R.renderMarkdown({
+    title: "T", host: "www.messenger.com", thread_id: "1", time_zone: "UTC", text_not_read: unread,
+    messages: [{ id: "m1", time: "2026-11-15T10:00:00.000Z", sender: "S", outgoing: false,
+      text: null, reply_to: null, unsent: false, kinds: ["text"], link: null, media: [], ...fields }],
+  });
+  const both = md({ reply_to: { text: null } }, [{ message_id: "m1", part: "text" }, { message_id: "m1", part: "reply" }]);
+  assert.match(both, /\n> \[quoted message, could not be read\]\n\n\[text, could not be read\]\n/);
+  const html = new cm.HtmlRenderer().render(new cm.Parser().parse(both));
+  assert.match(html, /<blockquote>\s*<p>\[quoted message, could not be read\]<\/p>\s*<\/blockquote>/);
+  assert.match(html, /<p>\[text, could not be read\]<\/p>/);
+  const readText = md({ text: "words" }, [{ message_id: "m2", part: "text" }]);
+  assert.doesNotMatch(readText, /could not be read/, "an entry for another message is not this one's");
+  assert.doesNotMatch(md({}, undefined), /could not be read/, "an older save without the list");
+});

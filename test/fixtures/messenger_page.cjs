@@ -65,7 +65,7 @@ const baseMs = Date.UTC(2026, 10, 15, 10, 0, 0);
 
 // Builds a React fiber chain where depth 24 has the matching message, depth 40 has outgoing,
 // depth 56 has value.contact.name, and depths 10 and 30 hold decoy messages with other ids.
-function buildFiberChain(message, outgoing, contactName) {
+function buildFiberChain(message, outgoing, contactName, renderedText = undefined) {
   const nodes = [];
   for (let d = 0; d <= 64; d++) {
     let memoizedProps = {};
@@ -103,7 +103,37 @@ function buildFiberChain(message, outgoing, contactName) {
   for (let d = 0; d < nodes.length - 1; d++) {
     nodes[d].return = nodes[d + 1];
   }
+  if (renderedText !== undefined) nodes[0].child = buildTextSubtree(message, renderedText);
   return nodes[0];
+}
+
+// Synthetic stand-in for an e2ee store's ciphertext: base64 between two copies of one
+// `<digits>##<digits>` tag, with or without `=` padding (both forms were seen live).
+const cipherOf = (i, pad) => {
+  const tag = `${1000 + i}##${2000 + i}`;
+  const body = Buffer.from(`synthetic-${i}`).toString("base64").replace(/=+$/, "");
+  return `${tag}AQ${body}${pad ? "=" : ""}${tag}`;
+};
+
+// The row's descendants, as seen live: a reply-quote component carrying this message with
+// its ciphertext first, a foreign message's text component, then this row's text
+// component (message + ranges + plain text) a few levels down. renderedText null = the
+// text component has not mounted.
+function buildTextSubtree(message, renderedText) {
+  const quote = { memoizedProps: { message, text: message.text, outgoing: false } };
+  const foreign = {
+    memoizedProps: { message: { messageId: "decoy-foreign-id" }, text: "decoy foreign text", ranges: [] },
+  };
+  const wrapper = { memoizedProps: { className: "bubble" } };
+  if (renderedText !== null) {
+    const textNode = { memoizedProps: { message, outgoing: false, ranges: [], renderers: {}, text: renderedText } };
+    const inner = { memoizedProps: { message, text: renderedText }, child: null };
+    textNode.child = inner;
+    wrapper.child = { memoizedProps: {}, child: textNode };
+  }
+  quote.sibling = foreign;
+  foreign.sibling = wrapper;
+  return quote;
 }
 
 const nonPanelClicks = [];
@@ -278,6 +308,25 @@ function buildRowDom(spec) {
     displayedContentTypes: [0, spec.bits],
   };
 
+  // e2ee-cipher: every text is stored encrypted and only the text component holds it.
+  // Row 22 mounts its text component only from its second mount; row 7 never does (an
+  // event row). Row 10's quote has an encrypted replyMessageText beside a plain
+  // replySnippet; rows 12 and 14 have only encrypted quotes, row 12's source (msg-011)
+  // is collected and row 14's never is. Row 5's ciphertext has no `=` padding.
+  let renderedText;
+  if (scenario === "e2ee-cipher" && spec.text) {
+    message.text = cipherOf(spec.index, spec.index !== 5);
+    renderedText = spec.index === 7 || (spec.index === 22 && spec.mountCount < 2) ? null : spec.text;
+    if (spec.index === 10) {
+      message.replyMessageText = cipherOf(110, true);
+      message.replySnippet = spec.replyText;
+    } else if (spec.index === 12 || spec.index === 14) {
+      message.replyMessageText = cipherOf(100 + spec.index, true);
+      message.replySnippet = cipherOf(200 + spec.index, false);
+      message.replySourceId = spec.index === 12 ? "msg-011" : "msg-never-collected";
+    }
+  }
+
   const outgoing = omitMetaOnFirstMount ? null : spec.outgoing;
   const contactName = (omitMetaOnFirstMount || neverHasOwnContact) ? null : spec.senderName;
 
@@ -293,7 +342,7 @@ function buildRowDom(spec) {
     });
   } else {
     // a getter, so each read of the row's fiber (one per harvest read of the row) is counted
-    const chain = buildFiberChain(message, outgoing, contactName);
+    const chain = buildFiberChain(message, outgoing, contactName, renderedText);
     Object.defineProperty(row, `__reactFiber$r${spec.index}`, {
       enumerable: true,
       get() {

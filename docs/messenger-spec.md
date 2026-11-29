@@ -60,6 +60,17 @@ Each line says what was observed, and where, or marks the claim as inferred.
 - **Path is not encryption** (observed): an e2ee thread once showed as `/t/<id>/` in the
   address bar, so the path form says nothing about encryption. Use `isSecureMessage` if
   that is ever needed.
+- **Encrypted store text** (observed 2026-11-29, one 1:1 e2ee thread migrated from 2011,
+  shapes and counts only): every stored `message.text` and `replyMessageText` was ciphertext,
+  `<d>##<d>AQ<base64>={0,2}<same d>##<same d>` (a save held 6,410 of them, a third with no
+  `=` padding), while the screen showed plaintext. A descendant fiber of the row (depth ~44
+  below it) has props `{ message, text, ranges, renderers, outgoing, hasBlockQuoteStyle }`
+  with `message.messageId` equal to the row's and `text` equal to the bubble's text: 32/32
+  text rows on screen, one distinct plaintext per row. A sibling reply-quote component
+  carries the same message with the ciphertext, so the collector matches by id and skips
+  any ciphertext `text`. `replySnippet` was plaintext on 3/3 reply rows; `replySourceId`
+  names the quoted message. One kind-128 row (an event, 7 rendered characters) had no
+  text component and stays "could not be read".
 - **Video bytes**: NOT read. The probe saw `<video>` elements with `blob:` srcs and finite
   durations (13–37 s) but did not fetch one. If the blob URL is a MediaSource, `fetch` fails,
   and the collector must report that rather than hide it. Check during unit C's live check.
@@ -74,10 +85,12 @@ Units A, B and C all use this one shape. The export JSON:
 { leket: "messenger", version: 1, host, thread_id, url, title, saved_at (ISO), time_zone,
   count, senders: { "<sender_id>": "<name>" }, group_warning: bool,
   media_not_captured: [{ message_id, kind: "photo"|"video", reason }],   // one per item
+  text_not_read: [{ message_id, part: "text"|"reply", reason }],   // still ciphertext at Save
   messages: [Message] }            // sorted by time, then id
 Message = { id, time (ISO|null), sender_id (string|null), sender (string|null),
   outgoing (bool|null), text (string|null), unsent (bool), edited (bool),
-  reply_to: { text } | null, kinds: [string],   // per contentKinds, plus "video" when seen
+  reply_to: { text (string|null) } | null,   // text null = an encrypted quote, listed in text_not_read
+  kinds: [string],   // per contentKinds, plus "video" when seen
   link: string|null, media: [Media] }
 Media = { file, kind: "photo"|"video", mime, width, height, bytes, duration_s }      // file = name inside messenger-media/
 ```
@@ -101,8 +114,10 @@ A classic script, with no `import` or `export`. It is injected into the page bef
 - `toIso(ts)` → the ISO string of `Number(i64(ts))`, or null.
 - `contentKinds(bits)` → a list drawn from `text` (1), `media` (2), `link` (1024),
   `sticker` (16384) and `other:<bit>` for every other set bit. It takes `[0, n]` or `n`.
-- `normalize(message, senderName, outgoing)` → a Message (see Data shape). `sender_id` is `i64(senderId).toString()`. `reply_to` is
-  `{ text: replyMessageText ?? replySnippet ?? null }`, or null when neither field exists.
+- `normalize(message, senderName, outgoing, renderedText)` → a Message (see Data shape). `sender_id` is `i64(senderId).toString()`.
+  A ciphertext `text` (`isCipherText`) becomes `renderedText` when that is plain, else null.
+  `reply_to` is `{ text }` from the first of `replyMessageText`, `replySnippet` that is not
+  ciphertext (null when both are), or null when neither field exists.
 - `renderMarkdown(exp)` → one Markdown document: a title line, then a meta line with the
   host, thread id, message count, first and last date, and save time. After that, each
   day gets a `## YYYY-MM-DD` heading (in the page's time zone, passed in), and each message

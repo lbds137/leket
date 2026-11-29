@@ -45,7 +45,7 @@
     return;
   }
 
-  const { normalize, mediaName, validMediaName } = globalThis.LeketMessengerRead;
+  const { normalize, isCipherText, mediaName, validMediaName } = globalThis.LeketMessengerRead;
 
   const cleanTitle = (raw) => {
     let t = String(raw ?? "").replace(/^\(\d+\)\s*/, "");
@@ -293,6 +293,8 @@
     // Guard (photo-late): a media row is complete only once at least one item was captured and every seen item is captured
     // Guard (settled row): or once every seen item is accounted for (captured, or not capturable for a reason that a later visit cannot change)
     if (m.kinds.includes("media") && !entry.settled) return false;
+    // Guard (ciphertext): a row whose text or reply quote is still unread is read again on a later visit
+    if (entry.textUnread || entry.replyUnread) return false;
     return true;
   };
 
@@ -320,7 +322,8 @@
     let msgObj = null;
     let outgoing = null;
     let senderName = null;
-    for (let f = fKey ? row[fKey] : null, depth = 0; f && depth <= 80; f = f.return, depth++) {
+    const fiber = fKey ? row[fKey] : null;
+    for (let f = fiber, depth = 0; f && depth <= 80; f = f.return, depth++) {
       const p = f.memoizedProps;
       if (!p || typeof p !== "object") continue;
       if (!msgObj && p.message && typeof p.message === "object" && String(p.message.messageId) === String(rowId)) {
@@ -334,7 +337,37 @@
         if (outgoing !== null && senderName !== null) break;
       }
     }
-    return { msgObj, outgoing, senderName };
+    return { msgObj, outgoing, senderName, fiber };
+  };
+
+  // When the store holds ciphertext, the words on screen come from the row's own text
+  // component further down the tree: a fiber whose props carry this message (same id)
+  // and a plain `text` string. Its sibling reply-quote component carries the same
+  // message with ciphertext, so a ciphertext `text` never counts.
+  const RENDERED_WALK_LIMIT = 5000;
+  const readRenderedText = (rowFiber, rowId) => {
+    if (!rowFiber) return null;
+    let fallback = null;
+    const stack = [rowFiber.child];
+    let visited = 0;
+    while (stack.length && visited < RENDERED_WALK_LIMIT) {
+      const f = stack.pop();
+      if (!f) continue;
+      visited++;
+      const p = f.memoizedProps;
+      if (
+        p && typeof p === "object" && p.message && typeof p.message === "object"
+        && String(p.message.messageId) === String(rowId)
+        && typeof p.text === "string" && !isCipherText(p.text)
+      ) {
+        // the text component itself also takes the entity ranges it styles
+        if ("ranges" in p) return p.text;
+        if (fallback === null) fallback = p.text;
+      }
+      if (f.sibling) stack.push(f.sibling);
+      if (f.child) stack.push(f.child);
+    }
+    return fallback;
   };
 
   let sweeping = false;
@@ -369,9 +402,11 @@
         const existing = seen.get(rowKey);
         if (existing && isComplete(existing)) continue;
 
-        const { msgObj, outgoing, senderName } = readRowFiber(row, rowId);
+        const { msgObj, outgoing, senderName, fiber } = readRowFiber(row, rowId);
         if (!msgObj) continue;
-        const norm = normalize(msgObj, senderName, outgoing);
+        const storeCipher = isCipherText(msgObj.text);
+        const rendered = storeCipher ? readRenderedText(fiber, rowId) : null;
+        const norm = normalize(msgObj, senderName, outgoing, rendered);
         if (!norm || !norm.id) continue;
 
         if (norm.sender_id && senderName && !senders.has(norm.sender_id)) {
@@ -389,6 +424,9 @@
             everSawMedia: false,
             settled: false,
             captureSeq: 0,
+            textUnread: false,
+            replyUnread: false,
+            replySourceId: null,
           };
           seen.set(norm.id, entry);
         } else {
@@ -396,12 +434,20 @@
           for (const k of ["time", "sender_id", "sender", "outgoing", "text", "reply_to"]) {
             if (m[k] === null && norm[k] !== null) m[k] = norm[k];
           }
+          // an unreadable reply quote ({ text: null }) takes the words from a later read
+          if (m.reply_to && m.reply_to.text === null && norm.reply_to && norm.reply_to.text !== null) {
+            m.reply_to = norm.reply_to;
+          }
           m.unsent = m.unsent || norm.unsent;
           m.edited = m.edited || norm.edited;
           for (const kind of norm.kinds) {
             if (!m.kinds.includes(kind)) m.kinds.push(kind);
           }
         }
+
+        entry.textUnread = entry.msg.text === null && storeCipher;
+        entry.replyUnread = Boolean(entry.msg.reply_to && entry.msg.reply_to.text === null);
+        if (entry.replySourceId === null && msgObj.replySourceId != null) entry.replySourceId = String(msgObj.replySourceId);
 
         const href = firstHttpLink(row);
         if (entry.msg.link === null && href) entry.msg.link = href;
@@ -564,7 +610,23 @@
     };
   });
 
-  const skipNote = () => (unreadableRows.size > 0 ? ` (${unreadableRows.size} ${unreadableRows.size === 1 ? "row" : "rows"} could not be read)` : "");
+  const UNREAD_REASON = "the page held only the encrypted form";
+  const unreadNote = (n) => (n > 0 ? ` ${n} ${n === 1 ? "text was" : "texts were"} still encrypted and saved as "could not be read".` : "");
+  const unreadCount = () => {
+    let n = 0;
+    for (const e of seen.values()) {
+      if (e.textUnread) n++;
+      if (e.replyUnread) {
+        const source = e.replySourceId !== null ? seen.get(e.replySourceId) : null;
+        if (!(source && source.msg.text !== null)) n++;
+      }
+    }
+    return n;
+  };
+  const skipNote = () => {
+    const rows = unreadableRows.size > 0 ? ` (${unreadableRows.size} ${unreadableRows.size === 1 ? "row" : "rows"} could not be read)` : "";
+    return `${rows}${unreadNote(unreadCount())}`;
+  };
 
   const finishStopped = () => {
     sweeping = false;
@@ -802,9 +864,18 @@
       });
 
       const mediaNotCaptured = [];
+      const textNotRead = [];
       const messages = entries.map((entry) => {
         const m = entry.msg;
         const resolvedSender = (m.sender_id && senders.get(m.sender_id)) || m.sender || null;
+        let replyTo = m.reply_to ? { ...m.reply_to } : null;
+        if (replyTo && replyTo.text === null && entry.replySourceId !== null) {
+          // the quote's own words, when the quoted message was collected and read
+          const source = seen.get(entry.replySourceId);
+          if (source && source.msg.text !== null) replyTo = { text: source.msg.text };
+        }
+        if (entry.textUnread) textNotRead.push({ message_id: m.id, part: "text", reason: UNREAD_REASON });
+        if (replyTo && replyTo.text === null) textNotRead.push({ message_id: m.id, part: "reply", reason: UNREAD_REASON });
         if (m.kinds.includes("media") && !m.unsent) {
           if (!entry.everSawMedia && m.media.length === 0 && !m.link) {
             mediaNotCaptured.push({ message_id: m.id, kind: "photo", reason: "no media element" });
@@ -817,6 +888,7 @@
         return {
           ...m,
           sender: resolvedSender,
+          reply_to: replyTo,
           kinds: [...m.kinds],
           media: m.media.map((med) => ({ ...med })),
         };
@@ -848,6 +920,7 @@
         senders: sendersObj,
         group_warning: isGroup(),
         media_not_captured: mediaNotCaptured,
+        text_not_read: textNotRead,
         messages,
       };
 
@@ -862,7 +935,7 @@
           const big = totalBytes > LARGE_BYTES
             ? ` This is a large save (${(totalBytes / 1073741824).toFixed(1)} GB): keep this tab and the export tab open until the export tab finishes.`
             : "";
-          setStatus(`Handed to the export tab (it opens next to this one): ${messages.length} messages, ${totalPhotos} photos, ${totalVideos} videos.${big}`);
+          setStatus(`Handed to the export tab (it opens next to this one): ${messages.length} messages, ${totalPhotos} photos, ${totalVideos} videos.${unreadNote(textNotRead.length)}${big}`);
           return;
         }
         // Guard (handoff not-a-thread): the worker refused because this tab left the conversation's page; do not download

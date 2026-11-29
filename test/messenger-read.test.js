@@ -370,3 +370,33 @@ test("validMediaName takes only a bare file name; validSaveName falls back for a
     assert.equal(R.validSaveName(bad), "messenger-export.json", String(bad));
   }
 });
+
+test("isCipherText: an e2ee store's tag-wrapped base64, padded or not; plain words and near-misses are not", () => {
+  const { globalApi: R } = loadRead();
+  assert.equal(R.isCipherText("12##34AQabc+/9="), false, "needs the closing tag");
+  assert.equal(R.isCipherText("12##34AQabc+/9=12##34"), true);
+  assert.equal(R.isCipherText("12##34AQabc+/912##34"), true, "no padding");
+  assert.equal(R.isCipherText("12##34AQabc==12##34"), true);
+  assert.equal(R.isCipherText("12##34AQabc=12##35"), false, "the two tags must match");
+  assert.equal(R.isCipherText("see 12##34AQabc=12##34"), false, "whole string only");
+  assert.equal(R.isCipherText("12##34AQ has spaces=12##34"), false);
+  assert.equal(R.isCipherText("hello"), false);
+  assert.equal(R.isCipherText(null), false);
+  assert.equal(R.isCipherText(undefined), false);
+});
+
+test("normalize: ciphertext text takes the rendered text, else null; quotes prefer the plain field and never keep ciphertext", () => {
+  const { globalApi: R } = loadRead();
+  const C = "12##34AQabc=12##34";
+  const base = { messageId: "m1", timestampMs: [0, 1], senderId: [0, 7] };
+  assert.equal(R.normalize({ ...base, text: C }, null, null, "shown words").text, "shown words");
+  assert.equal(R.normalize({ ...base, text: C }).text, null);
+  assert.equal(R.normalize({ ...base, text: C }, null, null, C).text, null, "a ciphertext rendering is not words");
+  assert.equal(R.normalize({ ...base, text: "plain" }, null, null, "other").text, "plain", "a plain store text wins");
+  const quote = (m) => plain(R.normalize({ ...base, ...m }).reply_to);
+  assert.deepEqual(quote({ replyMessageText: C, replySnippet: "quoted" }), { text: "quoted" });
+  assert.deepEqual(quote({ replyMessageText: "first", replySnippet: "second" }), { text: "first" });
+  assert.deepEqual(quote({ replyMessageText: C, replySnippet: C }), { text: null });
+  assert.deepEqual(quote({ replySnippet: C }), { text: null });
+  assert.equal(R.normalize(base).reply_to, null, "no quote fields, no quote");
+});
