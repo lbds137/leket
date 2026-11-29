@@ -666,24 +666,31 @@ test("36. e2ee ciphertext: texts and quotes come from the row's text component, 
   // a readable host beside an ambiguous or a still-loading host is no reading either
   assert.equal(msgOf("msg-037").text, null);
   assert.equal(msgOf("msg-039").text, null);
+  // a host drawn as two same-props fibers still has one body, read; a host walk cut short
+  // and a row walk cut short before a direct text component are no reading
+  assert.equal(msgOf("msg-051").text, "synthetic nested emoji");
+  assert.equal(msgOf("msg-053").text, null);
+  assert.equal(msgOf("msg-055").text, null);
   const decoys = ["decoy header text", "decoy quoted text", "decoy first body", "decoy second body", "decoy host body",
-    "decoy beside ambiguous", "decoy beside pending", "decoy other body a", "decoy other body b"];
+    "decoy beside ambiguous", "decoy beside pending", "decoy other body a", "decoy other body b",
+    "decoy deep body", "decoy host before cut"];
   assert.ok(!exp.messages.some((m) => decoys.includes(m.text)));
   // still unread after a second mount that lacked the stored text: a missing prop is not a reading
   assert.equal(page.rowVisits["msg-025"], 2);
   assert.equal(msgOf("msg-025").text, null);
   assert.deepEqual(
     exp.text_not_read.map((x) => [x.message_id, x.part]),
-    [["msg-008", "text"], ["msg-015", "reply"], ["msg-025", "text"], ["msg-027", "text"], ["msg-037", "text"], ["msg-039", "text"]],
+    [["msg-008", "text"], ["msg-015", "reply"], ["msg-025", "text"], ["msg-027", "text"], ["msg-037", "text"], ["msg-039", "text"],
+      ["msg-053", "text"], ["msg-055", "text"]],
   );
-  assert.match(page.statusAfterSweep, / 6 texts were still encrypted and saved as "could not be read"\.$/);
-  assert.match(page.statusAfterSave, / 6 texts were still encrypted/);
+  assert.match(page.statusAfterSweep, / 8 texts were still encrypted and saved as "could not be read"\.$/);
+  assert.match(page.statusAfterSave, / 8 texts were still encrypted/);
 });
 
 test("36b. the fallback download's status counts the texts that stayed encrypted", async () => {
   const page = await runPage("e2ee-cipher-noack");
   assert.equal(page.downloaded, true);
-  assert.match(page.statusAfterSave, /^The extension didn't answer .* 6 texts were still encrypted and saved as "could not be read"\.$/);
+  assert.match(page.statusAfterSave, /^The extension didn't answer .* 8 texts were still encrypted and saved as "could not be read"\.$/);
 });
 
 test("37. plain threads carry an empty text_not_read and no encrypted note", async () => {

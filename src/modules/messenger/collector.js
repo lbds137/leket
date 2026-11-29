@@ -435,6 +435,10 @@
           if (wrapped.text !== "" && !isCipherText(wrapped.text)) wrappedTexts.push(wrapped.text);
           else loading = true;
         }
+        // its subtree was just read: a nested fiber of the same host (a memo wrapper's
+        // inner fiber shares its props) must not count the same body a second time
+        if (f.sibling) stack.push(f.sibling);
+        continue;
       }
       if (f.sibling) stack.push(f.sibling);
       if (f.child) stack.push(f.child);
