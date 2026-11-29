@@ -59,6 +59,8 @@ export async function driveYouTube(opts) {
     // screen reader hears each phase
     panel.setAttribute("role", "status");
     panel.setAttribute("aria-live", "polite");
+    // its words are English: left to right even on a page an RTL locale mirrors
+    panel.dir = "ltr";
     panel.style.cssText = "position:fixed;top:8px;right:8px;z-index:2147483647;max-width:360px;"
       + "padding:8px 12px;border-radius:8px;background:#1e1f22;color:#fff;pointer-events:none;"
       + "font:13px/1.5 system-ui,sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.5)";
