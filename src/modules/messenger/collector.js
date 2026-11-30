@@ -193,8 +193,9 @@
     heading.textContent = `Leket: ${nameOf(threadTitle())}`;
     const mb = (totalBytes / 1048576).toFixed(1);
     const large = totalBytes > LARGE_BYTES ? LARGE_NOTE : "";
-    // Start again in this panel keeps the photos it has; a new panel reads them afresh
-    const stalled = totalStalledPhotos ? `, ${totalStalledPhotos} after a slow decode: Close and save again to retry them` : "";
+    // Start again in this panel keeps the photos it has; a new panel reads them afresh. The
+    // retry hint waits for the sweep to end: Closing mid-sweep loses what was read (TASK-70)
+    const stalled = totalStalledPhotos && !sweeping ? `, ${totalStalledPhotos} after a slow decode: Close and save again to retry them` : "";
     const preview = totalPreviewPhotos ? ` (${totalPreviewPhotos} at preview size${stalled})` : "";
     countsLine.textContent = `${plural(seen.size, "message")}, oldest ${oldestDay()}, photos ${totalPhotos}${preview}, videos ${totalVideos}, ${mb} MB${large}`;
     syncButtons();
@@ -1202,7 +1203,9 @@
       throw err;
     } finally {
       sweeping = false;
-      syncButtons();
+      // redrawn, not only re-enabled: the counts line's retry hint shows from here on
+      if (closed) syncButtons();
+      else renderCounts();
     }
   };
 
