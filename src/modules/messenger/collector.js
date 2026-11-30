@@ -431,11 +431,13 @@
   // cost the full deadline). The expiry is the server's clock and the check is this
   // computer's, so only a link past it by a clear margin counts: a clock running a few
   // minutes fast still tries a valid link rather than call it expired in the export
+  // (marginMs 0 asks only whether this computer's clock has passed it: a link read inside the
+  // margin that the CDN then refuses is reported as expired, not as the bare refusal)
   const EXPIRY_MARGIN_MS = 5 * 60 * 1000;
-  const linkExpired = (url) => {
+  const linkExpired = (url, marginMs = EXPIRY_MARGIN_MS) => {
     try {
       const oe = new URL(url).searchParams.get("oe");
-      return /^[0-9a-f]{1,12}$/i.test(oe || "") && parseInt(oe, 16) * 1000 + EXPIRY_MARGIN_MS <= Date.now();
+      return /^[0-9a-f]{1,12}$/i.test(oe || "") && parseInt(oe, 16) * 1000 + marginMs <= Date.now();
     } catch {
       return false;
     }
@@ -454,6 +456,9 @@
   // not hold the sweep, as a stuck read must not). A page always has createImageBitmap, so
   // its absence is a test stub, read as no decode
   const DECODE_MS = 60 * 1000;
+  // once one decode outruns its deadline, later full-size copies are neither read nor decoded
+  // in this save: each stuck decode would cost the full minute again, one photo after another
+  let decodeStalled = false;
   const decodedSize = (blob) => new Promise((resolve) => {
     if (typeof createImageBitmap !== "function") return resolve({ dims: null, late: false });
     const timer = setTimeout(() => resolve({ dims: null, late: true }), DECODE_MS);
@@ -494,14 +499,24 @@
       return preview(false, expired ? "the full-size copy's link had expired" : "the page named no full-size copy");
     }
     if (fullSrc === src) return preview(true, null);
+    if (decodeStalled) return preview(false, "the full-size copy was skipped after an earlier one did not decode in time");
     let full;
     try {
       full = await readMediaSource(fullSrc);
     } catch (err) {
-      return preview(false, `the full-size copy failed: ${(err && err.message) || String(err)}`);
+      const message = (err && err.message) || String(err);
+      // the CDN refusing a link this computer's clock has passed (read only because of the
+      // skew margin) is the expiry, not some other refusal
+      if (/^HTTP 4\d\d$/.test(message) && message !== "HTTP 408" && message !== "HTTP 429" && linkExpired(fullSrc, 0)) {
+        return preview(false, "the full-size copy's link had expired");
+      }
+      return preview(false, `the full-size copy failed: ${message}`);
     }
     const { dims, late } = await decodedSize(full.blob);
-    if (late) return preview(false, "the full-size copy did not decode in time");
+    if (late) {
+      decodeStalled = true;
+      return preview(false, "the full-size copy did not decode in time");
+    }
     // bytes that don't decode can't be shown to be the bigger copy (or a photo at all). Not
     // a codec this browser lacks: the page's own media viewer shows this copy in this same
     // browser, so a failed decode is bad bytes or memory pressure, and the preview is kept
@@ -560,6 +575,9 @@
     // a confirmed admin notice (its { cta, message } layout was seen) has no time or name
     // to wait for, so once its text is read it is not read again on every visit; a row with
     // only the notice's shape (no time, no name) may be a person's row still loading, and is
+    // read again. Known limit: a notice that carries a time (the -admin-timed shape) keeps
+    // the time it had when its text was read; a time that hydrated only later would stay
+    // null (not seen live: the store's message object had its time from first sight)
     const noticeRead = entry.adminNotice && m.text !== null;
     if (!noticeRead && (m.time === null || m.sender_id === null || typeof m.outgoing !== "boolean" || m.sender === null)) return false;
     // Guard (photo-late): a media row is complete only once at least one item was captured and every seen item is captured
