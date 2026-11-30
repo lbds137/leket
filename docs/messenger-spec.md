@@ -118,8 +118,9 @@ Message = { id, time (ISO|null), sender_id (string|null), sender (string|null),
   link: string|null, media: [Media] }
 Media = { file, kind: "photo"|"video", mime, width, height, bytes, duration_s }      // file = name inside messenger-media/
   // a photo also carries full_size (true | false | null: a data: or blob: photo, no size
-  // variants) and full_size_missing (string|null: why a CDN photo is at preview size);
-  // width/height are null when the kept full-size bytes don't decode in the page
+  // variants), full_size_missing (string|null: why a CDN photo is at preview size) and
+  // full_size_stalled (bool: kept at preview size because a full-size decode stalled, so a
+  // later save may get it)
 ```
 
 `normalize()` returns a Message with `link: null` and `media: []`. The collector fills
@@ -383,14 +384,24 @@ the photo link, the placeholders, and line-start escaping.
      only when it is a CDN address on the preview's host and path; its width and height come
      from `createImageBitmap` on its bytes. The preview is read and kept instead, with
      `full_size: false` and the reason in `full_size_missing`, when the page names no such
-     copy (`the page named no full-size copy`), its read fails (`the full-size copy failed:
-     <message>`) or it decodes narrower or shorter than the preview (`the full-size copy was
-     smaller (<w>x<h>)`). "Full size" means the copy the media viewer shows, not a claim
-     about the original upload; the panel's counts line adds `(N at preview size)` and the
-     Markdown note `(preview size: <reason>)`. All reads
+     copy (`the page named no full-size copy`), its signed `oe=` expiry is past by more than
+     a 5-minute clock-skew margin (`the full-size copy's link had expired`; not read), its
+     read fails (`the full-size copy failed: <message>`; a 4xx other than 408 or 429 on a
+     link this computer's clock had passed when the read began is reported as expired), it
+     does not decode (`the full-size copy did not decode`) or decodes narrower or shorter
+     than the preview (`the full-size copy was smaller (<w>x<h>)`). A decode gets 1 minute
+     (`the full-size copy did not decode in time`); until that stuck decode's bitmap or
+     failure arrives, later full-size copies are not read (`the full-size copy was skipped
+     while an earlier one was still decoding`), and after it they are again (TASK-69). Both
+     cases set `full_size_stalled: true`. "Full size" means the copy the media viewer shows,
+     not a claim about the original upload; the panel's counts line adds `(N at preview
+     size)`, or `(N at preview size, M after a slow decode: saving again may get them)`, and
+     the Markdown note `(preview size: <reason>)`; the Markdown header adds `M photo(s) kept
+     at preview size after a slow decode: saving the conversation again may get them at full
+     size.` when M > 0. All reads
      in a harvest finish before the next scroll step. Each captured item is a `{ file, kind,
      mime, width, height, bytes, duration_s }` entry on `message.media` (photos add
-     `full_size` and `full_size_missing`; `n` in `mediaName`
+     `full_size`, `full_size_missing` and `full_size_stalled`; `n` in `mediaName`
      is the 1-based capture order within the message; case-insensitive collisions across the
      save insert `-2`, `-3`, … before the extension while staying ≤ 120 chars and passing
      `validMediaName`). Seen media not captured by the end of the sweep gets one

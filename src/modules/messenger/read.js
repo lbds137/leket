@@ -242,6 +242,14 @@
     ].filter(Boolean).map(oneLine).join(" · ");
 
     const out = [`# ${escapeInline(title).replace(/#/g, "\\#")}`, escapeLine(meta)];
+    // photos kept at preview size because a full-size decode stalled (counted among the
+    // photos shown, so an unsent message's are not): a later save may get them at full size
+    const stalledPhotos = messages
+      .filter((m) => !m.unsent && Array.isArray(m.media))
+      .reduce((n, m) => n + m.media.filter((med) => med && med.kind !== "video" && med.full_size_stalled === true).length, 0);
+    if (stalledPhotos) {
+      out.push(`${plural(stalledPhotos, "photo")} kept at preview size after a slow decode: saving the conversation again may get them at full size.`);
+    }
 
     const renderMessage = (m, hhmm) => {
       const name = oneLine(m.sender) || oneLine(m.sender_id) || "unknown";

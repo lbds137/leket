@@ -105,6 +105,13 @@ const cdnStore = new Map([
   ["https://scontent.xx.fbcdn.net/v/t1/gone.jpg?stp=dst-jpg_s480x480&oh=prev", { bytes: makeJpegBytes(143), type: "image/jpeg" }],
   // the full copy's address carries an oe= made when it is read, so it is found by its path
   ["https://scontent.xx.fbcdn.net/v/t1/gone.jpg", { status: 403 }],
+  ["https://scontent.xx.fbcdn.net/v/t1/again.jpg?stp=dst-jpg_s480x480&oh=prev", { bytes: makeJpegBytes(144), type: "image/jpeg" }],
+  ["https://scontent.xx.fbcdn.net/v/t1/again.jpg?oh=full", { bytes: makeJpegBytes(145), type: "image/jpeg" }],
+  ["https://scontent.xx.fbcdn.net/v/t1/drift.jpg?stp=dst-jpg_s480x480&oh=prev", { bytes: makeJpegBytes(146), type: "image/jpeg" }],
+  // found by its path, as gone's; refused only after a minute's wait
+  ["https://scontent.xx.fbcdn.net/v/t1/drift.jpg", { status: 403, delayMs: 60000 }],
+  ["https://scontent.xx.fbcdn.net/v/t1/busy.jpg?stp=dst-jpg_s480x480&oh=prev", { bytes: makeJpegBytes(147), type: "image/jpeg" }],
+  ["https://scontent.xx.fbcdn.net/v/t1/busy.jpg", { status: 429 }],
   ["https://scontent.xx.fbcdn.net/v/t1/plain_error.jpg", { bytes: Buffer.from("URL signature expired"), type: "image/jpeg" }],
   ["https://scontent.xx.fbcdn.net/v/t1/avif.jpg", { bytes: Buffer.from([0, 0, 0, 0x1c, 0x66, 0x74, 0x79, 0x70, 0x61, 0x76, 0x69, 0x66, 1, 2, 3, 4]), type: "image/avif" }],
 ]);
@@ -413,7 +420,7 @@ for (let i = 0; i < TOTAL_ROWS; i++) {
   } else if (i === 40) {
     bits = 3;
     text = "media row with small icons and one real photo";
-  } else if ((i >= 44 && i <= 48 && (scenario === "settled" || scenario === "cdn" || scenario === "cdn-full")) || (i >= 49 && i <= 58 && scenario === "cdn-full") || (i === 48 && (scenario === "cdn-stall" || scenario === "cdn-mime"))) {
+  } else if ((i >= 44 && i <= 48 && (scenario === "settled" || scenario === "cdn" || scenario === "cdn-full")) || (((i >= 49 && i <= 59) || i === 36 || i === 37) && scenario === "cdn-full") || (i === 48 && (scenario === "cdn-stall" || scenario === "cdn-mime"))) {
     bits = 3;
     text = `https media row ${i}`;
   } else if (i === 42 || i === 43) {
@@ -691,7 +698,7 @@ function buildRowDom(spec) {
       naturalHeight: 720,
       getBoundingClientRect: () => ({ width: 480, height: 360 }),
     }));
-  } else if (spec.index >= 44 && spec.index <= 58 && scenario === "cdn-full") {
+  } else if (((spec.index >= 44 && spec.index <= 59) || spec.index === 36 || spec.index === 37) && scenario === "cdn-full") {
     // TASK-62: each row photo is a capped preview; its img's fiber chain carries the
     // attachment (13 fibers up, as seen live) whose playableUrl names the full-size copy
     const base = "https://scontent.xx.fbcdn.net/v/t1/";
@@ -715,11 +722,20 @@ function buildRowDom(spec) {
       55: { name: "stale", full: `${base}theirs.jpg?oh=full`, nearer: `${base}stale.jpg?oe=00000001&oh=old` },
       // like skew, a minute past its expiry by this computer's clock, but the CDN refuses it
       56: { name: "gone", full: "gone" },
-      // the full copy's decode outruns its deadline (its bitmap arrives two minutes later)
+      // the full copy's decode outruns its deadline (its bitmap arrives once the next row's
+      // preview is read)
       57: { name: "hang", full: `${base}hang.jpg?oh=full` },
-      // a full copy that would decode, met after the stuck decode (rows are read top down):
-      // skipped, not read
+      // a full copy that would decode, met while the stuck decode still runs (rows are read
+      // top down): skipped, not read
       58: { name: "after", full: `${base}after.jpg?oh=full` },
+      // met after the stuck decode's bitmap arrived: the decoder is free, so read at full size
+      59: { name: "again", full: `${base}again.jpg?oh=full` },
+      // its signed expiry is 30 s ahead when its read starts, and the CDN refuses it a minute
+      // later: the read was not made because of the skew margin, so the refusal is not expiry
+      36: { name: "drift", full: "drift" },
+      // a minute past its expiry by this computer's clock, like gone, but the CDN answers 429:
+      // a retryable answer is no expiry, and keeps its HTTP text
+      37: { name: "busy", full: "busy" },
     };
     const c = cases[spec.index];
     const src = c.name === "bare" || c.name === "mine" ? `${base}${c.name}.jpg` : `${base}${c.name}.jpg?stp=dst-jpg_s480x480&oh=prev`;
@@ -732,9 +748,10 @@ function buildRowDom(spec) {
     });
     if (c.full !== undefined) {
       const attachment = { playableUrl: c.full || src, previewUrl: src };
-      if (c.name === "skew" || c.name === "gone") {
+      if (c.name === "skew" || c.name === "gone" || c.name === "busy" || c.name === "drift") {
+        const offsetMs = c.name === "drift" ? 30000 : -60000;
         Object.defineProperty(attachment, "playableUrl", {
-          get: () => `${base}${c.name}.jpg?oe=${Math.floor((vnow - 60000) / 1000).toString(16)}&oh=full`,
+          get: () => `${base}${c.name}.jpg?oe=${Math.floor((vnow + offsetMs) / 1000).toString(16)}&oh=full`,
         });
       }
       let fiber = { memoizedProps: { attachment }, return: null };
@@ -1103,6 +1120,7 @@ const cdnFetchOpts = [];
 let cdnAborts = 0;
 let lateBitmaps = 0;
 let lateBitmapCloses = 0;
+let releaseHang = null;
 const fakeFetch = async (url, opts) => {
   const s = String(url);
   fetchCalls.push(s);
@@ -1119,6 +1137,12 @@ const fakeFetch = async (url, opts) => {
         if (signal) signal.addEventListener("abort", () => { cdnAborts++; reject(new Error("aborted")); });
       });
     }
+    // the stuck decode's bitmap arrives as the next row's preview is read (cdn-full)
+    if (releaseHang && s.includes("/after.jpg?stp=")) {
+      releaseHang();
+      releaseHang = null;
+    }
+    if (cdn.delayMs) await new Promise((resolve) => virtualSetTimeout(resolve, cdn.delayMs));
     if (cdn.status) return { ok: cdn.status < 300, status: cdn.status, url: s, blob: async () => new Blob([]) };
     return { ok: true, status: 200, url: cdn.url || s, blob: async () => new Blob([cdn.bytes], { type: cdn.type }) };
   }
@@ -1209,14 +1233,16 @@ const sandbox = {
     // 127: more pixels than its 480x360 preview, but shorter
     const tag = (b - 4) & 0xff;
     // 140: a decode that outruns the collector's 1-minute deadline; its bitmap still arrives
-    // later, and must be closed
+    // later (when the fetch stub releases it), and must be closed
     if (tag === 140) {
-      return new Promise((resolve) => virtualSetTimeout(() => {
-        lateBitmaps++;
-        resolve({ width: 1600, height: 1200, close() { lateBitmapCloses++; } });
-      }, 2 * 60000));
+      return new Promise((resolve) => {
+        releaseHang = () => {
+          lateBitmaps++;
+          resolve({ width: 1600, height: 1200, close() { lateBitmapCloses++; } });
+        };
+      });
     }
-    const dims = { 121: [2048, 1536], 127: [2048, 300], 133: [1600, 1200], 135: [1600, 1200], 137: [1600, 1200], 142: [1600, 1200] }[tag];
+    const dims = { 121: [2048, 1536], 127: [2048, 300], 133: [1600, 1200], 135: [1600, 1200], 137: [1600, 1200], 142: [1600, 1200], 145: [1600, 1200] }[tag];
     if (!dims) throw new Error("undecodable");
     return { width: dims[0], height: dims[1], close() {} };
   },
