@@ -260,6 +260,37 @@ test("a panel whose only <div> is a live region (YouTube's) has no heading handl
   assert.equal(corner(panel), "auto 12px 12px auto");
 });
 
+test("Messenger's not-a-conversation panel keeps its instruction text selectable and moves by Move alone (TASK-65)", async () => {
+  // its shape in messenger/collector.js's !ok branch: a plain status line, then Close
+  const panel = new El("div");
+  panel.id = "leket-messenger-panel";
+  const status = new El("div");
+  status.textContent = "Open a one-to-one conversation on messenger.com or facebook.com/messages, then click Leket's button again.";
+  panel.appendChild(status);
+  panel.appendChild(new El("button"));
+  panel.rect = { left: 788, top: 64, width: 200, height: 100 };
+  await load({ panels: { "leket-messenger-panel": panel } });
+  assert.ok(grip(panel), "no Move button");
+  assert.equal(status.style.userSelect, undefined, "the instruction text was made unselectable");
+  assert.equal(status.style.cursor, undefined);
+  assert.equal((status.listeners.pointerdown || []).length, 0, "the instruction text is a drag handle");
+  grip(panel).fire("click");
+  assert.equal(corner(panel), "auto 12px 12px auto");
+});
+
+test("the grabbing cursor shows on the handle being dragged, and goes back to grab after", async () => {
+  const { panel, heading } = panelWithHeading();
+  panel.rect = { left: 788, top: 64, width: 200, height: 100 };
+  await load({ panels: { "leket-messenger-panel": panel } });
+  const g = grip(panel);
+  heading.fire("pointerdown", { clientX: 800, clientY: 70 });
+  heading.fire("pointermove", { clientX: 100, clientY: 600 });
+  assert.equal(heading.style.cursor, "grabbing");
+  assert.equal(g.style.cursor, undefined, "Move showed grabbing for a drag by the heading");
+  heading.fire("pointerup", { clientX: 100, clientY: 600 });
+  assert.equal(heading.style.cursor, "grab");
+});
+
 test("the manifest asks for storage exactly when src/ uses chrome.storage", () => {
   const manifest = JSON.parse(readFileSync(new URL("../manifest.json", import.meta.url), "utf8"));
   const root = new URL("../src/", import.meta.url).pathname;
