@@ -10,8 +10,8 @@
 // Stop and Auto-scroll again, with AUTO_STOP_WAIT=N the same on step N's wait timer (what
 // N names past the loading steps: see there). With BRIDGE=1 in the
 // environment the page carries the extension bridge's mark, and Save posts the export
-// (posted: the message) instead of downloading it. START_AT fills the start-at box before
-// Save. The stores mimic the shape the collector
+// (posted: the message) instead of downloading it. START_AT and STOP_AT fill the date
+// fields before Save or Auto-scroll; DATE_BAD and DATE_BAD_AT_STEP: see fillDates. The stores mimic the shape the collector
 // expects of Discord's; that they match the live client is checked only by a run on the real page.
 const fs = require("fs");
 const path = require("path");
@@ -143,10 +143,26 @@ const el = (props = {}) => ({
     return this.onclick ? this.onclick() : undefined;
   },
   attrs: {}, setAttribute(k, v) { this.attrs = { ...this.attrs, [k]: String(v) }; },
+  removeAttribute(k) { const { [k]: _, ...rest } = this.attrs; this.attrs = rest; },
   listeners: {}, addEventListener(type, fn) { this.listeners = { ...this.listeners, [type]: [...(this.listeners[type] || []), fn] }; },
   ...props,
 });
 const created = [];
+// a date field as Chromium holds one typed only in part: no value, validity.badInput
+const dateBox = (name) => created.find((e) => e.tag === "input" && e.name === name);
+const breakDate = (name) => Object.assign(dateBox(name), { value: "", validity: { valid: false, badInput: true } });
+// START_AT and STOP_AT fill those fields with a whole day (valid, as a picker's is);
+// DATE_BAD=start-at|stop-at leaves that one half-typed; DATE_BAD_AT_STEP=N breaks stop-at
+// as step N's pause is scheduled, mid-climb
+const fillDates = () => {
+  for (const [name, v] of [["start-at", process.env.START_AT], ["stop-at", process.env.STOP_AT]]) {
+    if (v) Object.assign(dateBox(name), { value: v, validity: { valid: true, badInput: false } });
+  }
+  if (process.env.DATE_BAD) breakDate(process.env.DATE_BAD);
+};
+// the reason line under the fields, and each field's aria-invalid
+const dateReport = () => ({ dateError: created.find((e) => e.id === "leket-date-error").textContent,
+  invalid: ["start-at", "stop-at"].map((n) => dateBox(n).attrs["aria-invalid"] || null) });
 // the panel's status line, found by its words ("N messages, oldest …"), not its position
 const statusLine = () => created.find((e) => e.tag === "div" && /^\d+ messages, oldest/.test(e.textContent));
 const autoButton = () => created.find((e) => e.tag === "button" && (e.textContent === "Auto-scroll" || e.textContent === "Stop"));
@@ -202,6 +218,7 @@ let restarted = false, waitStops = 0;
 const virtualSetTimeout = (f, ms = 0) => {
   if (f.name === "step") {
     paces.push(ms);
+    if (Number(process.env.DATE_BAD_AT_STEP) === paces.length) breakDate("stop-at");
     // the status line, and how many messages had loaded, as a long rest begins
     if (ms >= 30000) {
       restNotes.push(statusLine().textContent);
@@ -484,10 +501,11 @@ const mutated = () => { observed.forEach((cb) => cb([])); return new Promise((r)
       downloaded: created.some((e) => e.tag === "a"), ackListenersAfterClose }));
   }
   if (AUTO) {
+    fillDates();
     const auto = autoButton();
     auto.onclick();
     while (auto.textContent !== "Auto-scroll") await new Promise((r) => setTimeout(r, 1));
-    return void process.stdout.write(JSON.stringify({ paces, restNotes, restLoads, loads, status: statusLine().textContent }));
+    return void process.stdout.write(JSON.stringify({ paces, restNotes, restLoads, loads, status: statusLine().textContent, ...dateReport() }));
   }
   if (returning) {
     const at = list.children.indexOf(returning);
@@ -500,10 +518,7 @@ const mutated = () => { observed.forEach((cb) => cb([])); return new Promise((r)
     lateSnapshots.messageSnapshots = [{ message: { content: "late words", attachments: [], embeds: [] } }];
     await mutated();
   }
-  if (process.env.START_AT) {
-    const box = created.find((e) => e.tag === "input" && e.name === "start-at");
-    if (box) box.value = process.env.START_AT;
-  }
+  fillDates();
   // the status line, read before Save overwrites it
   const status = statusLine();
   const panel = status.textContent;
@@ -520,13 +535,14 @@ const mutated = () => { observed.forEach((cb) => cb([])); return new Promise((r)
     ? { file: link.download, export: JSON.parse(saved) }
     : { file: posted.data.file, export: JSON.parse(posted.data.json) };
   if (posted) out.posted = { ...posted.data, json: undefined, origin: posted.origin };
-  // each label wrapping a text input: its visible words, and the input's name and placeholder
+  // each label wrapping a non-checkbox input: its visible words, and the input's name,
+  // type and range
   const fieldLabels = created
     .filter((e) => e.tag === "label" && e.children.some((c) => c.tag === "input" && c.type !== "checkbox"))
     .map((l) => {
       const input = l.children.find((c) => c.tag === "input" && c.type !== "checkbox");
       const words = l.children.filter((c) => !c.tag).map((c) => c.textContent).join("");
-      return { words, name: input.name, placeholder: input.placeholder };
+      return { words, name: input.name, type: input.type, min: input.min, max: input.max };
     });
   if (CLOSE === "saved") {
     out.saveOffDuringSave = saveOffDuringSave;
@@ -535,5 +551,5 @@ const mutated = () => { observed.forEach((cb) => cb([])); return new Promise((r)
     close.onclick();
     out.closedAtOnceAfterSave = !!panelEl.removed;
   }
-  process.stdout.write(JSON.stringify({ ...out, status: status.textContent, panel, downloaded: !!link, fieldLabels }));
+  process.stdout.write(JSON.stringify({ ...out, status: status.textContent, panel, downloaded: !!link, fieldLabels, ...dateReport() }));
 })();
