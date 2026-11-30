@@ -109,7 +109,10 @@
     };
     // TASK-78: a message Leket can't explain (a kind it doesn't know, no kind at all, or no
     // time) keeps the NAMES of the store fields that held a value, never the values, so a
-    // later save shows where the missing part lives.
+    // later save shows where the missing part lives. Every key is kept, not an allowlist:
+    // finding fields Leket doesn't know is the point, and the save already holds the text.
+    // The collector unions the names over every such read of the row (a read history, not
+    // a snapshot), so a row later read whole keeps the names from its partial reads.
     if (!time || !kinds.length || kinds.some((k) => k.startsWith("other:"))) {
       out.raw_fields = Object.keys(message).filter((k) => message[k] != null).sort();
     }
