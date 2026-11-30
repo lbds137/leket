@@ -444,7 +444,7 @@ test("segments: from and to compare as instants, so a bound without milliseconds
   assert.equal(window("2024-03-05T14:00:37Z", "2024-03-05T14:00:59.999Z"), 2);
   assert.equal(window("2024-03-05T14:00:37.512Z", "2024-03-05T14:01:00Z"), 1);
   assert.equal(window("2024-03-05T14:00:37Z", "2024-03-05T14:00:59.998Z"), 1);
-  const notTime = /^Error: row 2 has (from|to) ".*", which isn't a valid time: a real date and time, to at most milliseconds, with a Z or an offset, like 2024-03-05T14:00:00Z$/;
+  const notTime = /^Error: row 2 has (from|to) ".*", which isn't a valid time: a real date and time with a Z or an offset, and at most 3 digits after the seconds, like 2024-03-05T14:00:00Z or 2024-03-05T14:00:00\.250\+01:00$/;
   const bad = [["2024-03-05T14:00:00", at(9)], [at(0), "soon"], ["", at(9)], ["2024-02-30T00:00:00Z", at(9)],
     ["2024-03-05T24:00:00Z", at(9)], ["2024-03-05T14:00:00.0009Z", at(9)], [at(0), "2024-03-05T14:00:00+25:00"]];
   for (const [from, to] of bad) assert.throws(() => planSegments([SEG_B], [row(2, "x.md", "bbbb", from, to)]), notTime, `${from} ${to}`);

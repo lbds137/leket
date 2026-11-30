@@ -318,7 +318,7 @@ export function planSegments(sessions, rows, { index = false, redaction, ...opts
     const [hit] = hits;
     const from = instant(r.from), to = instant(r.to);
     for (const [k, v] of [["from", from], ["to", to]]) {
-      if (Number.isNaN(v)) throw new Error(`row ${r.row} has ${k} ${q(r[k])}, which isn't a valid time: a real date and time, to at most milliseconds, with a Z or an offset, like 2024-03-05T14:00:00Z`);
+      if (Number.isNaN(v)) throw new Error(`row ${r.row} has ${k} ${q(r[k])}, which isn't a valid time: a real date and time with a Z or an offset, and at most 3 digits after the seconds, like 2024-03-05T14:00:00Z or 2024-03-05T14:00:00.250+01:00`);
     }
     if (from > to) throw new Error(`row ${r.row} has from ${q(r.from)} after to ${q(r.to)}`);
     const kept = hit.turns.filter((t) => { const a = Date.parse(str(t.at)); return from <= a && a <= to; });

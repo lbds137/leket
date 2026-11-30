@@ -226,15 +226,17 @@ const turnLine = (user, assistant) => new RegExp(`^ {0,3}### (?:${reText(user)}|
 // left alone, where a backslash would change the code, except from a fence the text never
 // closes onward: nothing marks where that one ends, so a line-based reader of the file
 // would take a line in it for a turn, and its lines are escaped like prose. Code in fences
-// closed before it stays as written. Fences follow CommonMark: a closing one is the same character,
-// at least as long, with nothing after it; a ``` whose info string holds a ` opens nothing.
+// closed before it stays as written. Fences follow CommonMark: a closing one is the same
+// character, at least as long, with only spaces or tabs after it; a ``` whose info string
+// holds a ` opens nothing. A CRLF line's \r is its line ending, not part of the fence line
+// (. never matches it, so without the \r? no CRLF fence would be seen).
 export function escapeTurns(text, turnLike) {
   const lines = text.split("\n");
   let fence = null, openedAt = -1;
   const inCode = lines.map((l, i) => {
-    const f = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(l);
+    const f = /^ {0,3}(`{3,}|~{3,})(.*)\r?$/.exec(l);
     const opens = f && !fence && !(f[1][0] === "`" && f[2].includes("`"));
-    const closes = f && fence && f[1][0] === fence[0] && f[1].length >= fence.length && !f[2].trim();
+    const closes = f && fence && f[1][0] === fence[0] && f[1].length >= fence.length && /^[ \t]*$/.test(f[2]);
     if (opens) { fence = f[1]; openedAt = i; }
     else if (closes) fence = null;
     return !!(opens || closes || fence);
@@ -341,8 +343,8 @@ export function plan({ rows, other: otherProducts = 0, siteTurns: siteAdded = 0 
   // rename its file; chats whose name comes from the site (Takeout has no prompt of theirs)
   // are named after those, so they can't take such a chat's name (among themselves they are
   // ordered by the time their file's date comes from: their first Takeout row's, else their
-  // first site turn's, so an earlier one added later takes the plain name). A site prompt with no text names nothing: the next
-  // one with text does, or "untitled".
+  // first site turn's, so an earlier one added later takes the plain name). A site prompt
+  // with no text names nothing: the next one with text does, or "untitled".
   const turnLike = turnLine(user, assistant);
   const when = (o) => secs(o.siteNamed ? o.from : o.first);
   const order = [...convs].map(([cid, es]) => {
