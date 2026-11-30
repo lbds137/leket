@@ -143,13 +143,15 @@ test("small parts: the chat id, the gutted test, the row filter", () => {
   // an attachment's or Gem's name shows as written: its Markdown escaped, and a block
   // marker at the start of a quoted line too; Takeout's own "-  name" bullet stays a list
   // item, escaped after its marker, unless the spaces after it would make a code block or
-  // the line is a Gem's (a Gem named "-  x" keeps its dash); a line after a list item that
-  // isn't one follows an empty quote line, so it doesn't continue the item
+  // the line is a Gem's (a Gem named "-  x" keeps its dash; a file whose name only contains
+  // "was used in this chat" is no Gem, and keeps its bullet); a # that can't start a
+  // heading is left as typed; a line after a list item that isn't one follows an empty
+  // quote line, so it doesn't continue the item
   const marked = plan(collect([{ rows: [{ header: "Gemini Apps", title: "Prompted hi", time: "2025-01-01T00:00:00Z",
     details: [{ url: "https://gemini.google.com/app/abc" }],
     subtitles: [{ name: "# *G* [a](b) <i> `x` was used in this chat" }, { name: "-  Studio was used in this chat" },
       { name: "-  *f* [1].png", url: "f.png" }, { name: "> 1. q" }, { name: "2) z" }, { name: "-      code" },
-      { name: "- # h" }, { name: "-  [x] notes.txt" }],
+      { name: "- # h" }, { name: "-  [x] notes.txt" }, { name: "-  notes was used in this chat.txt" }, { name: "#tag.png" }],
     attachedFiles: ["late.txt"] }] }])).files.find((f) => f.id === "abc").text;
   assert.ok(marked.includes(String.raw`
 Gem: # \*G\* \[a\](b) \<i\> \`x\`, -  Studio
@@ -164,7 +166,9 @@ Gem: # \*G\* \[a\](b) \<i\> \`x\`, -  Studio
 > \-      code
 > - \# h
 > -  \[x\] notes.txt
+> -  notes was used in this chat.txt
 >
+> #tag.png
 > file: ${"`late.txt`"}`), marked);
   // a chat sent by --folders into the canvas folder never takes a canvas's file name
   const at = "2025-01-01T01:00:00Z";
