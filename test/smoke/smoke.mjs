@@ -129,6 +129,25 @@ const NEW_SESSION = "cse_smokenew";
 const KNOWN_SESSION = "cse_smokeknown";
 const EARLIER_SESSION = "cse_smokeearlier"; // in the pasted resume line only: never listed
 const listing = (data) => JSON.stringify({ data, next_cursor: null });
+// sessions writes (TASK-71): claude.ai refuses a session write whose Origin isn't its
+// own (401 "Credential is invalid."), and reads pass from anywhere. One session to
+// rename, one to delete; the doomed one is listed (paused) only while the writes
+// scenario runs, so the export scenario's listing stays its two sessions
+const RENAME_SESSION = "cse_smokerename";
+const DOOMED_SESSION = "cse_smokedoomed";
+const writes = { title: "an old title", gone: false, listDoomed: false, origins: [] };
+const sessionUrl = (id) => `${SESSIONS_API}/${id.replace(/^cse_/, "session_")}`;
+const originOf = (request) => Object.entries(request.headers || {}).find(([k]) => k.toLowerCase() === "origin")?.[1] ?? null;
+const jsonOut = (status, body) => ({ type: "application/json", status, body: JSON.stringify(body) });
+// a write from anywhere but claude.ai is refused as the live server refused it; one from
+// the tab is applied by `apply`. Every write's Origin is kept for the scenario's checks
+const write = (request, apply) => {
+  const origin = originOf(request);
+  writes.origins.push(`${request.method} ${origin}`);
+  if (origin !== "https://claude.ai") return jsonOut(401, { type: "error", error: { type: "authentication_error", message: "Credential is invalid." } });
+  apply();
+  return jsonOut(200, {});
+};
 // claude chat: the chat page's own script calls an org-scoped API, so the org probe finds
 // the org in the tab's resource timeline; one chat lists an upload and an output (only
 // the output is fetched), the other two's listings answer 404 (one listed with a name,
@@ -399,7 +418,14 @@ const WEB = new Map([
     { id: NEW_SESSION, title: "a new session", last_event_at: "2021-01-03T00:00:00Z" },
     { id: KNOWN_SESSION, title: "an archived session", last_event_at: "2021-01-01T00:00:00Z" },
   ]) }],
-  [`${SESSIONS_API}?statuses=paused&limit=50`, { type: "application/json", body: listing([]) }],
+  [`${SESSIONS_API}?statuses=paused&limit=50`, () => ({ type: "application/json",
+    body: listing(writes.listDoomed && !writes.gone ? [{ id: DOOMED_SESSION, title: "a doomed session", last_event_at: "2021-01-05T00:00:00Z" }] : []) })],
+  [sessionUrl(RENAME_SESSION), (request) => (request.method === "PUT"
+    ? write(request, () => { writes.title = JSON.parse(request.postData).title; })
+    : jsonOut(200, { response_shape: { title: writes.title } }))],
+  [sessionUrl(DOOMED_SESSION), (request) => (request.method === "DELETE"
+    ? write(request, () => { writes.gone = true; })
+    : jsonOut(writes.gone ? 404 : 200, writes.gone ? {} : { response_shape: { title: "a doomed session" } }))],
   [`${SESSIONS_API}?statuses=archived&limit=50`, { type: "application/json", body: listing([]) }],
   [`${SESSIONS_API}/${NEW_SESSION}/events?limit=500`, { type: "application/json", body: listing([
     { event_type: "user", created_at: "2021-01-03T00:00:00Z", sequence_num: 1, payload: { text: "an event" } },
@@ -985,7 +1011,7 @@ async function scenarios(cdp, downloads) {
     console.log("smoke: claude sessions export");
     await open(CLAUDE_CODE);
     await clickPopup("Export sessions");
-    const sp = (await target((s) => s.type === "page" && s.url.includes("/src/modules/claude-sessions/page.html#export"), "the sessions page")).sessionId;
+    const sp = (await target((s) => s.type === "page" && /\/src\/modules\/claude-sessions\/page\.html\?tab=\d+#export$/.test(s.url), "the sessions page (with its tab id)")).sessionId;
     await wired(sp, "export-run", "sessions");
     // two test-side levers, set after load (page.js looks both up at call time): the
     // 15-minute no-word wait (NO_WORD_MS) becomes 0 ms, and the download call's answer is
@@ -1034,6 +1060,51 @@ async function scenarios(cdp, downloads) {
       check(events.length === 1 && events[0]._session === NEW_SESSION, `sessions: the part holds the new session's one event (${events.length})`);
     }
   });
+
+  // ---- claude sessions writes (TASK-71): popup -> the module's page, whose rename and
+  // delete must go out from the claude.ai tab — the stub refuses a write from any other
+  // Origin, as claude.ai does. Then the same page opened bare refuses before sending ----
+  await scenario("sessions-writes", async () => {
+    console.log("smoke: claude sessions rename + delete");
+    writes.listDoomed = true;
+    await open(CLAUDE_CODE);
+    await clickPopup("Rename sessions");
+    // the predicate takes a bare page too, so a missing tab id fails the check below by
+    // name instead of a target wait
+    const page = await target((s) => s.type === "page" && /\/src\/modules\/claude-sessions\/page\.html(\?tab=\d+)?#rename$/.test(s.url), "the sessions page at #rename");
+    check(/\?tab=\d+#rename$/.test(page.url), `sessions-writes: the page opens with the claude.ai tab's id (${page.url})`);
+    const sp = page.sessionId;
+    await wired(sp, "rename-run", "sessions-writes");
+    const line = (id) => `(() => { const p = document.getElementById(${JSON.stringify(id)}); const t = p.hidden ? "" : p.textContent;
+      return (t.startsWith("Done:") || (p.className === "warn" && t !== "")) && { t, cls: p.className }; })()`;
+    await evalIn(sp, `document.getElementById("renames").value = ${JSON.stringify(JSON.stringify([[RENAME_SESSION, "a new title"]]))};
+      document.getElementById("rename-run").click(), true`);
+    const renamed = await waitFor(() => evalIn(sp, line("rename-status")), "the rename's end line", 15000).catch(soft((e) => ({ t: e.message })));
+    check(renamed.t === "Done: 1/1 renamed, every one read back." && writes.title === "a new title",
+      `sessions-writes: the rename goes out from the claude.ai tab and reads back (it said: ${renamed.t}; title now: ${writes.title})`);
+
+    await evalIn(sp, `document.getElementById("prefix").value = "a doomed"; document.getElementById("dry-run").click(), true`);
+    const dry = await waitFor(() => evalIn(sp, `(() => { const p = document.getElementById("delete-status"); return !p.hidden && /To delete, type|Nothing to delete|warn/.test(p.textContent + " " + p.className) && p.textContent; })()`),
+      "the dry run's line", 15000).catch(soft((e) => e.message));
+    check(/ 1 titled with this prefix\. .*To delete, type 1 /.test(dry), `sessions-writes: the dry run finds the one doomed session (it said: ${dry})`);
+    await evalIn(sp, `document.getElementById("delete-confirm").value = "1"; document.getElementById("delete-run").click(), true`);
+    const deleted = await waitFor(() => evalIn(sp, line("delete-status")), "the delete's end line", 15000).catch(soft((e) => ({ t: e.message })));
+    check(deleted.t === "Done: 1 deleted (the first read back as gone; the rest on the server's OK)." && writes.gone,
+      `sessions-writes: the delete goes out from the claude.ai tab and reads back as gone (it said: ${deleted.t})`);
+    check(JSON.stringify(writes.origins) === JSON.stringify(["PUT https://claude.ai", "DELETE https://claude.ai"]),
+      `sessions-writes: both writes carried claude.ai's Origin, none any other (${JSON.stringify(writes.origins)})`);
+
+    // the bare page (no tab id): rename refuses before sending anything
+    const before = writes.origins.length;
+    await extEval(`chrome.tabs.create({ url: chrome.runtime.getURL("src/modules/claude-sessions/page.html#rename") }), true`);
+    const bare = (await target((s) => s.type === "page" && s.url.endsWith("/src/modules/claude-sessions/page.html#rename"), "the bare sessions page")).sessionId;
+    await wired(bare, "rename-run", "sessions-writes (bare)");
+    await evalIn(bare, `document.getElementById("renames").value = ${JSON.stringify(JSON.stringify([[RENAME_SESSION, "another title"]]))};
+      document.getElementById("rename-run").click(), true`);
+    const refused = await waitFor(() => evalIn(bare, line("rename-status")), "the bare page's refusal", 15000).catch(soft((e) => ({ t: e.message })));
+    check(refused.t.startsWith("Renames and deletes go out from a claude.ai tab") && writes.origins.length === before && writes.title === "a new title",
+      `sessions-writes: the bare page refuses the rename and sends nothing (it said: ${refused.t})`);
+  }, async () => { writes.listDoomed = false; });
 
   // ---- claude chat: popup -> the module's page, which parses a pasted whole file, then
   // runs a real list: org probe on the tab, list, download, two failed chats, the file ----

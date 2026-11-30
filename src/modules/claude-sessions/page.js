@@ -1,19 +1,40 @@
 // The sessions page: three sections (Export, Rename, Delete) over the module's pure
 // logic. Every guard lives in export.js / rename.js / delete.js — this file only wires
-// inputs, buttons, progress and the failure lists. The fetches go out from here (the
-// modules default to this page's own fetch): absolute https://claude.ai/ URLs with
-// credentials included, which the manifest's claude.ai host permission rides along
-// with. This tab owns the run — a popup would die on focus loss — so the buttons say
-// to keep it open.
+// inputs, buttons, progress and the failure lists. Reads (the export, the listings, the
+// rename's title check) go out from here: absolute https://claude.ai/ URLs with
+// credentials included, under the manifest's claude.ai host permission. The rename and
+// delete runs send through the claude.ai tab the popup was clicked on (?tab=<id>, see
+// tab-fetch.js): claude.ai refuses writes from this page's origin (TASK-71). This tab
+// owns the run — a popup would die on focus loss — so the buttons say to keep it open.
 import { listSessions } from "./listing.js";
 import { parseRenames, orderRenames, renameAll, currentTitles } from "./rename.js";
 import { checkPrefix, findHits, confirmHits, deleteAll } from "./delete.js";
 import { parseKnown, parseResume, exportSessions, runKey } from "./export.js";
 import { createSaves, savePartOrStop } from "./save.js";
 import { resumeLine, stopMessage, finalLine, lateNote, renameDoneLine, deleteDoneLine } from "./narration.js";
+import { CLAUDE_ORIGIN, tabIdFrom, tabFetch } from "./tab-fetch.js";
 import { plural } from "../../lib/plural.js";
 
 const $ = (id) => document.getElementById(id);
+
+// The claude.ai tab the writes go out from, checked before a run starts: a page opened
+// bare, a closed tab or one that has left claude.ai refuses here, before anything is
+// sent, with what to do. Returns the tab-backed fetch for renameAll / deleteAll.
+const writerTab = async () => {
+  const tabId = tabIdFrom(location.search);
+  const again = "open claude.ai/code in a tab, click Leket's toolbar button there, and start again from the page it opens";
+  if (tabId === null) throw new Error(`Renames and deletes go out from a claude.ai tab (claude.ai refuses them from this page), and this page wasn't opened from one: ${again}.`);
+  let tab;
+  try {
+    tab = await chrome.tabs.get(tabId);
+  } catch {
+    throw new Error(`The claude.ai tab this page was opened from is gone: ${again}.`);
+  }
+  let origin = null;
+  try { origin = new URL(tab.url).origin; } catch { /* no readable url: not claude.ai */ }
+  if (origin !== CLAUDE_ORIGIN) throw new Error(`The tab this page was opened from is no longer on claude.ai: ${again}.`);
+  return tabFetch(tabId);
+};
 
 // on load, a #export, #rename or #delete hash (what the popup's commands open) lands on its own
 // section: scroll to it and flash it, then drop the flash. A malformed hash decodes to
@@ -166,6 +187,7 @@ $("rename-run").addEventListener("click", () => busy($("rename-run"), async () =
   renamePanel.failures([]);
   try {
     const list = parseRenames($("renames").value);
+    const send = await writerTab();
     renamePanel.say("Reading the sessions' current titles…");
     const titles = await currentTitles(list);
     const ordered = orderRenames(list, titles);
@@ -176,6 +198,7 @@ $("rename-run").addEventListener("click", () => busy($("rename-run"), async () =
     renamePanel.progress(0, ordered.length);
     renamePanel.say(`Renaming ${plural(ordered.length, "session")}… keep this tab open.`);
     const done = await renameAll(ordered, {
+      fetch: send,
       onProgress: (d, t) => { renamePanel.progress(d, t); renamePanel.say(`Renamed ${d} of ${t}…`); },
     });
     renamePanel.failures(done.failed);
@@ -221,6 +244,7 @@ $("delete-run").addEventListener("click", () => busy([$("dry-run"), $("delete-ru
     const prefix = checkPrefix($("prefix").value);
     const typed = $("delete-confirm").value;
     const dry = storedDryRun;
+    const send = await writerTab();
     // the listing runs again at delete time, and the result must match the dry run —
     // prefix, exact ids, and the typed count — not the count alone: a session that
     // started matching after the dry run could slip in under an unchanged count
@@ -230,6 +254,7 @@ $("delete-run").addEventListener("click", () => busy([$("dry-run"), $("delete-ru
     deletePanel.progress(0, hits.length);
     deletePanel.say(`Deleting ${plural(hits.length, "session")} — the first is read back before the rest… keep this tab open.`);
     const done = await deleteAll(hits, {
+      fetch: send,
       onProgress: (d, t) => { deletePanel.progress(d, t); deletePanel.say(`Deleted ${d} of ${t}…`); },
     });
     deletePanel.failures(done.failed);

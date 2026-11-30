@@ -6,18 +6,24 @@ import { commands as discordCommands } from "../modules/discord/launch.js";
 import { commands as messengerCommands } from "../modules/messenger/launch.js";
 import { commands as redditCommands } from "../modules/reddit/json.js";
 
-// The claude-sessions commands need no relay at all: the module's page is self-
-// sufficient (its own fetches carry the login), and a long run needs the tab anyway —
-// a popup dies when it loses focus. chrome is touched only INSIDE the handler, so the
-// import stays pure for the node tests; the tabs stand-in is the seam they inject
-// through. The popup closes itself once the handler settles — before it could ever
-// show the returned string — so that string exists only for the tests, which pin it.
+// The claude-sessions commands need no relay: the module's page runs the work itself,
+// and a long run needs the tab anyway — a popup dies when it loses focus. Its reads
+// carry the login from the page, but claude.ai refuses writes from there (TASK-71), so
+// rename and delete send through the claude.ai tab the popup matched: the open carries
+// that tab's id as a query, before the section hash. Tabless calls (the tests) open the
+// page bare — export still runs, rename and delete refuse. chrome is touched only
+// INSIDE the handler, so the import stays pure for the node tests; the tabs stand-in is
+// the seam they inject through. The popup closes itself once the handler settles —
+// before it could ever show the returned string — so that string exists only for the
+// tests, which pin it.
 const openSessionsPage = (hash) => async (tab, { tabs = chrome.tabs } = {}) => {
-  await tabs.create({ url: chrome.runtime.getURL("src/modules/claude-sessions/page.html") + hash });
+  const page = chrome.runtime.getURL("src/modules/claude-sessions/page.html");
+  const query = tab && tab.id != null ? `?tab=${tab.id}` : "";
+  await tabs.create({ url: page + query + hash });
   return "Opened the sessions page.";
 };
 
-// Like the sessions commands the page is self-sufficient, but its probe reads the
+// Like the sessions page, this page runs the work itself, and its probe reads the
 // claude.ai tab the popup matched (readOrgPath runs there via chrome.scripting), so
 // the open carries that tab's id as a query. Tabless calls (the tests) open the page
 // bare — it refuses to run without a tab id.

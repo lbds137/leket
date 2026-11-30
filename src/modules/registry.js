@@ -84,8 +84,8 @@ export const MODULES = [
     // a claude.ai/code page, per CODE_PATHNAME above. All three commands open the
     // module's own page (src/modules/claude-sessions/page.html): an export, a rename or
     // a delete is a long, reviewable run, and a popup dies when it loses focus. The
-    // page's own fetches carry the login (credentials: include) against the manifest's
-    // claude.ai host permission.
+    // page's reads carry the login (credentials: include) against the manifest's
+    // claude.ai host permission; renames and deletes go out from this tab (TASK-71).
     matches: (url) => {
       try {
         const u = new URL(url);
