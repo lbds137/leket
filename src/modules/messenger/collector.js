@@ -341,7 +341,8 @@
   // space), or is plain ASCII text throughout its first bytes, whatever type it is labelled
   // with; a heuristic, not a media validator (no photo or video format starts with 64
   // printable bytes; a non-ASCII plain-text error is not caught)
-  const looksLikeText = (head) => {
+  // (sniffed: sniffMime(head), which the caller has already read)
+  const looksLikeText = (head, sniffed) => {
     const start = head[0] === 0xef && head[1] === 0xbb && head[2] === 0xbf ? 3 : 0;
     const blank = (b) => b === 0x20 || b === 0x09 || b === 0x0a || b === 0x0d;
     let i = start;
@@ -351,7 +352,7 @@
     for (let j = start; j < head.length; j++) {
       if (!blank(head[j]) && (head[j] < 0x20 || head[j] > 0x7e)) return false;
     }
-    return !sniffMime(head);
+    return !sniffed;
   };
 
   const readMediaSource = async (src) => {
@@ -389,7 +390,7 @@
     // the body is text; any other label is replaced by sniffed photo or video bytes, or refused
     if (cdn) {
       const mediaLabel = /^(image|video)\/[a-z0-9]/.test(rawMime);
-      if (mediaLabel ? looksLikeText(head) : !sniffed) {
+      if (mediaLabel ? looksLikeText(head, sniffed) : !sniffed) {
         throw new Error(`not a photo or video (${rawMime || "no type"})`);
       }
       if (!mediaLabel) mime = sniffed;
@@ -456,19 +457,22 @@
   const decodedSize = (blob) => new Promise((resolve) => {
     if (typeof createImageBitmap !== "function") return resolve({ dims: null, late: false });
     const timer = setTimeout(() => resolve({ dims: null, late: true }), DECODE_MS);
-    Promise.resolve().then(() => createImageBitmap(blob)).then(
-      (bm) => {
-        clearTimeout(timer);
+    (async () => {
+      let bm = null;
+      try {
+        bm = await createImageBitmap(blob);
         const dims = [bm.width, bm.height];
-        // a bitmap that arrives after the deadline is closed too
-        if (typeof bm.close === "function") bm.close();
         resolve({ dims: dims[0] > 0 && dims[1] > 0 ? dims : null, late: false });
-      },
-      () => {
-        clearTimeout(timer);
+      } catch {
         resolve({ dims: null, late: false });
-      },
-    );
+      } finally {
+        clearTimeout(timer);
+        // a bitmap that arrives after the deadline is closed too; a failed close changes nothing
+        try {
+          if (bm && typeof bm.close === "function") bm.close();
+        } catch {}
+      }
+    })();
   });
   // → the photo to keep: the full-size copy when the page names one and it reads, else the
   // preview with why (fullSize null: a data: or blob: photo, which has no size variants)
