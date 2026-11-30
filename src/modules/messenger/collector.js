@@ -868,6 +868,7 @@
           for (const kind of norm.kinds) {
             if (!m.kinds.includes(kind)) m.kinds.push(kind);
           }
+          if (norm.raw_fields) m.raw_fields = [...new Set([...(m.raw_fields || []), ...norm.raw_fields])].sort();
         }
 
         // sticky: a later read without the ciphertext (props still loading) is not a reading

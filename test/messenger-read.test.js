@@ -343,6 +343,20 @@ test("toIso treats a zero timestamp as missing; normalize without a name gives n
   assert.deepEqual(plain(R.contentKinds(-2147483648)), ["other:2147483648"]);
 });
 
+test("TASK-78: a message Leket can't explain keeps its store field names, never their values", () => {
+  const { globalApi: R } = loadRead();
+  const ts = [0, 1_700_000_000];
+  const base = { messageId: "m1", senderId: [0, 7], timestampMs: ts, mysteryBlob: "SECRET-VALUE", nothing: null };
+  // an unknown kind bit, no kind at all, and no time each keep the names (null fields left out)
+  for (const msg of [{ ...base, displayedContentTypes: [0, 4096] }, { ...base }, { ...base, timestampMs: undefined, displayedContentTypes: [0, 1] }]) {
+    const n = R.normalize(msg);
+    assert.deepEqual(plain(n.raw_fields), Object.keys(msg).filter((k) => msg[k] != null).sort());
+    assert.ok(!JSON.stringify(n).includes("SECRET-VALUE"));
+  }
+  // a timed message of known kinds carries no raw_fields key at all
+  assert.ok(!("raw_fields" in R.normalize({ ...base, displayedContentTypes: [0, 1 | 1024] })));
+});
+
 test("mediaName always passes the export page's name check", () => {
   const { globalApi: R } = loadRead();
   const ok = /^[\p{L}\p{N}._-]{1,120}$/u;
