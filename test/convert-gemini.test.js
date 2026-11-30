@@ -151,7 +151,8 @@ test("small parts: the chat id, the gutted test, the row filter", () => {
     details: [{ url: "https://gemini.google.com/app/abc" }],
     subtitles: [{ name: "# *G* [a](b) <i> `x` was used in this chat" }, { name: "-  Studio was used in this chat" },
       { name: "-  *f* [1].png", url: "f.png" }, { name: "> 1. q" }, { name: "2) z" }, { name: "-      code" },
-      { name: "- # h" }, { name: "-  [x] notes.txt" }, { name: "-  notes was used in this chat.txt" }, { name: "#tag.png" }],
+      { name: "- # h" }, { name: "-  [x] notes.txt" }, { name: "-  notes was used in this chat.txt" }, { name: "#tag.png" },
+      { name: "canvas\nwas used in this chat" }],
     attachedFiles: ["late.txt"] }] }])).files.find((f) => f.id === "abc").text;
   assert.ok(marked.includes(String.raw`
 Gem: # \*G\* \[a\](b) \<i\> \`x\`, -  Studio
@@ -170,6 +171,12 @@ Gem: # \*G\* \[a\](b) \<i\> \`x\`, -  Studio
 >
 > #tag.png
 > file: ${"`late.txt`"}`), marked);
+  // a Gem's name may hold a line separator (U+2028), which oneLine keeps
+  const ls = `a${String.fromCharCode(0x2028)}b`;
+  const sep = plan(collect([{ rows: [{ header: "Gemini Apps", title: "Prompted hi", time: "2025-01-01T00:00:00Z",
+    details: [{ url: "https://gemini.google.com/app/abc" }],
+    subtitles: [{ name: `${ls} was used in this chat. Manage your Gems.` }] }] }])).files.find((f) => f.id === "abc").text;
+  assert.ok(sep.includes(`\nGem: ${ls}\n`), sep);
   // a chat sent by --folders into the canvas folder never takes a canvas's file name
   const at = "2025-01-01T01:00:00Z";
   const rows = [

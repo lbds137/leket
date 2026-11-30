@@ -200,9 +200,11 @@ const oneLine = (s) => s.replace(/[\r\n]+/g, " ");
 
 // Takeout's line for a Gem: "<name> was used in this chat. Manage your Gems." (the bare
 // form without the last sentence too); the Gem's name, or undefined for any other line.
-// Anchored at the end, so an attachment named "x was used in this chat.txt" isn't one.
-const GEM_USED = /^(.*) was used in this chat(?:\. Manage your Gems\.)?$/;
-const gemName = (s) => GEM_USED.exec(oneLine(s.trim()))?.[1];
+// Anchored at the end, so an attachment named "x was used in this chat.txt" isn't one; a
+// name with a \n is a Canvas document (fileLines skips it), never a Gem; s lets the name
+// hold a line or paragraph separator.
+const GEM_USED = /^(.*) was used in this chat(?:\. Manage your Gems\.)?$/s;
+const gemName = (s) => s.includes("\n") ? undefined : GEM_USED.exec(oneLine(s.trim()))?.[1];
 
 // text at the start of a blockquote line (trimmed: no leading indent), escaped to show as
 // written, a first character that would start a block (# heading, = or - setext underline
