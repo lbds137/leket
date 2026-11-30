@@ -193,7 +193,8 @@
     heading.textContent = `Leket: ${nameOf(threadTitle())}`;
     const mb = (totalBytes / 1048576).toFixed(1);
     const large = totalBytes > LARGE_BYTES ? LARGE_NOTE : "";
-    const stalled = totalStalledPhotos ? `, ${totalStalledPhotos} after a slow decode: saving again may get them` : "";
+    // Start again in this panel keeps the photos it has; a new panel reads them afresh
+    const stalled = totalStalledPhotos ? `, ${totalStalledPhotos} after a slow decode: Close and save again to retry them` : "";
     const preview = totalPreviewPhotos ? ` (${totalPreviewPhotos} at preview size${stalled})` : "";
     countsLine.textContent = `${plural(seen.size, "message")}, oldest ${oldestDay()}, photos ${totalPhotos}${preview}, videos ${totalVideos}, ${mb} MB${large}`;
     syncButtons();
@@ -314,7 +315,8 @@
   // an HTTP answer's error carries its numeric status, so a caller tells refusals apart by
   // number rather than by reading the message
   const httpError = (status) => Object.assign(new Error(`HTTP ${status}`), { status });
-  const refusedForGood = (status) => status >= 400 && status < 500 && status !== 408 && status !== 429;
+  // only a numeric status counts: a timeout or network error carries none
+  const refusedForGood = (status) => Number.isInteger(status) && status >= 400 && status < 500 && status !== 408 && status !== 429;
   const readCdnBlob = (src) => new Promise((resolve, reject) => {
     if (timedOutSources.has(src)) return reject(new Error("timed out"));
     if (refusedSources.has(src)) return reject(httpError(refusedSources.get(src)));
