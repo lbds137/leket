@@ -742,8 +742,11 @@ test("36. e2ee ciphertext: texts and quotes come from the row's text component, 
 test("36d. a walk backoff whose held fiber was collected walks the row again instead of skipping it", async () => {
   const page = await runPage("e2ee-cipher-weakref-cleared");
   // msg-008 has no text component: 2 walks over its mount with the backoff (test 36), one
-  // per visit when the mount can't be shown to be the same
-  assert.equal(page.textWalks["msg-008"], 6);
+  // per visit when the mount can't be shown to be the same (the count of visits is the
+  // fixture's, so only the intent is pinned: more walks than the backoff allows, none skipped)
+  const walks = page.textWalks["msg-008"];
+  assert.ok(walks > 2, `walked ${walks} times`);
+  assert.equal(walks, page.fiberReads["msg-008"], "one walk per visit");
   assert.equal(page.export.messages.find((m) => m.id === "msg-002").text, "synthetic message 2");
 });
 
@@ -814,9 +817,13 @@ test("38. Facebook CDN media (TASK-61): https photos and videos on *.fbcdn.net a
     "not a data:, blob: or Facebook CDN source (http)",
   ]);
   assert.equal(page.fiberReads["msg-047"], 1, "never-fetchable sources settle the row after one read");
-  assert.deepEqual(why("msg-048"), ["fetch failed: HTTP 403"]);
+  assert.deepEqual(why("msg-048"), ["fetch failed: HTTP 403", "fetch failed: HTTP 429", "fetch failed: HTTP 408"]);
   assert.ok(page.fiberReads["msg-048"] >= 2, "a row whose link expired is visited again (a remount may bring a fresh link)");
   assert.equal(page.fetchCalls.filter((u) => u.includes("photo_gone.jpg")).length, 1, "the refused link itself is not fetched again");
+  // a busy answer is not a refusal: the same link is read again on a later visit
+  for (const name of ["photo_busy.jpg", "photo_slow_gate.jpg"]) {
+    assert.ok(page.fetchCalls.filter((u) => u.includes(name)).length >= 2, `${name} is read again`);
+  }
   assert.deepEqual(why("msg-049"), [
     "fetch failed: not a photo or video (text/html)",
     "fetch failed: redirected off Facebook's CDN",
@@ -898,16 +905,33 @@ test("38d. full-size photos (TASK-62): a CDN photo is saved from its attachment'
   assert.equal(stale.full_size_missing, "the full-size copy's link had expired", "a neighbour's attachment met after an expired one is not the answer");
   assert.deepEqual([stale.width, stale.height], [480, 360]);
 
-  const hang = photo("msg-057");
+  const hang = photo("msg-058");
   assert.equal(hang.full_size, false);
   assert.equal(hang.full_size_missing, "the full-size copy did not decode in time");
   assert.deepEqual([hang.width, hang.height], [480, 360]);
   assert.match(page.statusAfterSweep, /^Done:/, "a stuck decode does not hold the sweep");
+  // the bitmap that arrived after the deadline was closed
+  assert.equal(page.lateBitmaps, 1);
+  assert.equal(page.lateBitmapCloses, 1);
+
+  // after one stuck decode, later full-size copies are neither read nor decoded in this save
+  const after = photo("msg-059");
+  assert.equal(after.full_size, false);
+  assert.equal(after.full_size_missing, "the full-size copy was skipped after an earlier one did not decode in time");
+  assert.deepEqual([after.width, after.height], [480, 360]);
+  assert.ok(!page.fetchCalls.includes("https://scontent.xx.fbcdn.net/v/t1/after.jpg?oh=full"), "the skipped copy is never fetched");
+
+  // a link inside the skew margin that the CDN refuses had expired: said so, not "HTTP 403"
+  const gone = photo("msg-057");
+  assert.equal(gone.full_size, false);
+  assert.equal(gone.full_size_missing, "the full-size copy's link had expired");
+  assert.deepEqual([gone.width, gone.height], [480, 360]);
+  assert.ok(page.fetchCalls.some((u) => u.includes("gone.jpg?oe=")), "it was read, being inside the margin");
 
   assert.ok(!page.fetchCalls.some((u) => u.includes("theirs.jpg")), "a neighbour's full-size address is never read");
   assert.deepEqual(page.export.media_not_captured, []);
   // the scenario's other rows add data: photos, which have no size variants and are not counted
-  assert.match(page.countsAfterSweep, /photos \d+ \(8 at preview size\)/);
+  assert.match(page.countsAfterSweep, /photos \d+ \(10 at preview size\)/);
   const dataPhotos = page.export.messages.flatMap((m) => m.media).filter((m) => m.kind === "photo" && m.full_size === null);
   assert.ok(dataPhotos.length > 0 && dataPhotos.every((m) => m.full_size_missing === null), "a data: photo has no full-size verdict");
 });
