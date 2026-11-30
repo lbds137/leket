@@ -1,5 +1,5 @@
-// The reddit post → Markdown converter, ported part for part from the dev-docs CLI
-// bin/reddit-export (its post_of, media_post, images, save_images naming, when, quote,
+// The reddit post → Markdown converter, ported part for part from the CLI
+// bin/reddit-export, now in deck-platform (its post_of, media_post, images, save_images naming, when, quote,
 // comments, render — the python file is the spec). Pure by design: no chrome APIs, no
 // fetch, no DOM — the extension's fetch half lives in prepare.js and its download half
 // in download.js. Saved images link relatively into folderRel; any that couldn't be
@@ -9,6 +9,7 @@
 // - null fields fall back to the placeholder (u/[deleted], r/?, (untitled)) where
 //   python's .get(key, default) would print None, and null children/body/replies can't
 //   crash it; ?? guards keep 0 falsy-safe (score: 0 renders "0 points").
+// - a count of 1 reads "1 point" / "1 comment" (plural()); the python prints "1 points".
 // - "more" nodes: count-0 cuts render a thread-continues link, and every more line
 //   links its own branch (comments()); render() adds the not-fetched note (notFetched()).
 // - every other JSON field written into a line (author, score, URLs, captions) goes

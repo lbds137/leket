@@ -163,7 +163,7 @@ test("CLI: two Takeout folders, the older first", () => {
   assert.match(readFileSync(join(out, "unsorted", "2025-03-01 Plan a trip to Lisbon 3 days, cheap.md"), "utf8"), /^# Lisbon trip\n/);
   assert.equal(r.stdout.trim().split("\n").length, 7);
   assert.match(r.stderr, /4 chats \(6 prompts, 6 replies\), 3 rows outside chats, 2 canvases, from 10 rows in 2 exports; times in UTC\./);
-  assert.match(r.stderr, /Replies Takeout removed text from: 1, in 1 chat\./);
+  assert.match(r.stderr, /Takeout removed text from 1 reply in 1 chat\./);
   assert.match(r.stderr, /Rows of other Google products passed over: 1\./);
 });
 
@@ -333,8 +333,10 @@ test("turn-like lines: ~~~ fences, a longer closing fence, a fence left open", (
   // a longer fence closes a shorter one; a shorter one doesn't close a longer one
   assert.equal(escapeTurns("```\n### User · in\n````\n### User · out", re), "```\n### User · in\n````\n\\### User · out");
   assert.equal(escapeTurns("````\n```\n### User · in\n````\n### User · out", re), "````\n```\n### User · in\n````\n\\### User · out");
-  // a fence never closed: a line-based reader still sees turns, so every turn-like line is escaped
+  // a fence never closed: its lines are escaped like prose, as are lines outside code
   assert.equal(escapeTurns("### User · a\n```\n### Gemini · b", re), "\\### User · a\n```\n\\### Gemini · b");
+  // a fence closed before the unclosed one keeps its code as written
+  assert.equal(escapeTurns("```\n### User · kept\n```\n~~~\n### Gemini · open", re), "```\n### User · kept\n```\n~~~\n\\### Gemini · open");
   // ``` with a ` in its info string opens no fence, so the line after it is prose
   // (read as a fence, the ``` below would close it and leave the heading unescaped)
   assert.equal(escapeTurns("``` js ` x\n### User · fake\n```", re), "``` js ` x\n\\### User · fake\n```");
@@ -430,7 +432,7 @@ test("CLI: --site, --full-exports and --files", () => {
   assert.match(lisbon, /`map-1a2b\.jpeg`, in Takeout as `map-1a2b\.jpg`/);
   assert.ok(readdirSync(out).includes("2025-03-01 Plan a trip to Lisbon 3 days, cheap (fff666).md"));
   assert.match(r.stderr, /5 chats \(9 prompts, 6 replies\)/);
-  assert.match(r.stderr, /Replies Takeout removed text from: 1, in 1 chat, 0 of them with no full export\./);
+  assert.match(r.stderr, /Takeout removed text from 1 reply in 1 chat, 0 of them with no full export\./);
   assert.match(r.stderr, /Turns read from 3 site copies that Takeout left out: 3, 1 chat Takeout has none of\./);
   assert.match(r.stderr, /Chats linked to a full export: 1\./);
   // a listed full export that isn't there; a .txt not named for a chat; nothing is written

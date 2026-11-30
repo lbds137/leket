@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { conversationName, parse, plan } from "../src/convert/signal.js";
+import { conversationName, parse, plan, render } from "../src/convert/signal.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const BIN = join(here, "..", "bin", "leket.js");
@@ -195,4 +195,12 @@ test("#208 lows: the range counts messages only (events when there is none); a t
 
 test("heading escapes the break-class in Signal titles", () => {
   assert.equal(one("[Jan 02, 2025 10:00:00] <Pat> hi\n", { title: "A &amp; <b> ` #" }).split("\n")[0], "# A \\&amp; \\<b> \\` \\#");
+});
+
+test("#259 low: one event appears, two appear", () => {
+  const one = parse("[Mar 05, 2024 00:05:00] <Pat> hi\n[Mar 05, 2024 00:05:11] *** Incoming voice call\n");
+  assert.equal(one.events, 1);
+  assert.match(render(one, { title: "T" }), / 1 of Signal's own events \([^)]*\) appears from "Signal"\./);
+  const two = parse("[Mar 05, 2024 00:05:00] <Pat> hi\n[Mar 05, 2024 00:05:11] *** Incoming voice call\n[Mar 05, 2024 00:06:11] *** Missed voice call\n");
+  assert.match(render(two, { title: "T" }), / 2 of Signal's own events \([^)]*\) appear from "Signal"\./);
 });
