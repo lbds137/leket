@@ -6,7 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-11-25T19:44:00Z'
-updated_date: '2026-11-26T11:52:00Z'
+updated_date: '2026-11-30T18:30:00Z'
 labels:
   - epic
 dependencies: []
@@ -35,7 +35,7 @@ Constraints:
 <!-- AC:BEGIN -->
 - [x] #1 Inventory and design doc in docs/ (docs/tools-inventory.md), with IN or OUT and a reason per candidate
 - [x] #2 Lila has ruled on the IN/OUT list (AskUserQuestion, with a recommendation)
-- [ ] #3 After #2's ruling (not before), each IN item has its own task; each retired script's owning session is told once its leket path ships
+- [x] #3 After #2's ruling (not before), each IN item has its own task; each retired script's owning session is told once its leket path ships
 <!-- AC:END -->
 
 ## Implementation Notes
@@ -46,4 +46,6 @@ Replika is IN via TASK-33 (owner's direct ask, 2026-11-25); the inventory doesn'
 Lila ruled 2026-11-26: 'Wider: historical too' (recommended set plus rows K and L); children TASK-32.1-32.12 filed; deferred: O (claude.ai export converter, trigger: Lila wants that archive readable) and D's site module (trigger: console script breaks or she wants it in the toolbar).
 
 Owners of G, I and J told 2026-11-26 to retire them (Deck's TASK-395 carries it; its proof is the 11-29 claude.ai export run through Leket's Export page).
+
+2026-11-30: row R (the archive session's Discord console mirror) ruled IN by Lila: retire into Leket's existing Discord zip; the archive session redacts on ingest and trashes the raw zip. Leket's path already ships, so the archive session was told the same day (SendMessage); the redaction code stays in the archive repo. When the archive session confirms the retirement, the collector.js mirroring rule (CLAUDE.md, role Charter) ends.
 <!-- SECTION:NOTES:END -->

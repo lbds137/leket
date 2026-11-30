@@ -1,10 +1,10 @@
 ---
 id: TASK-59
 title: In-page panels show run state on their buttons; Close asks before discarding
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-11-29T20:34:39Z'
-updated_date: '2026-11-30T07:07:00Z'
+updated_date: '2026-11-30T19:34:00Z'
 labels: []
 dependencies: []
 priority: medium
@@ -24,11 +24,19 @@ Owner ruling (2026-11-29, 'File as described'). Today Close during a run, or bef
 - [x] #3 Messenger and Discord: Close with unsaved items turns red and reads 'Close and discard N messages?' in place; a second press discards; with nothing unsaved it closes at once
 - [x] #4 Messenger and Discord: a successful Save (handed over or downloaded) resets the unsaved count; a refused handoff does not
 - [x] #5 Messenger and Discord: a test per panel reddens if Close discards unsaved items without the ask
-- [ ] #6 Live: Lila sees the disabled and asking states on a real Messenger or Discord tab
+- [x] #6 Live: Lila sees the disabled and asking states on a real Messenger or Discord tab
 <!-- AC:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
 0.19.8 (branch task-59-panel-controls). Discord's unsaved count is nearly always above 0 before a Save: its observer harvests whatever scrolls into view, Auto-scroll or not. Disabled buttons are dimmed inline (opacity .5) because neither panel has a stylesheet for :disabled; the armed Close is #1e1f22 on #f28b82 (6.9:1). Proven by reddening: with the ask removed, collector.test.js fails on 'must ask' and messenger test 39 on the Close label.
+
+2026-11-30 Lila's live check: panels look good so far (greyed, hover, Close asks); Tab focus ring shows on logged-in Messenger (its CSP doesn't block it). Still to report: Discord date fields + Escape/Enter on Move, YouTube drag, long-panel scroll, same corner after reload.
+
+11-30 14:20 Lila on Discord: Tab rings show; tabbing past Move leaves the panel into Discord's message list (Discord then owns Tab; clicking the panel text restores it): expected, the panel is non-modal. Still to report: Escape/Enter on Move, YouTube drag, long-panel scroll, same corner after reload.
+
+11-30 Lila: on Discord, Escape and Enter on a focused Move don't reach Discord (chat stayed scrolled up; Enter only moved the panel). #262 carried low settled live.
+
+11-30 Lila's live check complete: greyed/hover/Close asks, Tab rings (Messenger + Discord), Escape/Enter on Move don't reach Discord, YouTube drag settles, same corner after reload, zoomed long panel keeps Move pinned while scrolling. Follow-ups in TASK-72.
 <!-- SECTION:NOTES:END -->
