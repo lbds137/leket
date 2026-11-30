@@ -741,7 +741,7 @@ async function scenarios(cdp, downloads) {
   const guard = (p, ms) => Promise.race([p, sleep(ms).then(() => { throw new Error(`still waiting after ${ms / 1000}s`); })]);
   const stuck = await guard(waitFor(() => new Promise(() => {}), "a poll that never answers", 300), 5000).then(() => "it resolved", (e) => e.message);
   check(stuck === "timed out after 0.3s waiting for a poll that never answers (last error: its last poll did not answer before the cutoff (0.5s grace after the deadline))",
-    `harness: a wait whose poll never answers ends at its own timeout (${stuck})`);
+    `harness: a wait whose poll never answers ends at its cutoff (${stuck})`);
   let polls = 0;
   const hidden = await guard(waitFor(() => (polls++ ? new Promise(() => {}) : false), "a poll that hangs after a false one", 300), 5000)
     .then(() => "it resolved", (e) => e.message);
@@ -762,11 +762,11 @@ async function scenarios(cdp, downloads) {
     await cdp.send("Target.closeTarget", { targetId });
     const gone = await call;
     // this Chromium sends only the detach for a call in flight; one that first answered it
-    // with a closed-target CDP error ("Target closed (-32000)") would be right too, and is
-    // let through. Any other CDP error (bad params, unknown method) is not
+    // with a closed-target CDP error ("Target closed (-32000)"; "No target with given id
+    // found (-32000)" is one too) would be right too, and is let through. Any other CDP
+    // error (bad params, unknown method) is not
     const detached = gone === `Runtime.evaluate of "new Promise(() => {})" in page about:blank: its session detached before answering`;
-    // ("No target with given id found (-32000)" is one too). Only the detach form names its
-    // page, so the check says which form it saw
+    // only the detach form names its page, so the check says which form it saw
     const closedError = /No target with given id found \(-32000\)$/.test(gone)
       || (/\(-32000\)$/.test(gone) && /closed|detached|not found/i.test(gone));
     const form = detached ? "detach" : closedError ? "closed-target error" : "neither form";
