@@ -154,15 +154,25 @@ const dateBox = (name) => created.find((e) => e.tag === "input" && e.name === na
 const breakDate = (name) => Object.assign(dateBox(name), { value: "", validity: { valid: false, badInput: true } });
 // START_AT and STOP_AT fill those fields with a whole day (valid, as a picker's is);
 // DATE_BAD=start-at|stop-at (or both, comma-separated) leaves those half-typed;
-// DATE_BAD_AT_STEP=N[:field] breaks that field (default stop-at) as step N's pause is
-// scheduled, mid-climb
+// DATE_EARLY=start-at|stop-at holds a whole day before the field's min (a value Chromium
+// keeps, with validity.rangeUnderflow); DATE_BAD_AT_STEP=N[:field] breaks that field
+// (default stop-at) as step N's pause is scheduled, mid-climb, and DATE_FIX_AT_STEP=M
+// clears it again at step M's, firing its input event as typing does
 const fillDates = () => {
   for (const [name, v] of [["start-at", process.env.START_AT], ["stop-at", process.env.STOP_AT]]) {
     if (v) Object.assign(dateBox(name), { value: v, validity: { valid: true, badInput: false } });
   }
   if (process.env.DATE_BAD) process.env.DATE_BAD.split(",").forEach(breakDate);
+  if (process.env.DATE_EARLY) {
+    Object.assign(dateBox(process.env.DATE_EARLY), { value: "2014-06-01", validity: { valid: false, badInput: false, rangeUnderflow: true } });
+  }
 };
 const [badStep, badStepField = "stop-at"] = (process.env.DATE_BAD_AT_STEP || "").split(":");
+const fixStep = process.env.DATE_FIX_AT_STEP;
+const fixDate = (name) => {
+  const box = Object.assign(dateBox(name), { value: "", validity: { valid: true, badInput: false } });
+  for (const fn of box.listeners.input || []) fn({ type: "input" });
+};
 // the reason line under the fields, each field's aria-invalid, and the fields given focus
 const dateReport = () => ({ dateError: created.find((e) => e.id === "leket-date-error").textContent,
   invalid: ["start-at", "stop-at"].map((n) => dateBox(n).attrs["aria-invalid"] || null),
@@ -223,6 +233,7 @@ const virtualSetTimeout = (f, ms = 0) => {
   if (f.name === "step") {
     paces.push(ms);
     if (badStep && Number(badStep) === paces.length) breakDate(badStepField);
+    if (fixStep && Number(fixStep) === paces.length) fixDate(badStepField);
     // the status line, and how many messages had loaded, as a long rest begins
     if (ms >= 30000) {
       restNotes.push(statusLine().textContent);
@@ -469,7 +480,7 @@ const mutated = () => { observed.forEach((cb) => cb([])); return new Promise((r)
   if (CLOSE === "empty") {
     const saveOff = save.disabled === true;
     close.onclick();
-    return void process.stdout.write(JSON.stringify({ saveOff, closedAtOnce: !!panelEl.removed }));
+    return void process.stdout.write(JSON.stringify({ saveOff, saveCursor: save.style.cursor, closedAtOnce: !!panelEl.removed }));
   }
   if (CLOSE === "ask") {
     const saveOff = save.disabled === true;
@@ -509,7 +520,11 @@ const mutated = () => { observed.forEach((cb) => cb([])); return new Promise((r)
     const auto = autoButton();
     auto.onclick();
     while (auto.textContent !== "Auto-scroll") await new Promise((r) => setTimeout(r, 1));
-    return void process.stdout.write(JSON.stringify({ paces, restNotes, restLoads, loads, status: statusLine().textContent, ...dateReport() }));
+    // DATE_FIX_AFTER_BLOCK=field: once Auto-scroll has refused, that field is cleared as
+    // typing would, and the report is taken without pressing anything again
+    const blocked = process.env.DATE_FIX_AFTER_BLOCK ? dateReport() : null;
+    if (blocked) fixDate(process.env.DATE_FIX_AFTER_BLOCK);
+    return void process.stdout.write(JSON.stringify({ paces, restNotes, restLoads, loads, status: statusLine().textContent, ...dateReport(), blocked }));
   }
   if (returning) {
     const at = list.children.indexOf(returning);

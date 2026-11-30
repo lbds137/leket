@@ -49,6 +49,22 @@
     panel.dataset.leketCorner = corner;
   };
 
+  // a move slides instead of jumping: the panel is placed at once (its edges, as above),
+  // then drawn from where it was to there (FLIP). Web Animations, not style.transition,
+  // so YouTube's fade-out transition on the same panel is left alone. Under reduced
+  // motion, or where animate() is missing, it jumps as before
+  const SLIDE_MS = 200;
+  const still = () => {
+    try { return globalThis.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch { return false; }
+  };
+  const slide = (panel, from) => {
+    const to = panel.getBoundingClientRect();
+    const dx = from.left - to.left, dy = from.top - to.top;
+    if ((!dx && !dy) || typeof panel.animate !== "function" || still()) return null;
+    return panel.animate([{ transform: `translate(${dx}px,${dy}px)` }, { transform: "none" }],
+      { duration: SLIDE_MS, easing: "ease-out" });
+  };
+
   const storage = () => (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) || null;
 
   function attach(panel) {
@@ -72,9 +88,18 @@
     const ring = document.createElement("style");
     ring.textContent = `#${panel.id} [data-leket-move]:focus-visible{outline:2px solid #b6beff;outline-offset:2px}`;
 
-    const settle = (to, save = true) => {
+    // the slide in flight, if any: a new move or a drag starts from where it is drawn now
+    let sliding = null;
+    const stopSlide = () => { if (sliding) { sliding.cancel(); sliding = null; } };
+    // `animate`: a move she made (a click, a key, a drag let go or called off) slides;
+    // the first placement and a stored corner arriving at load just land
+    const settle = (to, save = true, animate = save) => {
       corner = to;
+      // measured with any slide still applied, so the next one starts where the panel is seen
+      const from = animate ? panel.getBoundingClientRect() : null;
+      stopSlide();
       place(panel, corner);
+      if (from) sliding = slide(panel, from);
       // the name starts with the visible word, so a voice command "click Move" finds it
       grip.setAttribute("aria-label", `Move panel, now ${words(corner)}`);
       if (save) {
@@ -112,7 +137,9 @@
       if (e.button !== 0 || drag) return;
       // a drag that ended without its click (a cancel) leaves no suppression behind
       suppressClick = false;
+      // a drag picks the panel up where it is drawn: a slide still running would offset it
       const rect = panel.getBoundingClientRect();
+      stopSlide();
       drag = { id: e.pointerId, x: e.clientX, y: e.clientY, left: rect.left, top: rect.top, on: false, el: e.currentTarget };
       try { drag.el.setPointerCapture(e.pointerId); } catch { /* the pointer is already gone */ }
       // the heading never holds focus, so Escape is heard on the document while a drag lasts
@@ -143,7 +170,7 @@
       // the click that follows a drag on the Move button is the drag's, not a "next corner"
       if (was.el === grip) suppressClick = true;
       // a cancel, or capture lost (the panel left the page mid-drag), puts it back
-      if (e.type !== "pointerup") { settle(corner, false); return; }
+      if (e.type !== "pointerup") { settle(corner, false, true); return; }
       settle(nearest(panel.getBoundingClientRect(), innerWidth, innerHeight));
     };
     function cancelOnEscape(e) {
@@ -157,7 +184,7 @@
       grabbed(was.el, false);
       try { was.el.releasePointerCapture(was.id); } catch { /* released already */ }
       if (was.el === grip) suppressClick = true;
-      settle(corner, false);
+      settle(corner, false, true);
     }
     for (const el of [grip, header].filter(Boolean)) {
       el.addEventListener("pointerdown", start);

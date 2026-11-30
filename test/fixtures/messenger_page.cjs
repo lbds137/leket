@@ -1387,6 +1387,8 @@ const isSweepTerminal = (s) =>
     stop: stopBtn.disabled === true,
     save: saveBtn.disabled === true,
     close: closeBtn.textContent,
+    // the cursor backs the dimmed look: not-allowed on an off button
+    cursors: [startBtn, stopBtn, saveBtn].map((b) => b.style.cursor),
   });
   const controlsAtLaunch = controls();
   startBtn.click();

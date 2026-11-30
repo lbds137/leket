@@ -1464,7 +1464,7 @@
     saveBtn.disabled = saving || seen.size === 0;
     for (const b of [startBtn, stopBtn, saveBtn]) {
       b.style.opacity = b.disabled ? "0.5" : "";
-      b.style.cursor = b.disabled ? "default" : "pointer";
+      b.style.cursor = b.disabled ? "not-allowed" : "pointer";
     }
     const n = unsaved();
     if (n === 0) closeArmed = false;

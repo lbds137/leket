@@ -1011,6 +1011,7 @@ test("39. panel controls (TASK-59): Start is off during a run and Stop when idle
   const page = await runPage("close-confirm");
   const off = (c) => ({ start: c.start, stop: c.stop, save: c.save });
   assert.deepEqual(off(page.controlsAtLaunch), { start: false, stop: true, save: true }, "idle, nothing collected");
+  assert.deepEqual(page.controlsAtLaunch.cursors, ["pointer", "not-allowed", "not-allowed"], "an off button shows the not-allowed cursor");
   assert.deepEqual(off(page.controlsAfterStart), { start: true, stop: false, save: true }, "running, nothing collected yet");
   assert.deepEqual(off(page.controlsMidSweep), { start: true, stop: false, save: false }, "running, messages collected");
   assert.deepEqual(off(page.controlsStopped), { start: false, stop: true, save: false }, "stopped, messages kept");
