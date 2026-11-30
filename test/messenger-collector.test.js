@@ -866,6 +866,12 @@ test("38d. full-size photos (TASK-62): a CDN photo is saved from its attachment'
   assert.equal(nested.full_size, true, "a nearer attachment on another path is passed over, not taken as the answer");
   assert.deepEqual([nested.width, nested.height], [1600, 1200]);
 
+  const fresh = photo("msg-054");
+  assert.equal(fresh.full_size, true, "an expired same-path attachment is passed over for a fresh one further up");
+  assert.deepEqual([fresh.width, fresh.height], [1600, 1200]);
+  assert.ok(!page.fetchCalls.some((u) => u.includes("fresh.jpg?oe=")), "the expired one is never fetched");
+  assert.ok(!page.fetchCalls.some((u) => u.includes("fresh.jpg?stp=")), "nor is the preview");
+
   assert.deepEqual(page.export.media_not_captured, []);
   // the scenario's other rows add data: photos, which have no size variants and are not counted
   assert.match(page.countsAfterSweep, /photos \d+ \(6 at preview size\)/);
