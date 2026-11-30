@@ -230,12 +230,13 @@ const turnLine = (user, assistant) => new RegExp(`^ {0,3}### (?:${reText(user)}|
 // character, at least as long, with only spaces or tabs after it; a ``` whose info string
 // holds a ` opens nothing. Line endings are read as Python reads a text file (\r\n, \r and
 // \n each end a line) and written as \n, so a CRLF fence is seen and the file comes out
-// with one kind of line ending.
+// with one kind of line ending. Nothing else ends a line: the fence regex's s flag lets .
+// take U+2028 and U+2029, which a JS . otherwise stops at but CommonMark reads as text.
 export function escapeTurns(text, turnLike) {
   const lines = text.split(/\r\n?|\n/);
   let fence = null, openedAt = -1;
   const inCode = lines.map((l, i) => {
-    const f = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(l);
+    const f = /^ {0,3}(`{3,}|~{3,})(.*)$/s.exec(l);
     const opens = f && !fence && !(f[1][0] === "`" && f[2].includes("`"));
     const closes = f && fence && f[1][0] === fence[0] && f[1].length >= fence.length && /^[ \t]*$/.test(f[2]);
     if (opens) { fence = f[1]; openedAt = i; }
