@@ -1,10 +1,10 @@
 ---
 id: TASK-32.16
 title: 'leket convert whatsapp: other locales'' header shapes and the With-media zip'
-status: To Do
+status: Deferred
 assignee: []
 created_date: '2026-11-26T19:30:00Z'
-updated_date: '2026-11-26T19:47:00Z'
+updated_date: '2026-11-30T21:28:00Z'
 labels:
   - convert
 dependencies: []
@@ -22,5 +22,5 @@ Deferred from TASK-32.9 (0.15.0): only the day-first 'd.m.yyyy, H:MM - ' header 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Also (claude-review #208 low 6): conversationName strips only the English 'WhatsApp Chat with ' prefix; localized file names (e.g. 'Chat de WhatsApp con X.txt', 'WhatsApp-Chat mit X.txt') keep theirs in the output name and heading.
+2026-11-30 (Lila's queue review): marked Deferred; the trigger in the description stands.
 <!-- SECTION:NOTES:END -->
