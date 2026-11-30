@@ -143,6 +143,13 @@ test("notes: unsent hides media, fallback without an entry, partial capture, lin
   assert.equal(notes({ unsent: true, kinds: ["media", "sticker", "link"], link: "https://e.x/u",
     media: [{ file: "u.jpg", kind: "photo" }] }, { media_not_captured: [{ message_id: "m1", kind: "video" }] }), "[unsent]");
   assert.equal(notes({ kinds: ["media"] }), "[photo, not captured]");
+  // TASK-78: a message with nothing left to show still says it was there
+  assert.equal(notes({ kinds: ["other:4096"] }), "[an item Leket can't show yet (kind 4096)]");
+  assert.equal(notes({ kinds: ["other:8", "other:4096"] }), "[an item Leket can't show yet (kind 8, 4096)]");
+  assert.equal(notes({ kinds: [] }), "[an item Leket can't show yet]");
+  assert.equal(notes({ kinds: ["other:8", "link"] }), "[link, not captured]");
+  assert.equal(notes({ kinds: ["other:4096"], text: "words" }), "words");
+  assert.equal(notes({ kinds: ["other:4096"], unsent: true }), "[unsent]");
   assert.equal(notes({ kinds: ["media", "video"] }), "[video, not captured]");
   assert.equal(notes({ kinds: ["media"], media: [{ file: "p.jpg", kind: "photo" }] },
     { media_not_captured: [{ message_id: "m1", kind: "photo" }, { message_id: "m1", kind: "video" }] }),

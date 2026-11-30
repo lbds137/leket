@@ -91,9 +91,11 @@
     const text = isCipherText(message.text)
       ? (typeof renderedText === "string" && !isCipherText(renderedText) ? renderedText : null)
       : stored;
-    return {
+    const time = toIso(message.timestampMs);
+    const kinds = contentKinds(message.displayedContentTypes);
+    const out = {
       id: message.messageId != null ? String(message.messageId) : null,
-      time: toIso(message.timestampMs),
+      time,
       sender_id: sid !== null ? sid.toString() : null,
       sender: senderName ?? null,
       outgoing: typeof outgoing === "boolean" ? outgoing : null,
@@ -101,10 +103,17 @@
       unsent: Boolean(message.isUnsent),
       edited: Boolean(edits && Number(edits) > 0),
       reply_to: replyText !== undefined ? { text: replyText } : null,
-      kinds: contentKinds(message.displayedContentTypes),
+      kinds,
       link: null,
       media: [],
     };
+    // TASK-78: a message Leket can't explain (a kind it doesn't know, no kind at all, or no
+    // time) keeps the NAMES of the store fields that held a value, never the values, so a
+    // later save shows where the missing part lives.
+    if (!time || !kinds.length || kinds.some((k) => k.startsWith("other:"))) {
+      out.raw_fields = Object.keys(message).filter((k) => message[k] != null).sort();
+    }
+    return out;
   }
 
   function safePart(s, max = 40) {
@@ -289,6 +298,13 @@
         if (kinds.includes("sticker")) notes.push("[sticker]");
         // only a web link renders as one: javascript:, data: and the like are dropped
         if (typeof m.link === "string" && /^https?:\/\//i.test(m.link)) notes.push(`[link preview](<${safeHref(m.link)}>)`);
+        // TASK-78: a message with nothing left to show still says it was there, and what
+        // Leket knows of it, instead of a bare name and time
+        if (blocks.length === 1 && !notes.length && (m.text == null || m.text === "")) {
+          const unknown = kinds.filter((k) => /^other:\d+$/.test(k)).map((k) => k.slice(6));
+          if (kinds.includes("link")) notes.push("[link, not captured]");
+          else notes.push(`[an item Leket can't show yet${unknown.length ? ` (kind ${unknown.join(", ")})` : ""}]`);
+        }
       }
       if (notes.length) blocks.push(notes.join("\\\n"));
       out.push(blocks.join("\n\n"));
