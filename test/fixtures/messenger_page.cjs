@@ -7,9 +7,11 @@ const path = require("path");
 const vm = require("vm");
 
 // cdn-full-reject: cdn-full, except that the stuck decode fails when released, after its deadline
+// cdn-full-restart: cdn-full, then Start again in the same panel once the sweep is done
 const scenarioArg = process.argv[2] || "full";
 const lateDecodeRejects = scenarioArg === "cdn-full-reject";
-const scenario = lateDecodeRejects ? "cdn-full" : scenarioArg;
+const restartAfterSweep = scenarioArg === "cdn-full-restart";
+const scenario = lateDecodeRejects || restartAfterSweep ? "cdn-full" : scenarioArg;
 const customTitle = process.argv[3];
 const lateTitle = process.argv[4];
 
@@ -1615,6 +1617,17 @@ const isSweepTerminal = (s) =>
     await waitUntil(() => isSweepTerminal(getStatusText()) || getStatusText().startsWith("Stopped:"));
   }
 
+  // TASK-70: Start again in the same panel; the counts line read the moment Start is pressed,
+  // then once that second sweep has ended (Stop is disabled again)
+  let countsAtRestart = null;
+  let countsAfterRestart = null;
+  if (restartAfterSweep) {
+    startBtn.click();
+    countsAtRestart = getCountsText();
+    await waitUntil(() => stopBtn.disabled === true);
+    countsAfterRestart = getCountsText();
+  }
+
   if (scenario === "pin") {
     await saveBtn.click();
     const statusAfterSave = getStatusText();
@@ -1699,6 +1712,8 @@ const isSweepTerminal = (s) =>
     closedAtOnceAfterSave,
     countsAfterSweep,
     countsDuringSweep: [...countsDuringSweep],
+    countsAtRestart,
+    countsAfterRestart,
     elapsedMs,
     scrollHistory,
     panelCount,

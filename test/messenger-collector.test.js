@@ -972,6 +972,13 @@ test("38d2. a stuck decode that fails after its deadline frees the decoder as a 
   assert.equal(page.lateBitmaps, 0, "no bitmap arrived");
 });
 
+test("38d3. Start again in the same panel hides the retry hint at once; it returns when that sweep ends (TASK-70)", async () => {
+  const page = await runPage("cdn-full-restart");
+  assert.match(page.countsAfterSweep, /2 after a slow decode: Close and save again to retry them\)/);
+  assert.match(page.countsAtRestart, /\(12 at preview size\)/, "the stalled photos are still counted, without the hint");
+  assert.match(page.countsAfterRestart, /\(12 at preview size, 2 after a slow decode: Close and save again to retry them\)/);
+});
+
 test("38b. a CDN read that never finishes gives up at its deadline, is not waited on again, and the sweep still finishes", async () => {
   const page = await runPage("cdn-stall");
   assert.match(page.statusAfterSweep, /^Done:/);

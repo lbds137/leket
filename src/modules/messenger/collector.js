@@ -1214,7 +1214,8 @@
     sweeping = true;
     stopRequested = false;
     moved = false;
-    syncButtons();
+    // redrawn, not only disabled: Start again hides the last sweep's retry hint at once
+    renderCounts();
     const p = runSweep();
     p.catch(() => {}).finally(() => {
       if (sweepPromise === p) sweepPromise = null;
