@@ -728,8 +728,11 @@
   withFiles.appendChild(document.createTextNode(" save attachments too"));
   panel.appendChild(withFiles);
   let reachedSince = null;
-  const sinceDay = () => (!unreadable(since) && DAY.test(since.value.trim()) ? since.value.trim() : null);
-  const startAtDay = () => (!unreadable(startAt) && DAY.test(startAt.value.trim()) ? startAt.value.trim() : null);
+  // a field's day, or null when it is empty or unreadable (unreadable already holds a
+  // non-empty value to DAY)
+  const dayOf = (input) => (input.value.trim() && !unreadable(input) ? input.value.trim() : null);
+  const sinceDay = () => dayOf(since);
+  const startAtDay = () => dayOf(startAt);
   const oldestDay = () => {
     const ids = [...seen.keys()].sort((x, y) => (BigInt(x) < BigInt(y) ? -1 : 1));
     return ids.length ? seen.get(ids[0]).datetime.slice(0, 10) : null;
@@ -737,6 +740,9 @@
 
   let timer = null;
   let idle = 0;
+  // steps in a row that ended with "stop at" unreadable: one is forgiven, since a date
+  // being retyped passes through unreadable states (a cleared segment, a year's first digit)
+  let stopAtBadSteps = 0;
   // One step: nudge Discord into loading older messages, wait until they land (or ~5 s),
   // then decide. The scroller is looked up again every step: Discord re-renders the chat
   // list as it loads, and a scroller kept from the first step can be a detached element
@@ -770,9 +776,12 @@
       idle = seen.size === before ? idle + 1 : 0;
       const now = scroller(), day = sinceDay(), oldest = oldestDay();
       // "stop at" made unreadable mid-climb would otherwise climb on to the very start;
-      // a bad "start at" only matters at Save, so it doesn't stop a climb under way
+      // a bad "start at" only matters at Save, so it doesn't stop a climb under way.
+      // Unreadable at one step's end may be a date mid-retype: the climb stops only
+      // when it is still unreadable a step later (its reason shows under the fields at once)
       const check = dateCheck();
-      if (check.stopAtBad) {
+      stopAtBadSteps = check.stopAtBad ? stopAtBadSteps + 1 : 0;
+      if (stopAtBadSteps >= 2) {
         stopAuto();
         status.textContent += ` — stopped: ${check.problem}`;
       } else if (now && atStart(now) && idle >= 2) {
@@ -820,6 +829,7 @@
     const check = dateCheck();
     if (check.first) return void check.first.focus();
     idle = 0;
+    stopAtBadSteps = 0;
     autoBtn.textContent = "Stop";
     const left = Math.max(0, nextStepAt - Date.now());
     if ((restCut || restOwed) && left > 0) { restUntil = nextStepAt; render(); }
@@ -1027,7 +1037,7 @@
   closeAsk.style.cssText = "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap";
   panel.appendChild(closeAsk);
   // Save is off until a message is collected, and during a save: native disabled carries it to assistive tech,
-  // the dimmed look is set inline like the rest of the panel's styles
+  // the dimmed look and the not-allowed cursor (backing the dim, not replacing it) are set inline like the rest of the panel's styles
   const CLOSE_IDLE = { background: "#3f4147", color: "#dbdee1", borderColor: "#9499a3", fontWeight: "" };
   // #1e1f22 on #f28b82: 6.9:1; the wording carries the ask as well as the colour
   const CLOSE_ASKING = { background: "#f28b82", color: "#1e1f22", borderColor: "#f28b82", fontWeight: "600" };
@@ -1035,7 +1045,7 @@
   function syncButtons() {
     saveBtn.disabled = saving || seen.size === 0;
     saveBtn.style.opacity = saveBtn.disabled ? "0.5" : "";
-    saveBtn.style.cursor = saveBtn.disabled ? "default" : "pointer";
+    saveBtn.style.cursor = saveBtn.disabled ? "not-allowed" : "pointer";
     const n = unsaved();
     if (n === 0) closeArmed = false;
     closeBtn.textContent = closeArmed ? `Close and discard ${n} ${n === 1 ? "message" : "messages"}?` : "Close";

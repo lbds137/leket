@@ -52,7 +52,7 @@ class El {
 
 // loads the mover into a fresh world holding `panels` (by id) and a chrome.storage.local
 // that starts as `stored`; resolves once a stored corner has been read back
-async function load({ panels = {}, stored = {}, noChrome = false, gate = null } = {}) {
+async function load({ panels = {}, stored = {}, noChrome = false, gate = null, reduce = false } = {}) {
   const writes = [];
   const local = {
     // `gate`, a promise, holds the stored corner back until the test releases it
@@ -66,7 +66,7 @@ async function load({ panels = {}, stored = {}, noChrome = false, gate = null } 
   document.removeEventListener = (type, fn) => {
     document.listeners[type] = (document.listeners[type] || []).filter((f) => f !== fn);
   };
-  const ctx = { document, innerWidth: 1000, innerHeight: 800, ...(noChrome ? {} : { chrome: { storage: { local } } }) };
+  const ctx = { document, innerWidth: 1000, innerHeight: 800, matchMedia: (q) => ({ matches: reduce && q === "(prefers-reduced-motion: reduce)" }), ...(noChrome ? {} : { chrome: { storage: { local } } }) };
   ctx.globalThis = ctx;
   vm.runInNewContext(SOURCE, ctx);
   await new Promise((r) => setImmediate(r));
@@ -126,6 +126,39 @@ test("a click on Move goes to the next corner clockwise and stores it for that p
   assert.equal(corner(panel), "auto 12px 12px auto");
   assert.equal(grip(panel).getAttribute("aria-label"), "Move panel, now bottom right");
   assert.equal(JSON.stringify(writes), JSON.stringify([{ "panelCorner:leket-messenger-panel": "bottom-right" }]));
+});
+
+test("a move slides from where the panel was; the first placement doesn't, nor any move under reduced motion", async () => {
+  const slides = [];
+  const fakeAnimate = (panel) => {
+    panel.animate = (frames, opts) => {
+      const a = { frames, opts, cancelled: false, cancel() { this.cancelled = true; } };
+      slides.push(a);
+      return a;
+    };
+  };
+  const { panel } = panelWithHeading();
+  fakeAnimate(panel);
+  await load({ panels: { "leket-messenger-panel": panel }, stored: { "panelCorner:leket-messenger-panel": "bottom-left" } });
+  assert.equal(slides.length, 0, "the first placement or the stored corner slid");
+  grip(panel).fire("click");
+  assert.equal(slides.length, 1);
+  // the fake's box reads its inline top/left: bottom-left had top auto (rect 0), left
+  // 12px; top-left has top 64px, left 12px, so it starts 64px lower and slides up
+  assert.equal(JSON.stringify(slides[0].frames), JSON.stringify([{ transform: "translate(0px,-64px)" }, { transform: "none" }]));
+  assert.equal(slides[0].opts.duration, 200);
+  // a second move cancels the slide in flight before starting its own
+  grip(panel).fire("click");
+  assert.ok(slides[0].cancelled);
+  assert.equal(slides.length, 2);
+
+  const still = panelWithHeading("leket-panel");
+  fakeAnimate(still.panel);
+  const before = slides.length;
+  await load({ panels: { "leket-panel": still.panel }, reduce: true });
+  grip(still.panel).fire("click");
+  assert.equal(corner(still.panel), "auto 12px 12px auto", "reduced motion still moves");
+  assert.equal(slides.length, before, "slid under reduced motion");
 });
 
 test("arrow keys on Move pick the corner that way, without scrolling the page", async () => {

@@ -83,6 +83,9 @@ const WARM = [
   ["auto", [], { STOP_AT: "2021-01-01" }],
   ["auto", [], { DATE_BAD_AT_STEP: "3" }],
   ["auto", [], { DATE_BAD_AT_STEP: "3:start-at" }],
+  ["auto", [], { DATE_BAD_AT_STEP: "3", DATE_FIX_AT_STEP: "4" }],
+  ["auto", [], { DATE_EARLY: "stop-at" }],
+  ["auto", [], { DATE_BAD: "stop-at", DATE_FIX_AFTER_BLOCK: "stop-at" }],
   ["auto", [], { DATE_BAD: "start-at,stop-at" }],
   ["auto", [], { AUTO_QUOTE: "1" }],
   ["auto", [], { AUTO_QUOTE: "short" }],
@@ -348,9 +351,41 @@ test("a whole stop-at date stops the climb at that day", async () => {
   assert.equal(page.dateError, "");
 });
 
+test("a whole stop-at date before 2015 blocks Auto-scroll like a half-typed one", async () => {
+  // the range path: a value Chromium keeps, but below min (validity.rangeUnderflow)
+  const page = await runPage("auto", [], { DATE_EARLY: "stop-at" });
+  assert.equal(page.loads, 0);
+  assert.match(page.dateError, /^The "stop at" date can't be read/);
+  assert.deepEqual(page.invalid, ["false", "true"]);
+  assert.deepEqual(page.focused, ["stop-at"]);
+});
+
+test("a stop-at date being retyped mid-climb gets one step's grace: fixed in time, the climb goes on", async () => {
+  // broken as step 3's pause is set, cleared (with its input event) as step 4's is: the
+  // check at step 4's end forgave it, the one at step 5's found it readable
+  const page = await runPage("auto", [], { DATE_BAD_AT_STEP: "3", DATE_FIX_AT_STEP: "4" });
+  assert.equal(page.loads, 25);
+  assert.match(page.status, /reached the start/);
+  // nothing stale is left once it reads
+  assert.equal(page.dateError, "");
+  assert.deepEqual(page.invalid, ["false", "false"]);
+});
+
+test("fixing a date after Auto-scroll refused clears the reason and aria-invalid as she types", async () => {
+  // no climb runs after the refusal, so only the fields' input listener can clear them
+  const page = await runPage("auto", [], { DATE_BAD: "stop-at", DATE_FIX_AFTER_BLOCK: "stop-at" });
+  assert.match(page.blocked.dateError, /^The "stop at" date can't be read/);
+  assert.deepEqual(page.blocked.invalid, ["false", "true"]);
+  assert.equal(page.loads, 0);
+  assert.equal(page.dateError, "");
+  assert.deepEqual(page.invalid, ["false", "false"]);
+});
+
 test("a stop-at date made unreadable mid-climb stops the climb, not runs it to the start", async () => {
+  // broken as step 3's pause is set: step 4's check forgives it, step 5's stops, so
+  // the climb ends after 4 loads (one per step that ran its nudge before the stop)
   const page = await runPage("auto", [], { DATE_BAD_AT_STEP: "3" });
-  assert.ok(page.loads < 25, `stopped before the start (${page.loads} loads)`);
+  assert.equal(page.loads, 4);
   assert.match(page.status, / — stopped: The "stop at" date can't be read/);
   assert.ok(!/reached the start/.test(page.status));
   // a start-at broken mid-climb only matters at Save: the climb goes on to the start
@@ -480,6 +515,7 @@ test("Stop and Auto-scroll again during the long rest wait out the rest", async 
 test("panel controls (TASK-59): Save is off until a message is collected; Close with unsaved messages asks in place, and closes at once when nothing is unsaved", async () => {
   const empty = await runPage("dm", [], { CLOSE: "empty" });
   assert.equal(empty.saveOff, true, "nothing collected");
+  assert.equal(empty.saveCursor, "not-allowed", "an off Save shows the not-allowed cursor");
   assert.equal(empty.closedAtOnce, true, "nothing to discard");
 
   const ask = await runPage("dm", [], { CLOSE: "ask" });
