@@ -109,9 +109,14 @@ test("a panel already on the page gets one Move button, first, named with its co
   assert.match(g.style.cssText, /position:sticky;top:0;z-index:1/);
   assert.equal(corner(panel), "64px 12px auto auto");
   assert.equal(heading.style.cursor, "grab", "the heading is a drag handle");
-  // a second launch re-runs the mover; the panel keeps its one button
+  // the keyboard focus ring is a :focus-visible rule scoped to this panel's Move button
+  const rings = () => panel.children.filter((c) => c.tagName === "STYLE");
+  assert.deepEqual(rings().map((s) => s.textContent),
+    ["#leket-messenger-panel [data-leket-move]:focus-visible{outline:2px solid #b6beff;outline-offset:2px}"]);
+  // a second launch re-runs the mover; the panel keeps its one button and one ring rule
   await load({ panels: { "leket-messenger-panel": panel } });
   assert.equal(panel.children.filter((c) => "leketMove" in c.dataset).length, 1);
+  assert.equal(rings().length, 1);
 });
 
 test("a click on Move goes to the next corner clockwise and stores it for that panel", async () => {

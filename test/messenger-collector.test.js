@@ -894,7 +894,15 @@ test("39. panel controls (TASK-59): Start is off during a run and Stop when idle
   assert.equal(page.asking.background, "#f28b82");
   // a screen reader hears the ask from a status region, silent until Close asks
   assert.equal(page.asking.spokenBefore, "");
-  assert.equal(page.asking.spoken, `Close and discard ${n} messages? Press Close again to discard.`);
+  // the region carries no count, which would go stale as the count grows (the button has it)
+  assert.equal(page.asking.spoken, "Close and discard the unsaved messages? Press Close again to discard.");
+  // a run started again while Close asks grows the button's count, but the ask isn't spoken again
+  const grownN = Number(page.grown.collected.match(/^(\d+) messages/)[1]);
+  assert.ok(grownN > n, page.grown.collected);
+  assert.equal(page.grown.close, `Close and discard ${grownN} messages?`);
+  assert.equal(page.grown.spoken, page.asking.spoken, "the status region re-announced the ask on a count change");
+  // the keyboard focus ring is a :focus-visible rule scoped to the panel (inline styles can't carry one)
+  assert.match(page.panelStyle, /#leket-messenger-panel button:focus-visible\{outline:2px solid #b6beff/);
   assert.equal(page.asking.mounted, true, "Close with unsaved messages must ask before discarding them");
   assert.equal(page.mountedAfterSecondClose, false, "the second press discards");
   assert.equal(page.posted, false);
