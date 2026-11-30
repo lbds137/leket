@@ -52,10 +52,11 @@ class El {
 
 // loads the mover into a fresh world holding `panels` (by id) and a chrome.storage.local
 // that starts as `stored`; resolves once a stored corner has been read back
-async function load({ panels = {}, stored = {}, noChrome = false } = {}) {
+async function load({ panels = {}, stored = {}, noChrome = false, gate = null } = {}) {
   const writes = [];
   const local = {
-    get: async (key) => (key in stored ? { [key]: stored[key] } : {}),
+    // `gate`, a promise, holds the stored corner back until the test releases it
+    get: async (key) => { if (gate) await gate; return key in stored ? { [key]: stored[key] } : {}; },
     set: async (obj) => { writes.push(obj); Object.assign(stored, obj); },
   };
   // the document holds the Escape listener a drag adds while it lasts
@@ -192,6 +193,57 @@ test("a press that barely moves is a click, and Escape mid-drag puts the panel b
   heading.fire("pointerup", { clientX: 100, clientY: 600 });
   assert.equal(corner(panel), "64px 12px auto auto");
   assert.deepEqual(writes, []);
+});
+
+test("a drag on Move that is cancelled leaves no suppressed click behind, and a keyboard press is never suppressed", async () => {
+  const { panel } = panelWithHeading();
+  panel.rect = { left: 788, top: 64, width: 200, height: 100 };
+  await load({ panels: { "leket-messenger-panel": panel } });
+  const g = grip(panel);
+  // cancelled by the browser: no click follows
+  g.fire("pointerdown", { clientX: 800, clientY: 70 });
+  g.fire("pointermove", { clientX: 100, clientY: 600 });
+  g.fire("pointercancel", { clientX: 100, clientY: 600 });
+  assert.equal(corner(panel), "64px 12px auto auto", "a cancel puts the panel back");
+  // the next real click: its press comes first
+  g.fire("pointerdown", { clientX: 800, clientY: 70 });
+  g.fire("pointerup", { clientX: 800, clientY: 70 });
+  g.fire("click", { detail: 1 });
+  assert.equal(corner(panel), "auto 12px 12px auto", "the click after a cancelled drag was swallowed");
+  // a drag whose trailing click hasn't come yet, then Enter on Move (detail 0); the drag
+  // stays in the bottom-right quarter, so Enter is what takes it on to bottom left
+  panel.rect = { left: 788, top: 688, width: 200, height: 100 };
+  g.fire("pointerdown", { clientX: 800, clientY: 700 });
+  g.fire("pointermove", { clientX: 790, clientY: 600 });
+  g.fire("pointerup", { clientX: 790, clientY: 600 });
+  g.fire("click", { detail: 0 });
+  assert.equal(corner(panel), "auto auto 12px 12px", "a keyboard click was taken for the drag's");
+});
+
+test("a panel that loses its pointer capture mid-drag goes back to its corner", async () => {
+  const { panel, heading } = panelWithHeading();
+  panel.rect = { left: 788, top: 64, width: 200, height: 100 };
+  const { writes } = await load({ panels: { "leket-messenger-panel": panel } });
+  heading.fire("pointerdown", { clientX: 800, clientY: 70 });
+  heading.fire("pointermove", { clientX: 100, clientY: 600 });
+  heading.fire("lostpointercapture");
+  assert.equal(corner(panel), "64px 12px auto auto");
+  assert.deepEqual(writes, []);
+});
+
+test("a stored corner that arrives mid-drag doesn't move the panel under the pointer", async () => {
+  const { panel, heading } = panelWithHeading();
+  panel.rect = { left: 788, top: 64, width: 200, height: 100 };
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  await load({ panels: { "leket-messenger-panel": panel }, stored: { "panelCorner:leket-messenger-panel": "top-left" }, gate });
+  heading.fire("pointerdown", { clientX: 800, clientY: 70 });
+  heading.fire("pointermove", { clientX: 700, clientY: 600 });
+  release();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(panel.style.left, "688px", "the stored corner moved the panel mid-drag");
+  heading.fire("pointerup", { clientX: 700, clientY: 600 });
+  assert.equal(corner(panel), "auto 12px 12px auto");
 });
 
 test("a panel whose only <div> is a live region (YouTube's) has no heading handle, and no chrome.storage is no error", async () => {
