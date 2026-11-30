@@ -71,6 +71,7 @@ const WARM = [
   ["dm", [], { CLOSE: "saved" }],
   ["dm", [], { CLOSE: "saved", BRIDGE: "1" }],
   ["dm", [], { CLOSE: "midsave", BRIDGE: "1", BRIDGE_ACK: "0" }],
+  ["guild-hidden", [], { CLOSE: "midsave", BRIDGE: "1", BRIDGE_ACK: "0" }],
   ["dm", [], { START_AT: "2021-01-04" }],
   ["dm", [], { START_AT: "2021-01-10" }],
   ["dm", [], { START_AT: "2021-01-08" }],
@@ -434,6 +435,9 @@ test("panel controls (TASK-59): Save is off until a message is collected; Close 
   // a screen reader hears the ask from a status region, silent until Close asks
   assert.equal(ask.spokenBefore, "");
   assert.equal(ask.spokenAsking, `Close and discard ${n} messages? Press Close again to discard.`);
+  // a count that grows while Close asks updates the button but isn't spoken again
+  assert.equal(ask.grown.close, `Close and discard ${n + 1} messages?`);
+  assert.equal(ask.grown.spoken, ask.spokenAsking, "the status region re-announced the ask on a count change");
   // src/lib/panel-move.js makes the heading a drag handle only when it starts "Leket:"
   assert.match(ask.heading, /^Leket: /);
 
@@ -441,6 +445,10 @@ test("panel controls (TASK-59): Save is off until a message is collected; Close 
   // follows the discard (TASK-66)
   const mid = await runPage("dm", [], { CLOSE: "midsave", BRIDGE: "1", BRIDGE_ACK: "0" });
   assert.deepEqual(mid, { removed: true, posts: 1, downloaded: false });
+  // confirmed earlier, during the second Save gives a bar that won't open (guild-hidden has
+  // one): the export tab is never even asked
+  const barWait = await runPage("guild-hidden", [], { CLOSE: "midsave", BRIDGE: "1", BRIDGE_ACK: "0" });
+  assert.deepEqual(barWait, { removed: true, posts: 0, downloaded: false });
 
   // a Save, downloaded or handed to the export tab, leaves nothing unsaved; Save is pressed
   // twice and is held off until the first finishes its handoff or download
