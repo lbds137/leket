@@ -22,5 +22,7 @@ Deferred from TASK-32.9 (0.15.0): only the day-first 'd.m.yyyy, H:MM - ' header 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+Also (claude-review #208 low 6): conversationName strips only the English 'WhatsApp Chat with ' prefix; localized file names (e.g. 'Chat de WhatsApp con X.txt', 'WhatsApp-Chat mit X.txt') keep theirs in the output name and heading.
+
 2026-11-30 (Lila's queue review): marked Deferred; the trigger in the description stands.
 <!-- SECTION:NOTES:END -->
