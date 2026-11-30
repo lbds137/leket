@@ -202,8 +202,10 @@ const oneLine = (s) => s.replace(/[\r\n]+/g, " ");
 // form without the last sentence too); the Gem's name, or undefined for any other line.
 // Anchored at the end, so an attachment named "x was used in this chat.txt" isn't one; a
 // name with a \n is a Canvas document (fileLines skips it), never a Gem; s lets the name
-// hold a line or paragraph separator.
-const GEM_USED = /^(.*) was used in this chat(?:\. Manage your Gems\.)?$/s;
+// hold a line or paragraph separator; every space before "was used" is Takeout's, not the
+// name's. Takes a raw subtitle name or fileLines' already one-lined one (trim and oneLine
+// change nothing the second time).
+const GEM_USED = /^(.*?) +was used in this chat(?:\. Manage your Gems\.)?$/s;
 const gemName = (s) => s.includes("\n") ? undefined : GEM_USED.exec(oneLine(s.trim()))?.[1];
 
 // text at the start of a blockquote line (trimmed: no leading indent), escaped to show as
