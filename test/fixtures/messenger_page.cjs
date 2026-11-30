@@ -92,7 +92,7 @@ const cdnStore = new Map([
   ["https://scontent.xx.fbcdn.net/v/t1/fresh.jpg?stp=dst-jpg_s480x480&oh=prev", { bytes: makeJpegBytes(134), type: "image/jpeg" }],
   ["https://scontent.xx.fbcdn.net/v/t1/fresh.jpg?oh=full", { bytes: makeJpegBytes(135), type: "image/jpeg" }],
   ["https://scontent.xx.fbcdn.net/v/t1/skew.jpg?stp=dst-jpg_s480x480&oh=prev", { bytes: makeJpegBytes(136), type: "image/jpeg" }],
-  // the full copy's address carries an oe= made at mount time, so it is found by its path
+  // the full copy's address carries an oe= made when it is read, so it is found by its path
   ["https://scontent.xx.fbcdn.net/v/t1/skew.jpg", { bytes: makeJpegBytes(137), type: "image/jpeg" }],
   ["https://scontent.xx.fbcdn.net/v/t1/stale.jpg?stp=dst-jpg_s480x480&oh=prev", { bytes: makeJpegBytes(138), type: "image/jpeg" }],
   ["https://scontent.xx.fbcdn.net/v/t1/hang.jpg?stp=dst-jpg_s480x480&oh=prev", { bytes: makeJpegBytes(139), type: "image/jpeg" }],
