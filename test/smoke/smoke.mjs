@@ -467,7 +467,8 @@ const WEB = new Map([
 ]);
 
 // ---- a small CDP client over Node's own WebSocket ----
-// every real call answers in well under a second; a whole scenario takes under 8 s
+// far above any real call: every scenario took under 8.2 s in total (#254's runs);
+// single calls were never timed
 const SEND_MS = 60_000;
 class Cdp {
   constructor(ws) {
@@ -482,10 +483,12 @@ class Cdp {
         // a target that goes away mid-call (a popup closing as its save launches) never
         // answers the calls sent into its session: fail them now (TASK-55's stalls)
         if (m.method === "Target.detachedFromTarget") {
+          // named before the handlers below forget the session
+          const where = this.nameSession(m.params.sessionId);
           for (const [id, p] of this.pending) {
             if (p.sessionId !== m.params.sessionId) continue;
             this.pending.delete(id);
-            p.fail(new Error(`${p.what}: its session detached before answering`));
+            p.fail(new Error(`${p.what}${where ? ` in ${where}` : ""}: its session detached before answering`));
           }
         }
         for (const h of this.handlers) h(m);
@@ -520,6 +523,8 @@ class Cdp {
     });
   }
   on(h) { this.handlers.push(h); }
+  // which target a session is on ("page about:blank"), for errors; the harness sets it
+  nameSession() { return ""; }
 }
 
 const failures = [];
@@ -535,6 +540,10 @@ const check = (ok, what) => {
 // never a dead browser's (fatal) error, which ends the run with its own message
 const soft = (answer) => (e) => { if (e && e.fatal) throw e; return answer(e); };
 const NO_ANSWER = Symbol("no answer");
+// a poll still out at the deadline gets this long more: one that lands just late (under
+// load) still counts, as it did before the deadline was raced
+const LATE_GRACE_MS = 500;
+const told = (v) => (v instanceof Error ? `error: ${v.message}` : `answer: ${JSON.stringify(v)}`);
 async function waitFor(fn, what, ms = 15000) {
   const end = Date.now() + ms;
   let last;
@@ -542,16 +551,20 @@ async function waitFor(fn, what, ms = 15000) {
     // a poll that never settles can't outlast the wait: the deadline is raced, not only
     // checked between polls. A dead browser won't come back: say so now, not after the
     // wait's whole timeout
-    let timer;
-    const late = new Promise((r) => { timer = setTimeout(() => r(NO_ANSWER), Math.max(0, end - Date.now())); });
+    const timers = [];
+    const after = (t) => new Promise((r) => { timers.push(setTimeout(() => r(NO_ANSWER), Math.max(0, t))); });
     try {
-      last = await Promise.race([fn(), late]);
-      if (last === NO_ANSWER) { last = new Error("its last poll never answered"); break; }
+      const poll = fn();
+      let got = await Promise.race([poll, after(end - Date.now())]);
+      if (got === NO_ANSWER) got = await Promise.race([poll, after(LATE_GRACE_MS)]);
+      // the poll before the hung one often says what the wait was looking at: keep it
+      if (got === NO_ANSWER) { last = new Error(`its last poll never answered${last === undefined ? "" : ` (before that, ${told(last)})`}`); break; }
+      last = got;
       if (last) return last;
-    } catch (e) { if (e && e.fatal) throw e; last = e; } finally { clearTimeout(timer); }
+    } catch (e) { if (e && e.fatal) throw e; last = e; } finally { timers.forEach(clearTimeout); }
     await sleep(40);
   }
-  throw new Error(`timed out after ${ms / 1000}s waiting for ${what} (last ${last instanceof Error ? `error: ${last.message}` : `answer: ${JSON.stringify(last)}`})`);
+  throw new Error(`timed out after ${ms / 1000}s waiting for ${what} (last ${told(last)})`);
 }
 
 async function main() {
@@ -638,6 +651,10 @@ async function main() {
 async function scenarios(cdp, downloads) {
   // every target, as it appears: intercept its requests before it runs a line
   const sessions = new Map(); // targetId -> { sessionId, type, url }
+  cdp.nameSession = (sessionId) => {
+    for (const s of sessions.values()) if (s.sessionId === sessionId) return `${s.type} ${s.url}`;
+    return "";
+  };
   // interception on a target that fetches: a failure is said, not swallowed (the DNS wall
   // still keeps such a target offline, but "every request is served" would no longer hold).
   // It is a log line, not a FAIL. A dead browser's error is rethrown, which ends the run
@@ -722,11 +739,19 @@ async function scenarios(cdp, downloads) {
   // never answers, each fail fast and name themselves instead of eating the run's 5 minutes.
   // Each has a guard of its own, so a missing deadline FAILs here rather than hanging
   const guard = (p, ms) => Promise.race([p, sleep(ms).then(() => { throw new Error(`still waiting after ${ms / 1000}s`); })]);
-  // A throwaway page, so the evaluates left hanging in Chrome go with it
   const stuck = await guard(waitFor(() => new Promise(() => {}), "a poll that never answers", 300), 5000).then(() => "it resolved", (e) => e.message);
   check(stuck === "timed out after 0.3s waiting for a poll that never answers (last error: its last poll never answered)",
     `harness: a wait whose poll never answers ends at its own timeout (${stuck})`);
+  let polls = 0;
+  const hidden = await guard(waitFor(() => (polls++ ? new Promise(() => {}) : false), "a poll that hangs after a false one", 300), 5000)
+    .then(() => "it resolved", (e) => e.message);
+  check(hidden === "timed out after 0.3s waiting for a poll that hangs after a false one (last error: its last poll never answered (before that, answer: false))",
+    `harness: a hung poll keeps the answer before it (${hidden})`);
+  const marginal = await guard(waitFor(() => sleep(450).then(() => "late"), "a poll that lands just late", 300), 5000)
+    .then((v) => v, (e) => e.message);
+  check(marginal === "late", `harness: a poll that answers just past the deadline still counts (${marginal})`);
   {
+    // a throwaway page, so the evaluates left hanging in Chrome go with it
     const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
     const t = await target((x) => x.targetId === targetId, "the closing page");
     const hung = await guard(evalIn(t.sessionId, "new Promise(() => {})", 300), 5000).then(() => "it answered", (e) => e.message);
@@ -734,8 +759,10 @@ async function scenarios(cdp, downloads) {
     const call = guard(evalIn(t.sessionId, "new Promise(() => {})"), 5000).then(() => "it answered", (e) => e.message);
     await cdp.send("Target.closeTarget", { targetId });
     const gone = await call;
-    check(gone === `Runtime.evaluate of "new Promise(() => {})": its session detached before answering`,
-      `harness: an evaluate in a page that closes fails at once (${gone})`);
+    // this Chromium sends only the detach for a call in flight; one that first answered it
+    // with a CDP error ("Target closed (-32000)") would be right too, and is let through
+    const detached = gone === `Runtime.evaluate of "new Promise(() => {})" in page about:blank: its session detached before answering`;
+    check(detached || /\(-?\d+\)$/.test(gone), `harness: an evaluate in a page that closes fails at once (${gone})`);
   }
 
   const open = async (url) => {
