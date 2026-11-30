@@ -387,21 +387,31 @@
   // img's own fiber chain names the uncapped copy the media viewer shows: playableUrl (seen
   // live 11-29: 13 fibers up, the same path with its own signature, 2048x1542 against the
   // row's 480x361). Only a CDN address on the preview's path counts, so a neighbour's
-  // attachment never stands in (the walk passes it and goes on up); the signature covers
-  // the query, so stp is never edited.
+  // attachment never stands in (the walk passes it and goes on up, as it passes an expired
+  // one of its own); the signature covers the query, so stp is never edited.
+  // → { url, expired }: the first usable address (null if none), and whether an expired
+  // one was passed on the way
   const ATTACHMENT_DEPTH = 30;
   const fullSizeSource = (img, src) => {
     const fKey = Object.keys(img).find((k) => k.startsWith("__reactFiber$"));
+    let expired = false;
     for (let f = fKey ? img[fKey] : null, depth = 0; f && depth <= ATTACHMENT_DEPTH; f = f.return, depth++) {
       const att = f.memoizedProps && f.memoizedProps.attachment;
       if (!att || typeof att !== "object") continue;
       const url = typeof att.playableUrl === "string" ? att.playableUrl : "";
-      if (isCdnSource(url) && samePath(url, src)) return url;
+      if (!isCdnSource(url) || !samePath(url, src)) continue;
+      // the row's own address is read as the preview is, whatever its expiry
+      if (url !== src && linkExpired(url)) {
+        expired = true;
+        continue;
+      }
+      return { url, expired };
     }
-    return null;
+    return { url: null, expired };
   };
-  // fbcdn signs an expiry into its links: oe= is unix seconds in hex. A link already past it
-  // is refused, so it is not fetched (a refused read can still cost the full deadline)
+  // fbcdn signs an expiry into its links: oe= is unix seconds in hex. A full-size link
+  // already past it is refused, so no separate read is made of it (a refused read can still
+  // cost the full deadline)
   const linkExpired = (url) => {
     try {
       const oe = new URL(url).searchParams.get("oe");
@@ -419,7 +429,8 @@
       return false;
     }
   };
-  // the kept photo's pixel size, read from its own bytes (null when they don't decode here)
+  // the kept photo's pixel size, read from its own bytes (null when they don't decode here;
+  // a page always has createImageBitmap, so its absence is a test stub, read the same way)
   const decodedSize = async (blob) => {
     if (typeof createImageBitmap !== "function") return null;
     try {
@@ -446,10 +457,11 @@
       why,
     });
     if (!isCdnSource(src)) return preview(null, null);
-    const fullSrc = fullSizeSource(img, src);
-    if (!fullSrc) return preview(false, "the page named no full-size copy");
+    const { url: fullSrc, expired } = fullSizeSource(img, src);
+    if (!fullSrc) {
+      return preview(false, expired ? "the full-size copy's link had expired" : "the page named no full-size copy");
+    }
     if (fullSrc === src) return preview(true, null);
-    if (linkExpired(fullSrc)) return preview(false, "the full-size copy's link had expired");
     let full;
     try {
       full = await readMediaSource(fullSrc);

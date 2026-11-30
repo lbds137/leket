@@ -89,6 +89,8 @@ const cdnStore = new Map([
   ["https://scontent.xx.fbcdn.net/v/t1/late.jpg?stp=dst-jpg_s480x480&oh=prev", { bytes: makeJpegBytes(131), type: "image/jpeg" }],
   ["https://scontent.xx.fbcdn.net/v/t1/nested.jpg?stp=dst-jpg_s480x480&oh=prev", { bytes: makeJpegBytes(132), type: "image/jpeg" }],
   ["https://scontent.xx.fbcdn.net/v/t1/nested.jpg?oh=full", { bytes: makeJpegBytes(133), type: "image/jpeg" }],
+  ["https://scontent.xx.fbcdn.net/v/t1/fresh.jpg?stp=dst-jpg_s480x480&oh=prev", { bytes: makeJpegBytes(134), type: "image/jpeg" }],
+  ["https://scontent.xx.fbcdn.net/v/t1/fresh.jpg?oh=full", { bytes: makeJpegBytes(135), type: "image/jpeg" }],
   ["https://scontent.xx.fbcdn.net/v/t1/avif.jpg", { bytes: Buffer.from([0, 0, 0, 0x1c, 0x66, 0x74, 0x79, 0x70, 0x61, 0x76, 0x69, 0x66, 1, 2, 3, 4]), type: "image/avif" }],
 ]);
 
@@ -396,7 +398,7 @@ for (let i = 0; i < TOTAL_ROWS; i++) {
   } else if (i === 40) {
     bits = 3;
     text = "media row with small icons and one real photo";
-  } else if ((i >= 44 && i <= 48 && (scenario === "settled" || scenario === "cdn" || scenario === "cdn-full")) || (i >= 49 && i <= 52 && scenario === "cdn-full") || (i === 48 && (scenario === "cdn-stall" || scenario === "cdn-mime"))) {
+  } else if ((i >= 44 && i <= 48 && (scenario === "settled" || scenario === "cdn" || scenario === "cdn-full")) || (i >= 49 && i <= 53 && scenario === "cdn-full") || (i === 48 && (scenario === "cdn-stall" || scenario === "cdn-mime"))) {
     bits = 3;
     text = `https media row ${i}`;
   } else if (i === 42 || i === 43) {
@@ -674,7 +676,7 @@ function buildRowDom(spec) {
       naturalHeight: 720,
       getBoundingClientRect: () => ({ width: 480, height: 360 }),
     }));
-  } else if (spec.index >= 44 && spec.index <= 52 && scenario === "cdn-full") {
+  } else if (spec.index >= 44 && spec.index <= 53 && scenario === "cdn-full") {
     // TASK-62: each row photo is a capped preview; its img's fiber chain carries the
     // attachment (13 fibers up, as seen live) whose playableUrl names the full-size copy
     const base = "https://scontent.xx.fbcdn.net/v/t1/";
@@ -689,6 +691,8 @@ function buildRowDom(spec) {
       51: { name: "late", full: `${base}late.jpg?oe=00000001&oh=full` }, // its signed expiry is long past
       // a nearer attachment names another path; the photo's own sits further up
       52: { name: "nested", full: `${base}nested.jpg?oh=full`, nearer: `${base}theirs.jpg?oh=full` },
+      // a nearer attachment names this path with an expired signature; a fresh one sits further up
+      53: { name: "fresh", full: `${base}fresh.jpg?oh=full`, nearer: `${base}fresh.jpg?oe=00000001&oh=old` },
     };
     const c = cases[spec.index];
     const src = c.name === "bare" || c.name === "mine" ? `${base}${c.name}.jpg` : `${base}${c.name}.jpg?stp=dst-jpg_s480x480&oh=prev`;
@@ -1165,7 +1169,7 @@ const sandbox = {
   async createImageBitmap(blob) {
     const [b] = new Uint8Array(await blob.slice(4, 5).arrayBuffer());
     // 127: more pixels than its 480x360 preview, but shorter
-    const dims = { 121: [2048, 1536], 127: [2048, 300], 133: [1600, 1200] }[(b - 4) & 0xff];
+    const dims = { 121: [2048, 1536], 127: [2048, 300], 133: [1600, 1200], 135: [1600, 1200] }[(b - 4) & 0xff];
     if (!dims) throw new Error("undecodable");
     return { width: dims[0], height: dims[1], close() {} };
   },
