@@ -108,7 +108,7 @@ export function render({ entries, messages, notices }, { source, title, names = 
     `Source: ${codeSpan(source) || "(unnamed)"}, a chat exported with WhatsApp's Export chat.`,
     `${word(messages, "message")}, ${local(first).date} to ${local(last).date}. `
     + `Times are as the phone showed them${zone}. Attached files appear under the names the export gave them.`
-    + (notices ? ` ${notices} of WhatsApp's own notices appear as [WhatsApp, time: notice].` : ""), ""];
+    + (notices ? ` ${notices} of WhatsApp's own notices ${notices === 1 ? "appears" : "appear"} as [WhatsApp, time: notice].` : ""), ""];
   let day = null;
   for (const e of entries) {
     const t = local(e.ms);

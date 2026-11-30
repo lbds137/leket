@@ -119,7 +119,7 @@ export function render({ entries, messages, events }, { source, title, names = {
     `${word(messages, "message")}, ${local(first).date} to ${local(last).date}. `
     + `Times are as exported${zone}. Reactions appear in parentheses after the message they were added to; `
     + "files as [sent file …] (the files are not exported)."
-    + (events ? ` ${events} of Signal's own events (calls, safety number changes, members joining or leaving) appear from "Signal".` : ""), ""];
+    + (events ? ` ${events} of Signal's own events (calls, safety number changes, members joining or leaving) ${events === 1 ? "appears" : "appear"} from "Signal".` : ""), ""];
   let day = null;
   for (const e of entries) {
     const t = local(e.ms);

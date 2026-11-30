@@ -444,7 +444,7 @@ test("segments: from and to compare as instants, so a bound without milliseconds
   assert.equal(window("2024-03-05T14:00:37Z", "2024-03-05T14:00:59.999Z"), 2);
   assert.equal(window("2024-03-05T14:00:37.512Z", "2024-03-05T14:01:00Z"), 1);
   assert.equal(window("2024-03-05T14:00:37Z", "2024-03-05T14:00:59.998Z"), 1);
-  const notTime = /^Error: row 2 has (from|to) ".*", which isn't a time with a Z or an offset, like 2024-03-05T14:00:00Z$/;
+  const notTime = /^Error: row 2 has (from|to) ".*", which isn't a valid time: a real date and time, to at most milliseconds, with a Z or an offset, like 2024-03-05T14:00:00Z$/;
   const bad = [["2024-03-05T14:00:00", at(9)], [at(0), "soon"], ["", at(9)], ["2024-02-30T00:00:00Z", at(9)],
     ["2024-03-05T24:00:00Z", at(9)], ["2024-03-05T14:00:00.0009Z", at(9)], [at(0), "2024-03-05T14:00:00+25:00"]];
   for (const [from, to] of bad) assert.throws(() => planSegments([SEG_B], [row(2, "x.md", "bbbb", from, to)]), notTime, `${from} ${to}`);
@@ -456,7 +456,7 @@ const in2 = (records) => records.map((r) => ({ ...r, sessionId: "sess-0002-bbbb"
 const seg = (...lines) => `${lines.join("\n")}\n`;
 
 test("CLI: --segments writes the listed chats under their folders with names redacted; unlisted sessions are not written", () => {
-  const d = tmp(), src = join(d, "project"), out = join(d, "out");
+  const d = tmp(), src = join(d, "zorblat-project"), out = join(d, "out");
   mkdirSync(src);
   writeFileSync(join(src, "sess-0001-aaaa.jsonl"), jsonl([prompt(0, "Zorblat wants a list"), reply(1, text("Here it is.")), prompt(2, "Left out")]));
   writeFileSync(join(src, "sess-0002-bbbb.jsonl"), jsonl(in2([prompt(0, "Quimby\nFenn joins too"), reply(1, text("Welcome."))])));
@@ -477,7 +477,9 @@ test("CLI: --segments writes the listed chats under their folders with names red
   assert.match(one, /^# Chat with \\\[old name\\\]\n/);
   assert.match(one, /\[old name\] wants a list\n/);
   assert.match(one, /Here it is\./);
-  assert.doesNotMatch(one, /Left out|Zorblat/);
+  assert.doesNotMatch(one, /Left out|zorblat/i);
+  // the source path names the redacted folder, not the name
+  assert.match(one, /\[old name\]-project\/sess-0001-aaaa\.jsonl`/);
   const two = readFileSync(join(out, "two.md"), "utf8");
   assert.match(two, /^# \\\[old name\\\] talks\n/);
   assert.match(two, /\[old name\] joins too/);

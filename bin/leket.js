@@ -198,7 +198,8 @@ usage: leket convert claude-code <transcript>... [--out DIR] [--user LABEL]
   --redact FILE      replace names with [old name] in titles, text and the transcript paths
                      the header names: a tab-separated file with the columns sha256 (of a
                      name or two-word phrase, lowercased, one space between the words) and
-                     words (1 or 2). The names are not stored or printed.
+                     words (1 or 2). The names are not stored or printed. With --json, source
+                     is redacted too, so it no longer works as a path to the transcript.
   --index-header     each file's header in the form an index builder reads (Source, Created,
                      Updated and Messages lines); its times are the transcripts' own UTC
                      times, so not with --tz or --json.
@@ -1010,7 +1011,7 @@ export async function convertGemini(paths, {
   const unknown = Object.entries(s.unknown).map(([k, n]) => `${shown(k)} ${n}`).join(", ");
   process.stderr.write([
     `leket: ${word(s.chats, "chat")} (${word(s.prompts, "prompt")}, ${word(s.replies, "reply", "replies")}), ${word(s.loose, "row")} outside chats, ${word(s.canvases, "canvas", "canvases")}, from ${word(s.rows, "row")} in ${word(paths.length, "export")}; times in ${tz}.`,
-    s.cut ? `Replies Takeout removed text from: ${s.cut}, in ${word(s.cutChats, "chat")}${fullPath ? `, ${s.cutNoFull} of them with no full export` : ""}.` : "",
+    s.cut ? `Takeout removed text from ${word(s.cut, "reply", "replies")} in ${word(s.cutChats, "chat")}${fullPath ? `, ${s.cutNoFull} of them with no full export` : ""}.` : "",
     sitePath ? `Turns read from ${word(planned.siteCopies, "site copy", "site copies")} that Takeout left out: ${s.siteTurns}${s.siteOnly ? `, ${word(s.siteOnly, "chat")} Takeout has none of` : ""}.` : "",
     fullPath ? `Chats linked to a full export: ${s.fullLinked}.` : "",
     filesPath && files.ambiguous ? `--files names that share a stem with another (shown by their stored names): ${files.ambiguous}.` : "",

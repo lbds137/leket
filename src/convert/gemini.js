@@ -223,23 +223,24 @@ const turnLine = (user, assistant) => new RegExp(`^ {0,3}### (?:${reText(user)}|
 
 // prompts, replies and the site's drafts are Markdown: a line in one that reads like a
 // turn's heading is escaped, so it can't start a turn of its own. Lines in fenced code are
-// left alone, where a backslash would change the code, unless the text leaves a fence open:
-// a line-based reader of the file would still take such a line for a turn, so then every
-// turn-like line is escaped. Fences follow CommonMark: a closing one is the same character,
+// left alone, where a backslash would change the code, except from a fence the text never
+// closes onward: nothing marks where that one ends, so a line-based reader of the file
+// would take a line in it for a turn, and its lines are escaped like prose. Code in fences
+// closed before it stays as written. Fences follow CommonMark: a closing one is the same character,
 // at least as long, with nothing after it; a ``` whose info string holds a ` opens nothing.
 export function escapeTurns(text, turnLike) {
   const lines = text.split("\n");
-  let fence = null;
-  const inCode = lines.map((l) => {
+  let fence = null, openedAt = -1;
+  const inCode = lines.map((l, i) => {
     const f = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(l);
     const opens = f && !fence && !(f[1][0] === "`" && f[2].includes("`"));
     const closes = f && fence && f[1][0] === fence[0] && f[1].length >= fence.length && !f[2].trim();
-    if (opens) fence = f[1];
+    if (opens) { fence = f[1]; openedAt = i; }
     else if (closes) fence = null;
     return !!(opens || closes || fence);
   });
-  const leftOpen = fence !== null;
-  return lines.map((l, i) => ((leftOpen || !inCode[i]) && turnLike.test(l) ? l.replace(/^( {0,3})/, "$1\\") : l)).join("\n");
+  const prose = (i) => !inCode[i] || (fence !== null && i >= openedAt);
+  return lines.map((l, i) => (prose(i) && turnLike.test(l) ? l.replace(/^( {0,3})/, "$1\\") : l)).join("\n");
 }
 
 // one row → Markdown. md maps reply HTML to Markdown; turnLike is turnLine()'s regex;
@@ -339,8 +340,8 @@ export function plan({ rows, other: otherProducts = 0, siteTurns: siteAdded = 0 
   // a chat with a Takeout prompt is named from it, so turns added from the site later don't
   // rename its file; chats whose name comes from the site (Takeout has no prompt of theirs)
   // are named after those, so they can't take such a chat's name (among themselves they are
-  // ordered by their first turn's time, the one their file's date comes from, so an earlier
-  // one added later takes the plain name). A site prompt with no text names nothing: the next
+  // ordered by the time their file's date comes from: their first Takeout row's, else their
+  // first site turn's, so an earlier one added later takes the plain name). A site prompt with no text names nothing: the next
   // one with text does, or "untitled".
   const turnLike = turnLine(user, assistant);
   const when = (o) => secs(o.siteNamed ? o.from : o.first);
