@@ -87,8 +87,10 @@
     };
     settle(corner, false);
 
-    grip.addEventListener("click", () => {
-      if (suppressClick) { suppressClick = false; return; }
+    grip.addEventListener("click", (e) => {
+      // a keyboard press (Enter/Space: detail 0) is never a drag's trailing click
+      if (suppressClick && e.detail !== 0) { suppressClick = false; return; }
+      suppressClick = false;
       settle(next(corner));
     });
     grip.addEventListener("keydown", (e) => {
@@ -106,6 +108,8 @@
     const header = [...panel.children].find((c) => c.tagName === "DIV" && !c.hasAttribute("role")) || null;
     const start = (e) => {
       if (e.button !== 0 || drag) return;
+      // a drag that ended without its click (a cancel) leaves no suppression behind
+      suppressClick = false;
       const rect = panel.getBoundingClientRect();
       drag = { id: e.pointerId, x: e.clientX, y: e.clientY, left: rect.left, top: rect.top, on: false, el: e.currentTarget };
       try { drag.el.setPointerCapture(e.pointerId); } catch { /* the pointer is already gone */ }
@@ -136,7 +140,8 @@
       if (!was.on) return;
       // the click that follows a drag on the Move button is the drag's, not a "next corner"
       if (was.el === grip) suppressClick = true;
-      if (e.type === "pointercancel") { settle(corner, false); return; }
+      // a cancel, or capture lost (the panel left the page mid-drag), puts it back
+      if (e.type !== "pointerup") { settle(corner, false); return; }
       settle(nearest(panel.getBoundingClientRect(), innerWidth, innerHeight));
     };
     function cancelOnEscape(e) {
@@ -157,6 +162,8 @@
       el.addEventListener("pointermove", move);
       el.addEventListener("pointerup", end);
       el.addEventListener("pointercancel", end);
+      // fires after a pointerup too, by when the drag is already over and this returns
+      el.addEventListener("lostpointercapture", end);
     }
     if (header) {
       header.style.cursor = "grab";
@@ -169,7 +176,8 @@
     if (store) {
       store.get(storageKey(panel)).then((got) => {
         const saved = got && got[storageKey(panel)];
-        if (!moved && valid(saved) && panel.isConnected) settle(saved, false);
+        // not over a move already made, nor mid-drag (the drag settles where it's let go)
+        if (!moved && !drag && valid(saved) && panel.isConnected) settle(saved, false);
       }, () => { /* no stored corner: the default stays */ });
     }
   }
