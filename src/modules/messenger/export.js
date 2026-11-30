@@ -5,7 +5,7 @@ import { createPartDownload } from "../../lib/part.js";
 import { esc } from "../../lib/render.js";
 import { foldName, kindOf, listMedia, messagesOf, readMediaFile, settleMedia } from "./media.js";
 
-const { renderMarkdown, unreadCountText, validMediaName, validSaveName } = globalThis.LeketMessengerRead;
+const { plural, renderMarkdown, unreadCountText, validMediaName, validSaveName } = globalThis.LeketMessengerRead;
 
 const $ = (id) => document.getElementById(id);
 const say = (text, cls = "") => { $("status").textContent = text; $("status").className = cls; };
@@ -185,13 +185,13 @@ function partLink(blob, name) {
         ask({ type: "leket:release" }).catch(() => {});
       }
       const unreadText = unreadCountText(exp);
-      const countsText = `${messageCount} messages, ${photosSaved} photo(s) and ${videosSaved} video(s) saved, ${notCaptured.length} media seen but not captured${unreadText}`;
+      const countsText = `${plural(messageCount, "message")}, ${plural(photosSaved, "photo")} and ${plural(videosSaved, "video")} saved, ${plural(notCaptured.length, "media item")} seen but not captured${unreadText}`;
       $("detail").textContent = `Unzip it and open ${mdFile} to read it. ${countsText}.`;
       lostBox.replaceChildren();
       if (notCaptured.length) {
         const p = document.createElement("p");
         p.className = "warn";
-        p.textContent = `${notCaptured.length} media item(s) seen but not captured:`;
+        p.textContent = `${plural(notCaptured.length, "media item")} seen but not captured:`;
         const ul = document.createElement("ul");
         ul.innerHTML = notCaptured.slice(0, 200).map((r) =>
           `<li>${esc(r.kind || "media")}${r.message_id ? ` (${esc(r.message_id)})` : ""}: ${esc(r.reason || "not captured")}</li>`,
@@ -207,7 +207,7 @@ function partLink(blob, name) {
         lostBox.append(p, ul);
       }
       if (badParts.length) {
-        say(`${countsText}. ${badParts.length} part(s) didn't finish — click them above to try again.`, "warn");
+        say(`${countsText}. ${plural(badParts.length, "part")} didn't finish — click them above to try again.`, "warn");
       } else {
         say(`Saved ${countsText}. Every part is downloaded.`, notCaptured.length ? "warn" : "ok");
       }
