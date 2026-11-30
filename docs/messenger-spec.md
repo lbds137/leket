@@ -40,8 +40,11 @@ Each line says what was observed, and where, or marks the claim as inferred.
   threads) hold https `<img>`/`<video>` sources on Facebook's CDN (`*.fbcdn.net`): 61 such
   items, 0 saved, on one 6531-message re-save (11-29, TASK-61). The page itself can `fetch()`
   them (200 image/jpeg on a `*.xx.fbcdn.net` image, with or without cookies; observed 11-29
-  on a non-message image of the same page), so they are read like `blob:` sources. Whether a
-  row's CDN photo is full size or a preview is NOT checked; `1024` link-preview card (has an
+  on a non-message image of the same page), so they are read like `blob:` sources: the
+  0.19.5 re-save of that thread saved all 61 (55 photos, 6 videos), none left uncaptured.
+  Those photos' longest side runs 240-2400 px, median 642, only 1 of 55 at 1280 or over, so
+  they look like the row's previews (inferred; the media viewer is NOT compared yet,
+  TASK-62); `1024` link-preview card (has an
   `a[href^="http"]`; its thumbnail is a `blob:` img); `1032`/`1033` share or preview
   variants (fbcdn https imgs, links); `16384` sticker-like (one `blob:` img 220x259, no
   link); `4`, `4096`, `536870912` (2^29) unknown (no image, no link).
