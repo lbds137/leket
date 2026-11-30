@@ -349,6 +349,12 @@ test("turn-like lines: ~~~ fences, a longer closing fence, a fence left open", (
   // (\r\n, a lone \r) comes out as \n
   assert.equal(escapeTurns("```\r\n### User · in\r\n```\r\n### User · out\r\nend", re), "```\n### User · in\n```\n\\### User · out\nend");
   assert.equal(escapeTurns("a\rb\r\nc\nd", re), "a\nb\nc\nd");
+  // a fence that lone \r ends still closes, and a final line ending stays one
+  assert.equal(escapeTurns("~~~\r### User · in\r~~~\r### User · out\r", re), "~~~\n### User · in\n~~~\n\\### User · out\n");
+  // U+2028 and U+2029 end no line (CommonMark): an info string holding one still opens a fence
+  for (const sep of [0x2028, 0x2029].map((c) => String.fromCharCode(c))) {
+    assert.equal(escapeTurns(`\`\`\`lang${sep}more\n### User · in\n\`\`\``, re), `\`\`\`lang${sep}more\n### User · in\n\`\`\``);
+  }
 });
 
 test("site-named chats sharing a name: the one whose first turn is earlier takes the plain name", () => {
