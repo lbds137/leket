@@ -500,14 +500,17 @@
     }
     if (fullSrc === src) return preview(true, null);
     if (decodeStalled) return preview(false, "the full-size copy was skipped after an earlier one did not decode in time");
+    // sampled before the read: a link that expires while its read is in flight was not read
+    // because of the skew margin
+    const readPastExpiry = linkExpired(fullSrc, 0);
     let full;
     try {
       full = await readMediaSource(fullSrc);
     } catch (err) {
       const message = (err && err.message) || String(err);
-      // the CDN refusing a link this computer's clock has passed (read only because of the
+      // the CDN refusing a link this computer's clock had passed (read only because of the
       // skew margin) is the expiry, not some other refusal
-      if (/^HTTP 4\d\d$/.test(message) && message !== "HTTP 408" && message !== "HTTP 429" && linkExpired(fullSrc, 0)) {
+      if (/^HTTP 4\d\d$/.test(message) && message !== "HTTP 408" && message !== "HTTP 429" && readPastExpiry) {
         return preview(false, "the full-size copy's link had expired");
       }
       return preview(false, `the full-size copy failed: ${message}`);
