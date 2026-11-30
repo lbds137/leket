@@ -182,6 +182,16 @@ Gem: # \*G\* \[a\](b) \<i\> \`x\`, -  Studio
     details: [{ url: "https://gemini.google.com/app/abc" }],
     subtitles: [{ name: "x  was used in this chat" }] }] }])).files.find((f) => f.id === "abc").text;
   assert.ok(spaced.includes("\nGem: x\n"), spaced);
+  // only spaces go: a name ending in a line separator keeps it, and one that itself says
+  // "was used in this chat" keeps that; a long run of spaces that never reaches "was used"
+  // is read in linear time (the lazy-regex form took over a second at 20k)
+  const gemOf = (name) => plan(collect([{ rows: [{ header: "Gemini Apps", title: "Prompted hi", time: "2025-01-01T00:00:00Z",
+    details: [{ url: "https://gemini.google.com/app/abc" }], subtitles: [{ name }] }] }])).files.find((f) => f.id === "abc").text;
+  assert.ok(gemOf(`a${String.fromCharCode(0x2028)}  was used in this chat`).includes(`\nGem: a${String.fromCharCode(0x2028)}\n`));
+  assert.ok(gemOf("y was used in this chat  was used in this chat").includes("\nGem: y was used in this chat\n"));
+  const t0 = performance.now();
+  gemOf(`x${" ".repeat(20000)}y`);
+  assert.ok(performance.now() - t0 < 250, "a long space run is read in linear time");
   // a chat sent by --folders into the canvas folder never takes a canvas's file name
   const at = "2025-01-01T01:00:00Z";
   const rows = [
