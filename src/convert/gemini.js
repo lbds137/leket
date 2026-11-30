@@ -228,13 +228,14 @@ const turnLine = (user, assistant) => new RegExp(`^ {0,3}### (?:${reText(user)}|
 // would take a line in it for a turn, and its lines are escaped like prose. Code in fences
 // closed before it stays as written. Fences follow CommonMark: a closing one is the same
 // character, at least as long, with only spaces or tabs after it; a ``` whose info string
-// holds a ` opens nothing. A CRLF line's \r is its line ending, not part of the fence line
-// (. never matches it, so without the \r? no CRLF fence would be seen).
+// holds a ` opens nothing. Line endings are read as Python reads a text file (\r\n, \r and
+// \n each end a line) and written as \n, so a CRLF fence is seen and the file comes out
+// with one kind of line ending.
 export function escapeTurns(text, turnLike) {
-  const lines = text.split("\n");
+  const lines = text.split(/\r\n?|\n/);
   let fence = null, openedAt = -1;
   const inCode = lines.map((l, i) => {
-    const f = /^ {0,3}(`{3,}|~{3,})(.*)\r?$/.exec(l);
+    const f = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(l);
     const opens = f && !fence && !(f[1][0] === "`" && f[2].includes("`"));
     const closes = f && fence && f[1][0] === fence[0] && f[1].length >= fence.length && /^[ \t]*$/.test(f[2]);
     if (opens) { fence = f[1]; openedAt = i; }

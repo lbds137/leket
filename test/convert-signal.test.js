@@ -198,9 +198,9 @@ test("heading escapes the break-class in Signal titles", () => {
 });
 
 test("#259 low: one event appears, two appear", () => {
-  const one = parse("[Mar 05, 2024 00:05:00] <Pat> hi\n[Mar 05, 2024 00:05:11] *** Incoming voice call\n");
-  assert.equal(one.events, 1);
-  assert.match(render(one, { title: "T" }), / 1 of Signal's own events \([^)]*\) appears from "Signal"\./);
-  const two = parse("[Mar 05, 2024 00:05:00] <Pat> hi\n[Mar 05, 2024 00:05:11] *** Incoming voice call\n[Mar 05, 2024 00:06:11] *** Missed voice call\n");
-  assert.match(render(two, { title: "T" }), / 2 of Signal's own events \([^)]*\) appear from "Signal"\./);
+  const oneEvent = parse("[Mar 05, 2024 00:05:00] <Pat> hi\n[Mar 05, 2024 00:05:11] *** Incoming voice call\n");
+  assert.equal(oneEvent.events, 1);
+  assert.match(render(oneEvent, { title: "T" }), / 1 of Signal's own events \([^)]*\) appears from "Signal"\./);
+  const twoEvents = parse("[Mar 05, 2024 00:05:00] <Pat> hi\n[Mar 05, 2024 00:05:11] *** Incoming voice call\n[Mar 05, 2024 00:06:11] *** Missed voice call\n");
+  assert.match(render(twoEvents, { title: "T" }), / 2 of Signal's own events \([^)]*\) appear from "Signal"\./);
 });
