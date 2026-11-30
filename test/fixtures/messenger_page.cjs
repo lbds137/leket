@@ -91,6 +91,13 @@ const cdnStore = new Map([
   ["https://scontent.xx.fbcdn.net/v/t1/nested.jpg?oh=full", { bytes: makeJpegBytes(133), type: "image/jpeg" }],
   ["https://scontent.xx.fbcdn.net/v/t1/fresh.jpg?stp=dst-jpg_s480x480&oh=prev", { bytes: makeJpegBytes(134), type: "image/jpeg" }],
   ["https://scontent.xx.fbcdn.net/v/t1/fresh.jpg?oh=full", { bytes: makeJpegBytes(135), type: "image/jpeg" }],
+  ["https://scontent.xx.fbcdn.net/v/t1/skew.jpg?stp=dst-jpg_s480x480&oh=prev", { bytes: makeJpegBytes(136), type: "image/jpeg" }],
+  // the full copy's address carries an oe= made at mount time, so it is found by its path
+  ["https://scontent.xx.fbcdn.net/v/t1/skew.jpg", { bytes: makeJpegBytes(137), type: "image/jpeg" }],
+  ["https://scontent.xx.fbcdn.net/v/t1/stale.jpg?stp=dst-jpg_s480x480&oh=prev", { bytes: makeJpegBytes(138), type: "image/jpeg" }],
+  ["https://scontent.xx.fbcdn.net/v/t1/hang.jpg?stp=dst-jpg_s480x480&oh=prev", { bytes: makeJpegBytes(139), type: "image/jpeg" }],
+  ["https://scontent.xx.fbcdn.net/v/t1/hang.jpg?oh=full", { bytes: makeJpegBytes(140), type: "image/jpeg" }],
+  ["https://scontent.xx.fbcdn.net/v/t1/plain_error.jpg", { bytes: Buffer.from("URL signature expired"), type: "image/jpeg" }],
   ["https://scontent.xx.fbcdn.net/v/t1/avif.jpg", { bytes: Buffer.from([0, 0, 0, 0x1c, 0x66, 0x74, 0x79, 0x70, 0x61, 0x76, 0x69, 0x66, 1, 2, 3, 4]), type: "image/avif" }],
 ]);
 
@@ -336,7 +343,7 @@ function matchesSelector(el, sel) {
   return false;
 }
 
-const isE2ee = ["e2ee-cipher", "e2ee-cipher-noack", "e2ee-cipher-admin-timed", "e2ee-cipher-admin-hostless", "e2ee-cipher-group"].includes(scenario);
+const isE2ee = ["e2ee-cipher", "e2ee-cipher-weakref-cleared", "e2ee-cipher-noack", "e2ee-cipher-admin-timed", "e2ee-cipher-admin-hostless", "e2ee-cipher-group"].includes(scenario);
 const TOTAL_ROWS = scenario === "short" ? 5 : scenario === "one" ? 1 : scenario === "pin" ? 0 : 60;
 const rowSpecs = [];
 
@@ -398,7 +405,7 @@ for (let i = 0; i < TOTAL_ROWS; i++) {
   } else if (i === 40) {
     bits = 3;
     text = "media row with small icons and one real photo";
-  } else if ((i >= 44 && i <= 48 && (scenario === "settled" || scenario === "cdn" || scenario === "cdn-full")) || (i >= 49 && i <= 53 && scenario === "cdn-full") || (i === 48 && (scenario === "cdn-stall" || scenario === "cdn-mime"))) {
+  } else if ((i >= 44 && i <= 48 && (scenario === "settled" || scenario === "cdn" || scenario === "cdn-full")) || (i >= 49 && i <= 56 && scenario === "cdn-full") || (i === 48 && (scenario === "cdn-stall" || scenario === "cdn-mime"))) {
     bits = 3;
     text = `https media row ${i}`;
   } else if (i === 42 || i === 43) {
@@ -676,7 +683,7 @@ function buildRowDom(spec) {
       naturalHeight: 720,
       getBoundingClientRect: () => ({ width: 480, height: 360 }),
     }));
-  } else if (spec.index >= 44 && spec.index <= 53 && scenario === "cdn-full") {
+  } else if (spec.index >= 44 && spec.index <= 56 && scenario === "cdn-full") {
     // TASK-62: each row photo is a capped preview; its img's fiber chain carries the
     // attachment (13 fibers up, as seen live) whose playableUrl names the full-size copy
     const base = "https://scontent.xx.fbcdn.net/v/t1/";
@@ -693,6 +700,12 @@ function buildRowDom(spec) {
       52: { name: "nested", full: `${base}nested.jpg?oh=full`, nearer: `${base}theirs.jpg?oh=full` },
       // a nearer attachment names this path with an expired signature; a fresh one sits further up
       53: { name: "fresh", full: `${base}fresh.jpg?oh=full`, nearer: `${base}fresh.jpg?oe=00000001&oh=old` },
+      // its signed expiry passed a minute before it is read, by this computer's clock: inside
+      // the skew margin, so still read (TASK-67); the address is made when it is read
+      54: { name: "skew", full: "skew" },
+      // an expired same-path attachment, then only a neighbour's further up
+      55: { name: "stale", full: `${base}theirs.jpg?oh=full`, nearer: `${base}stale.jpg?oe=00000001&oh=old` },
+      56: { name: "hang", full: `${base}hang.jpg?oh=full` }, // the full copy's decode never ends
     };
     const c = cases[spec.index];
     const src = c.name === "bare" || c.name === "mine" ? `${base}${c.name}.jpg` : `${base}${c.name}.jpg?stp=dst-jpg_s480x480&oh=prev`;
@@ -704,7 +717,13 @@ function buildRowDom(spec) {
       getBoundingClientRect: () => ({ width: 480, height: 360 }),
     });
     if (c.full !== undefined) {
-      let fiber = { memoizedProps: { attachment: { playableUrl: c.full || src, previewUrl: src } }, return: null };
+      const attachment = { playableUrl: c.full || src, previewUrl: src };
+      if (c.name === "skew") {
+        Object.defineProperty(attachment, "playableUrl", {
+          get: () => `${base}skew.jpg?oe=${Math.floor((vnow - 60000) / 1000).toString(16)}&oh=full`,
+        });
+      }
+      let fiber = { memoizedProps: { attachment }, return: null };
       for (let d = 0; d < 13; d++) {
         const props = d === 0 ? { src } : d === 8 && c.nearer ? { attachment: { playableUrl: c.nearer } } : {};
         fiber = { memoizedProps: props, return: fiber };
@@ -750,7 +769,7 @@ function buildRowDom(spec) {
     const names = {
       cdn: ["error_page", "moved", "partial"],
       "cdn-stall": ["stalled"],
-      "cdn-mime": ["labelled_html", "octet", "fake_jpeg", "bom_json", "avif"],
+      "cdn-mime": ["labelled_html", "octet", "fake_jpeg", "bom_json", "plain_error", "avif"],
     }[scenario];
     for (const name of names) {
       row.appendChild(makeEl("img", {
@@ -1169,7 +1188,10 @@ const sandbox = {
   async createImageBitmap(blob) {
     const [b] = new Uint8Array(await blob.slice(4, 5).arrayBuffer());
     // 127: more pixels than its 480x360 preview, but shorter
-    const dims = { 121: [2048, 1536], 127: [2048, 300], 133: [1600, 1200], 135: [1600, 1200] }[(b - 4) & 0xff];
+    const tag = (b - 4) & 0xff;
+    // 140: a decode that never finishes
+    if (tag === 140) return new Promise(() => {});
+    const dims = { 121: [2048, 1536], 127: [2048, 300], 133: [1600, 1200], 135: [1600, 1200], 137: [1600, 1200] }[tag];
     if (!dims) throw new Error("undecodable");
     return { width: dims[0], height: dims[1], close() {} };
   },
@@ -1237,6 +1259,9 @@ const sandbox = {
     }
   },
 };
+// every held fiber reads as already collected: the walk backoff can never show a row is
+// the same mount, so it must walk again rather than skip
+if (scenario === "e2ee-cipher-weakref-cleared") sandbox.WeakRef = class { deref() { return undefined; } };
 sandbox.window = sandbox;
 sandbox.globalThis = sandbox;
 
@@ -1513,8 +1538,9 @@ const isSweepTerminal = (s) =>
     return;
   } else {
     // Wait for sweep to finish, or cap at 60 virtual seconds so a termination bug fails the test's virtual-time bound assertion cleanly
-    // (cdn-stall: one CDN read waits out its 5-minute deadline first)
-    const capMs = scenario === "cdn-stall" ? 15 * 60000 : 60000;
+    // (cdn-stall and cdn-full: one CDN read waits out its 5-minute deadline first, and
+    // cdn-full a photo decode its 1-minute one)
+    const capMs = scenario === "cdn-stall" || scenario === "cdn-full" ? 15 * 60000 : 60000;
     await waitUntil(() => isSweepTerminal(getStatusText()) || vnow - startVnow >= capMs);
   }
 
