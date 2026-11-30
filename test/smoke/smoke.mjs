@@ -1209,7 +1209,8 @@ async function scenarios(cdp, downloads) {
   // `last`; the panel fades 6 s later, possibly before the page's end line), or null
   const overlayDone = (sessionId, last = "^Done: ") => {
     const lines = waitFor(() => evalIn(sessionId, `(() => {
-      const p = document.getElementById("leket-youtube-panel");
+      // the phase lines are the live region's; the panel's other child is its Move button
+      const p = document.querySelector('#leket-youtube-panel [role="status"]');
       const lines = p ? [...p.children].map((c) => c.textContent) : [];
       return new RegExp(${JSON.stringify(last)}).test(lines[lines.length - 1] || "") && lines; })()`),
     "the overlay's end line", 30000).catch(soft(() => null));
@@ -1225,6 +1226,11 @@ async function scenarios(cdp, downloads) {
     const overlay = overlayDone(video.sessionId);
     const yp = (await target((s) => s.type === "page" && /\/src\/modules\/youtube\/page\.html\?tab=\d+$/.test(s.url), "the youtube page (with its tab id)")).sessionId;
     await wired(yp, "run", "youtube");
+    // the mover rode in ahead of the driver: the click-through panel's Move button takes clicks
+    const grip = await waitFor(() => evalIn(video.sessionId, `(() => { const g = document.querySelector("#leket-youtube-panel [data-leket-move]");
+      return g && [g.getAttribute("aria-label"), getComputedStyle(g).pointerEvents].join(", "); })()`),
+    "the overlay's Move button", 15000).catch(soft((e) => e.message));
+    check(grip === "Move panel, now top right, auto", `youtube: the overlay has its Move button, taking clicks (${grip})`);
     // the page starts its run on its own; the driver's own overlay narrates on the video tab
     const end = await waitFor(() => evalIn(yp, `(() => { const p = document.getElementById("status");
       return !p.hidden && (p.textContent.startsWith("Saved ") || p.className === "warn") && p.textContent; })()`),
@@ -1612,6 +1618,31 @@ async function scenarios(cdp, downloads) {
       return p && [document.documentElement.dir, getComputedStyle(p).direction, getComputedStyle(p.querySelector("div") || p).direction].join(","); })()`);
     check(direction === "rtl,ltr,ltr", `messenger-collector: the panel and its lines read left to right on an RTL page (page,panel,line = ${direction})`);
 
+    // the panel moves (TASK-58), by real input: a mouse drag by its heading settles on the
+    // nearest corner, an arrow key on Move picks the corner that way, and the corner is
+    // stored in the extension's storage for the relaunch at the end of this scenario
+    const PANEL = `document.getElementById("leket-messenger-panel")`;
+    const placed = () => evalIn(thread.sessionId, `(() => { const p = ${PANEL}; const s = p.style;
+      return [p.dataset.leketCorner, s.top, s.right, s.bottom, s.left, p.querySelector("[data-leket-move]")?.getAttribute("aria-label")].join(" | "); })()`);
+    check(await placed() === "top-right | 64px | 12px | auto | auto | Move panel, now top right",
+      `messenger-collector: the panel opens top right with its Move button (${await placed()})`);
+    const [hx, hy, vh] = await evalIn(thread.sessionId, `(() => { const r = ${PANEL}.querySelector(":scope > div").getBoundingClientRect();
+      return [r.left + r.width / 2, r.top + r.height / 2, innerHeight]; })()`);
+    const mouse = (type, x, y) => cdp.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 }, thread.sessionId);
+    await mouse("mousePressed", hx, hy);
+    for (let i = 1; i <= 5; i++) await mouse("mouseMoved", hx + (60 - hx) * i / 5, hy + (vh - 60 - hy) * i / 5);
+    await mouse("mouseReleased", 60, vh - 60);
+    check(await placed() === "bottom-left | auto | auto | 12px | 12px | Move panel, now bottom left",
+      `messenger-collector: a drag by the heading settles bottom left (${await placed()})`);
+    await evalIn(thread.sessionId, `${PANEL}.querySelector("[data-leket-move]").focus(), true`);
+    await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "ArrowUp", code: "ArrowUp", windowsVirtualKeyCode: 38 }, thread.sessionId);
+    await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "ArrowUp", code: "ArrowUp", windowsVirtualKeyCode: 38 }, thread.sessionId);
+    check(await placed() === "top-left | 64px | auto | auto | 12px | Move panel, now top left",
+      `messenger-collector: ArrowUp on Move goes top left (${await placed()})`);
+    const storedCorner = await waitFor(() => extEval(`chrome.storage.local.get("panelCorner:leket-messenger-panel").then((g) => g["panelCorner:leket-messenger-panel"] === "top-left" && "top-left")`),
+      "the corner to be stored", 5000).catch(soft((e) => e.message));
+    check(storedCorner === "top-left", `messenger-collector: the corner is stored (${storedCorner})`);
+
     await evalIn(thread.sessionId, `[...document.querySelectorAll("#leket-messenger-panel button")].find((b) => b.textContent === "Start").click(), true`);
     const swept = await waitFor(
       () => evalIn(thread.sessionId, `(() => { const divs = [...document.querySelectorAll("#leket-messenger-panel > div")]; const s = divs.at(-1)?.textContent || ""; return s.startsWith("Done: 12 messages from the start of the conversation. Press Save.") && s; })()`),
@@ -1663,7 +1694,18 @@ async function scenarios(cdp, downloads) {
       );
       check(info.mp4Len === 16, `messenger-collector: the video holds the 16 synthetic MP4 bytes (${info.mp4Len})`);
     }
-  });
+
+    // a fresh panel on the reloaded thread opens where the last one was left (TASK-58)
+    await cdp.send("Page.reload", {}, thread.sessionId);
+    await waitFor(() => evalIn(thread.sessionId, `document.readyState === "complete" && !document.getElementById("leket-messenger-panel")`), "the thread to reload");
+    await cdp.send("Target.activateTarget", { targetId: thread.targetId });
+    await clickPopup("Save this conversation");
+    const reopened = await waitFor(() => evalIn(thread.sessionId, `(() => { const p = document.getElementById("leket-messenger-panel");
+      return p && p.dataset.leketCorner === "top-left" && [p.style.top, p.style.left].join(" "); })()`),
+    "the relaunched panel to open top left", 15000).catch(soft((e) => e.message));
+    check(reopened === "64px 12px", `messenger-collector: a relaunched panel opens at the stored corner (${reopened})`);
+  },
+  () => extEval(`chrome.storage.local.remove("panelCorner:leket-messenger-panel").then(() => true)`));
 
   if (blocked.length) console.log(`smoke: blocked ${blocked.length} request(s) the synthetic web doesn't serve:\n  ${[...new Set(blocked)].join("\n  ")}`);
   console.log(failures.length ? `smoke: ${failures.length} FAILED` : "smoke: all passed");

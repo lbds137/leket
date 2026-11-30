@@ -61,6 +61,11 @@ const run = async () => {
       await chrome.tabs.update(tabId, { active: true });
       await chrome.windows.update(tab.windowId, { focused: true });
     } catch { /* the injection below reports a tab that's gone */ }
+    // the panel mover, into the world the driver runs in, so its panel gets a Move
+    // button; without it the panel simply stays in its corner
+    try {
+      await chrome.scripting.executeScript({ target: { tabId }, files: ["src/lib/panel-move.js"] });
+    } catch { /* the driver's own injection reports a tab that's gone */ }
     // the driver ends on its own within its 15-minute budget; a tab that's frozen or
     // discarded never answers, so the page stops waiting a little after that. A late
     // answer is ignored, and the next run's token stops the old driver
