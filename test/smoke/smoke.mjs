@@ -1545,7 +1545,7 @@ async function scenarios(cdp, downloads) {
       "the Messenger export tab to finish saving",
       30000,
     ).catch(soft((e) => e.message));
-    check(typeof end === "string" && end.includes("2 messages") && end.includes("1 photo and"), `messenger: the export tab reports the saved counts (${end})`);
+    check(typeof end === "string" && end.includes("2 messages, 1 photo and 0 videos saved, 2 media items seen but not captured"), `messenger: the export tab reports the saved counts (${end})`);
 
     const done = await waitFor(
       () => extEval(`chrome.downloads.search({ filenameRegex: "messenger-smoke-123\\\\.zip$", state: "complete" }).then((d) => d.length)`).then((n) => n >= 1 && n),
@@ -1629,7 +1629,7 @@ async function scenarios(cdp, downloads) {
       30000,
     ).catch(soft((e) => e.message));
     check(
-      typeof end === "string" && end.includes("12 messages") && end.includes("1 photo and 1 video saved"),
+      typeof end === "string" && end.includes("12 messages, 1 photo and 1 video saved, 0 media items seen"),
       `messenger-collector: export tab saved 12 messages, 1 photo, and 1 video (${end})`,
     );
 

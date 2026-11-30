@@ -317,7 +317,8 @@
     }
     return { texts, quotes };
   }
-  // "1 photo", "3 photos": a count with its noun in the right number (TASK-63)
+  // "1 photo", "3 photos": a numeric count with its noun in the right number (TASK-63).
+  // The plural is the noun plus "s"; pass `many` for any other ("child", "children").
   function plural(n, one, many = `${one}s`) {
     return `${n} ${n === 1 ? one : many}`;
   }

@@ -6,7 +6,7 @@ title: >-
 status: Done
 assignee: []
 created_date: '2026-11-29T06:45:00Z'
-updated_date: '2026-11-30T08:22:00Z'
+updated_date: '2026-11-30T08:29:00Z'
 labels:
   - messenger
   - bug
@@ -24,5 +24,5 @@ Seen 11-29 on an old e2ee-migrated 1:1 save (6,531 messages): 3 distinct sender_
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Already shipped in 0.19.4 (#246, filed there as TASK-60): admin notices (no time, no sender name, or the {cta, message} layout) no longer count toward isGroup. Checked 11-30 against the two 6,531-message saves made after it: the third id is '0' on the single e2ee cutover notice row, and both saves carry group_warning: false.
+Duplicate of TASK-60. Already shipped in 0.19.4 (#246, filed there as TASK-60): admin notices (no time, no sender name, or the {cta, message} layout) no longer count toward isGroup. Checked 11-30 against the two 6,531-message saves made after it: the third id is '0' on the single e2ee cutover notice row, and both saves carry group_warning: false.
 <!-- SECTION:NOTES:END -->
