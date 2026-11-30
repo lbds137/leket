@@ -140,6 +140,24 @@ test("small parts: the chat id, the gutted test, the row filter", () => {
   assert.match(chat, /^# Two lines\n[^]*\nGem: My Gem\nFull export: \[x y\.md\]\(x%0Dy\.md\) [^]*\nhi\nthere\n/);
   assert.equal(crlf.files.find((f) => f.kind === "canvas").text, "one\ntwo\nthree\n");
   for (const f of crlf.files) assert.doesNotMatch(f.text, /\r/, f.name);
+  // an attachment's or Gem's name shows as written: its Markdown escaped, and a block
+  // marker at the start of a quoted line too; Takeout's own "-  name" bullet stays a list
+  // item, escaped after its marker, unless the spaces after it would make a code block
+  const marked = plan(collect([{ rows: [{ header: "Gemini Apps", title: "Prompted hi", time: "2025-01-01T00:00:00Z",
+    details: [{ url: "https://gemini.google.com/app/abc" }],
+    subtitles: [{ name: "# *G* [a](b) <i> `x` was used in this chat" }, { name: "-  *f* [1].png", url: "f.png" },
+      { name: "> 1. q" }, { name: "2) z" }, { name: "-      code" }, { name: "- # h" }] }] }])).files.find((f) => f.id === "abc").text;
+  assert.ok(marked.includes(String.raw`
+Gem: # \*G\* \[a\](b) \<i\> \`x\`
+`), marked);
+  assert.ok(marked.includes(String.raw`
+> \# \*G\* \[a\](b) \<i\> \`x\` was used in this chat
+> -  \*f\* \[1\].png (saved as ${"`f.png`"})
+> \> 1. q
+> 2\) z
+> \-      code
+> - \# h
+`), marked);
   // a chat sent by --folders into the canvas folder never takes a canvas's file name
   const at = "2025-01-01T01:00:00Z";
   const rows = [

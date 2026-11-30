@@ -27,7 +27,7 @@
 // when a later run adds an earlier one of the same name. A linked conversation with no prompt
 // in Takeout moves from other-activity.md to a chat file once a site copy gives it one.
 // Pure: no file access. bin/leket.js reads the exports and writes what plan() returns.
-import { codeSpan, decode, escapeHeading, escapeText, htmlToMarkdown } from "../lib/html-md.js";
+import { codeSpan, decode, escapeHeading, escapeText, htmlToMarkdown, oneLineText } from "../lib/html-md.js";
 import { safeTitle, stamp } from "./common.js";
 
 const CONV = /^https?:\/\/gemini\.google\.com\/app\/([0-9a-f]+)/;
@@ -193,10 +193,24 @@ export function fileNames(names) {
   return m;
 }
 
-// a line break in a one-line field (a title, an attachment's or Gem's name, a full
-// export's file name) would end the line it sits on: any run of \r and \n reads as one
-// space
+// a line break in a one-line field (a chat's title, an attachment's or Gem's name) would
+// end the line it sits on: any run of \r and \n reads as one space (a row's title and a
+// full export's file name go through oneLineText, which does the same and escapes them)
 const oneLine = (s) => s.replace(/[\r\n]+/g, " ");
+
+// what Takeout says about an attachment, escaped to show as written at the start of a
+// blockquote line: a first character that would start a block (# heading, > quote, = or -
+// setext underline or rule, + list, "1." or "1)" list) is escaped too. Takeout's own
+// "-  name" bullet stays a list item, its name escaped the same way; five or more spaces
+// after the - would make the name an indented code block, so that form is escaped whole.
+const blockText = (s) => {
+  const t = escapeText(s);
+  return /^[#>+=-]/.test(t) ? `\\${t}` : t.replace(/^(\d+)([.)])/, "$1\\$2");
+};
+const quoteText = (s) => {
+  const bullet = /^- {1,4}(?=\S)/.exec(s)?.[0];
+  return bullet ? bullet + blockText(s.slice(bullet.length)) : blockText(s);
+};
 
 // blockquote lines for what Takeout says about attachments and images; files (fileNames)
 // gives a stored file's real name, shown with the stored one beside it (codeSpan keeps
@@ -210,7 +224,7 @@ function fileLines(e, files) {
   for (const s of list(e.subtitles)) {
     const name = str(s?.name);
     if (name.includes("\n")) continue; // a Canvas document: written to canvases/
-    let text = oneLine(name.trim());
+    let text = quoteText(oneLine(name.trim()));
     const url = str(s?.url);
     // a link that can't be a <…> autolink (a space, control character, < or > in it) is
     // shown as code instead: joining it across a break could point somewhere else
@@ -268,7 +282,7 @@ function renderRow(e, { md, user, assistant, turnLike, timeZone, canvas, inChat,
   else if (e.title.startsWith(PROMPTED)) out.push(`### ${user} · ${t}`, own(e.title.slice(PROMPTED.length)));
   else if (e.title.startsWith(ADDED)) out.push(`### ${user} · ${t}`, "*(chat added from a shared link)*", "", own(e.title.slice(ADDED.length)));
   else {
-    out.push(`*${escapeText(oneLine(e.title.trim()))} · ${t}*`);
+    out.push(`*${oneLineText(e.title.trim())} · ${t}*`);
     const cid = convId(e);
     if (cid && !inChat) out.push(`https://gemini.google.com/app/${cid}`);
     if (canvasDoc(e)) out.push(`Document: ${canvas(e)}`);
@@ -381,12 +395,12 @@ export function plan({ rows, other: otherProducts = 0, siteTurns: siteAdded = 0 
     const head = [`# ${escapeHeading(oneLine(Object.hasOwn(titles, cid) ? titles[cid] : slug(first)))}`, "",
       `Conversation: https://gemini.google.com/app/${cid}`,
       `First: ${stamp(secs(es[0]), timeZone)}`, `Last: ${stamp(secs(es[es.length - 1]), timeZone)}`, `Prompts: ${n}`];
-    if (gems.length) head.push(`Gem: ${gems.join(", ")}`);
+    if (gems.length) head.push(`Gem: ${gems.map(escapeText).join(", ")}`);
     const fromSite = es.filter((e) => e.site).length;
     if (fromSite) head.push(`Read from gemini.google.com: ${fromSite} ${fromSite === 1 ? "turn" : "turns"} Takeout left out${onlySite ? " (Takeout has none of this chat)" : ""}`);
     const hasFull = Object.hasOwn(full, cid);
     if (hasFull) {
-      head.push(`Full export: [${escapeText(oneLine(full[cid]))}](${pathTo(folder, full[cid])}) (made with the AI Chat Exporter plug-in; ` +
+      head.push(`Full export: [${oneLineText(full[cid])}](${pathTo(folder, full[cid])}) (made with the AI Chat Exporter plug-in; ` +
         "has the reply text Takeout removed, and Gemini's thinking steps)");
       fullLinked++;
     }
