@@ -184,9 +184,9 @@ test("heading escapes the break-class in WhatsApp titles", () => {
 });
 
 test("#259 low: one notice appears, two appear", () => {
-  const one = parse("1.2.2025, 10:00 - Pat: hi\n1.2.2025, 10:01 - Subject changed\n");
-  assert.equal(one.notices, 1);
-  assert.match(render(one, { title: "T" }), / 1 of WhatsApp's own notices appears as \[WhatsApp, time: notice\]\./);
-  const two = parse("1.2.2025, 10:00 - Pat: hi\n1.2.2025, 10:01 - Subject changed\n1.2.2025, 10:02 - Icon changed\n");
-  assert.match(render(two, { title: "T" }), / 2 of WhatsApp's own notices appear as /);
+  const oneNotice = parse("1.2.2025, 10:00 - Pat: hi\n1.2.2025, 10:01 - Subject changed\n");
+  assert.equal(oneNotice.notices, 1);
+  assert.match(render(oneNotice, { title: "T" }), / 1 of WhatsApp's own notices appears as \[WhatsApp, time: notice\]\./);
+  const twoNotices = parse("1.2.2025, 10:00 - Pat: hi\n1.2.2025, 10:01 - Subject changed\n1.2.2025, 10:02 - Icon changed\n");
+  assert.match(render(twoNotices, { title: "T" }), / 2 of WhatsApp's own notices appear as /);
 });

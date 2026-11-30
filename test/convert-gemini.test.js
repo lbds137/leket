@@ -345,8 +345,10 @@ test("turn-like lines: ~~~ fences, a longer closing fence, a fence left open", (
   // only spaces and tabs may follow a closing fence: a no-break space keeps it open (CommonMark)
   const nbsp = String.fromCharCode(0xa0);
   assert.equal(escapeTurns(`\`\`\`\n### User · in\n\`\`\`${nbsp}\n### User · out`, re), `\`\`\`\n\\### User · in\n\`\`\`${nbsp}\n\\### User · out`);
-  // CRLF text: "```\r" still closes, so the code in it keeps its text
-  assert.equal(escapeTurns("```\r\n### User · in\r\n```\r\n### User · out\r", re), "```\r\n### User · in\r\n```\r\n\\### User · out\r");
+  // CRLF text: "```\r\n" still closes, so the code in it keeps its text; every line ending
+  // (\r\n, a lone \r) comes out as \n
+  assert.equal(escapeTurns("```\r\n### User · in\r\n```\r\n### User · out\r\nend", re), "```\n### User · in\n```\n\\### User · out\nend");
+  assert.equal(escapeTurns("a\rb\r\nc\nd", re), "a\nb\nc\nd");
 });
 
 test("site-named chats sharing a name: the one whose first turn is earlier takes the plain name", () => {
