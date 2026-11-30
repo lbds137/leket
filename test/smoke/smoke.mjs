@@ -1644,8 +1644,9 @@ async function scenarios(cdp, downloads) {
     check(storedCorner === "top-left", `messenger-collector: the corner is stored (${storedCorner})`);
 
     await evalIn(thread.sessionId, `[...document.querySelectorAll("#leket-messenger-panel button")].find((b) => b.textContent === "Start").click(), true`);
+    // the status is the last visible line: the Close ask's screen-reader region (role status) is apart
     const swept = await waitFor(
-      () => evalIn(thread.sessionId, `(() => { const divs = [...document.querySelectorAll("#leket-messenger-panel > div")]; const s = divs.at(-1)?.textContent || ""; return s.startsWith("Done: 12 messages from the start of the conversation. Press Save.") && s; })()`),
+      () => evalIn(thread.sessionId, `(() => { const divs = [...document.querySelectorAll("#leket-messenger-panel > div:not([role])")]; const s = divs.at(-1)?.textContent || ""; return s.startsWith("Done: 12 messages from the start of the conversation. Press Save.") && s; })()`),
       "the collector sweep to finish all 12 messages",
       30000,
     ).catch(soft((e) => e.message));
