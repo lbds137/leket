@@ -397,10 +397,10 @@ test("the etsy command is wired in the popup", () => {
   assert.equal(typeof COMMANDS.etsy.messages, "function");
 });
 
-test("the manifest carries the etsy host permission, and no storage permission now that nothing stores a config", () => {
+// the storage permission is pinned to its one user in panel-move.test.js
+test("the manifest carries the etsy host permission", () => {
   const manifest = JSON.parse(readFileSync(new URL("../manifest.json", import.meta.url), "utf8"));
   assert.ok(manifest.host_permissions.includes("https://www.etsy.com/*"));
-  assert.ok(!manifest.permissions.includes("storage"), manifest.permissions.join(", "));
 });
 
 test("the manifest grants the bare etsy.com host the registry already matches", () => {

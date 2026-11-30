@@ -18,12 +18,14 @@ const flag = async (tabId, text, title) => {
 // What each worker command injects, in order. The bridge goes first: the collector looks
 // for its mark when Save is pressed. The collector runs in the page's own world: the
 // message objects live on the site's React elements, which a content script's isolated
-// world can't see.
+// world can't see. The panel mover goes last, in the isolated world (it keeps the panel's
+// corner in the extension's own storage), and finds the panel the collector just built by its id.
 const LAUNCH = {
   discord: {
     save: [
       { files: ["src/modules/discord/bridge.js"] },
       { files: ["src/modules/discord/collector.js"], world: "MAIN" },
+      { files: ["src/lib/panel-move.js"] },
     ],
   },
   messenger: {
@@ -31,6 +33,7 @@ const LAUNCH = {
       { files: ["src/modules/messenger/bridge.js"] },
       { files: ["src/modules/messenger/read.js"], world: "MAIN" },
       { files: ["src/modules/messenger/collector.js"], world: "MAIN" },
+      { files: ["src/lib/panel-move.js"] },
     ],
   },
 };

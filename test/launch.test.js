@@ -59,10 +59,12 @@ test("a launch on a conversation tab injects bridge then collector and answers o
     { id: "test-extension-id" }, // an extension page: no sender.tab
   );
   assert.deepEqual(reply, { ok: true });
-  assert.equal(calls.scripts.length, 2, "bridge and collector both injected");
+  assert.equal(calls.scripts.length, 3, "bridge, collector and panel mover all injected");
   assert.deepEqual(calls.scripts[0], { target: { tabId: 5 }, files: ["src/modules/discord/bridge.js"] },
     "the bridge, in the isolated world");
   assert.deepEqual(calls.scripts[1], { target: { tabId: 5 }, files: ["src/modules/discord/collector.js"], world: "MAIN" });
+  assert.deepEqual(calls.scripts[2], { target: { tabId: 5 }, files: ["src/lib/panel-move.js"] },
+    "the panel mover, after the collector built its panel, in the isolated world");
   for (const s of calls.scripts) assert.ok(shipped(s.files[0]), `${s.files[0]} is not in the extension`);
   // the toolbar flag lands whatever the popup did: cleared on success (flag() calls
   // setBadgeText then setTitle, so the pair comes in that order)
@@ -169,6 +171,7 @@ test("a Messenger launch injects its bridge, then read.js and the collector in t
     ["src/modules/messenger/bridge.js", "ISOLATED"],
     ["src/modules/messenger/read.js", "MAIN"],
     ["src/modules/messenger/collector.js", "MAIN"],
+    ["src/lib/panel-move.js", "ISOLATED"],
   ]);
   for (const s of calls.scripts) assert.ok(shipped(s.files[0]), s.files[0]);
 });

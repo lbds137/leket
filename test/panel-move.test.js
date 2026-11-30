@@ -1,0 +1,225 @@
+// src/lib/panel-move.js against a small fake DOM: the Move button, its click, arrow keys,
+// the stored corner per panel, a drag that settles on the nearest corner, and the
+// manifest's storage permission tracking the one user of chrome.storage.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
+import vm from "node:vm";
+
+const SOURCE = readFileSync(new URL("../src/lib/panel-move.js", import.meta.url), "utf8");
+
+class El {
+  constructor(tag) {
+    this.tagName = tag.toUpperCase();
+    this.style = {};
+    this.dataset = {};
+    this.attrs = {};
+    this.children = [];
+    this.listeners = {};
+    this.parent = null;
+    this.textContent = "";
+    this.rect = { left: 0, top: 0, width: 200, height: 100 };
+  }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return this.attrs[k] ?? null; }
+  hasAttribute(k) { return k in this.attrs; }
+  addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
+  fire(type, init = {}) {
+    const e = { type, defaultPrevented: false, currentTarget: this, button: 0, pointerId: 1,
+      preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, ...init };
+    for (const fn of this.listeners[type] || []) fn(e);
+    return e;
+  }
+  appendChild(c) { c.parent = this; this.children.push(c); return c; }
+  insertBefore(c, ref) { c.parent = this; const i = this.children.indexOf(ref); this.children.splice(i < 0 ? 0 : i, 0, c); return c; }
+  get firstChild() { return this.children[0] || null; }
+  querySelector(sel) {
+    if (sel !== "[data-leket-move]") throw new Error(`fake DOM: unexpected selector ${sel}`);
+    return this.children.find((c) => "leketMove" in c.dataset) || null;
+  }
+  get isConnected() { return true; }
+  get offsetWidth() { return this.rect.width; }
+  get offsetHeight() { return this.rect.height; }
+  // the panel's box follows its inline left/top during a drag
+  getBoundingClientRect() {
+    const left = parseFloat(this.style.left), top = parseFloat(this.style.top);
+    return { ...this.rect, left: Number.isNaN(left) ? this.rect.left : left, top: Number.isNaN(top) ? this.rect.top : top };
+  }
+  setPointerCapture() {}
+  releasePointerCapture() {}
+}
+
+// loads the mover into a fresh world holding `panels` (by id) and a chrome.storage.local
+// that starts as `stored`; resolves once a stored corner has been read back
+async function load({ panels = {}, stored = {}, noChrome = false } = {}) {
+  const writes = [];
+  const local = {
+    get: async (key) => (key in stored ? { [key]: stored[key] } : {}),
+    set: async (obj) => { writes.push(obj); Object.assign(stored, obj); },
+  };
+  // the document holds the Escape listener a drag adds while it lasts
+  const document = new El("html");
+  document.createElement = (tag) => new El(tag);
+  document.getElementById = (id) => panels[id] || null;
+  document.removeEventListener = (type, fn) => {
+    document.listeners[type] = (document.listeners[type] || []).filter((f) => f !== fn);
+  };
+  const ctx = { document, innerWidth: 1000, innerHeight: 800, ...(noChrome ? {} : { chrome: { storage: { local } } }) };
+  ctx.globalThis = ctx;
+  vm.runInNewContext(SOURCE, ctx);
+  await new Promise((r) => setImmediate(r));
+  return { api: ctx.LeketPanelMove, writes, stored, document };
+}
+
+const panelWithHeading = (id = "leket-messenger-panel") => {
+  const panel = new El("div");
+  panel.id = id;
+  const heading = new El("div");
+  heading.textContent = "Leket: Ada";
+  panel.appendChild(heading);
+  return { panel, heading };
+};
+const grip = (panel) => panel.querySelector("[data-leket-move]");
+const corner = (panel) => [panel.style.top, panel.style.right, panel.style.bottom, panel.style.left].join(" ");
+
+test("the corner arithmetic: nearest by the panel's centre, next clockwise, arrows keep the other axis", async () => {
+  const { api } = await load();
+  assert.equal(api.nearest({ left: 10, top: 10, width: 100, height: 50 }, 1000, 800), "top-left");
+  assert.equal(api.nearest({ left: 900, top: 700, width: 100, height: 50 }, 1000, 800), "bottom-right");
+  // the vm's arrays are another realm's: compared as plain lists
+  assert.deepEqual([...api.CORNERS].map(api.next), ["bottom-right", "bottom-left", "top-left", "top-right"]);
+  assert.equal(api.toward("bottom-right", "ArrowLeft"), "bottom-left");
+  assert.equal(api.toward("bottom-right", "ArrowUp"), "top-right");
+  assert.equal(api.toward("top-left", "Tab"), null);
+});
+
+test("a panel already on the page gets one Move button, first, named with its corner, at least 24px", async () => {
+  const { panel, heading } = panelWithHeading();
+  await load({ panels: { "leket-messenger-panel": panel } });
+  const g = grip(panel);
+  assert.ok(g, "no Move button");
+  assert.equal(panel.children[0], g);
+  assert.equal(g.textContent, "Move");
+  assert.equal(g.getAttribute("aria-label"), "Move panel, now top right");
+  assert.match(g.style.cssText, /min-width:24px/);
+  assert.match(g.style.cssText, /min-height:24px/);
+  assert.equal(corner(panel), "64px 12px auto auto");
+  assert.equal(heading.style.cursor, "grab", "the heading is a drag handle");
+  // a second launch re-runs the mover; the panel keeps its one button
+  await load({ panels: { "leket-messenger-panel": panel } });
+  assert.equal(panel.children.filter((c) => "leketMove" in c.dataset).length, 1);
+});
+
+test("a click on Move goes to the next corner clockwise and stores it for that panel", async () => {
+  const { panel } = panelWithHeading();
+  const { writes } = await load({ panels: { "leket-messenger-panel": panel } });
+  grip(panel).fire("click");
+  assert.equal(corner(panel), "auto 12px 12px auto");
+  assert.equal(grip(panel).getAttribute("aria-label"), "Move panel, now bottom right");
+  assert.equal(JSON.stringify(writes), JSON.stringify([{ "panelCorner:leket-messenger-panel": "bottom-right" }]));
+});
+
+test("arrow keys on Move pick the corner that way, without scrolling the page", async () => {
+  const { panel } = panelWithHeading("leket-panel");
+  const { stored } = await load({ panels: { "leket-panel": panel } });
+  const e = grip(panel).fire("keydown", { key: "ArrowLeft" });
+  assert.ok(e.defaultPrevented);
+  assert.equal(corner(panel), "64px auto auto 12px");
+  grip(panel).fire("keydown", { key: "ArrowDown" });
+  assert.equal(corner(panel), "auto auto 12px 12px");
+  assert.equal(stored["panelCorner:leket-panel"], "bottom-left");
+  // a key that names no corner is left to the page
+  assert.equal(grip(panel).fire("keydown", { key: "Tab" }).defaultPrevented, false);
+});
+
+test("the stored corner is where the panel opens; a bad stored value falls back to top right", async () => {
+  const a = panelWithHeading();
+  await load({ panels: { "leket-messenger-panel": a.panel }, stored: { "panelCorner:leket-messenger-panel": "bottom-left" } });
+  assert.equal(corner(a.panel), "auto auto 12px 12px");
+  const b = panelWithHeading();
+  await load({ panels: { "leket-messenger-panel": b.panel }, stored: { "panelCorner:leket-messenger-panel": "middle" } });
+  assert.equal(corner(b.panel), "64px 12px auto auto");
+});
+
+test("each panel keeps its own corner", async () => {
+  const d = panelWithHeading("leket-panel");
+  const m = panelWithHeading("leket-messenger-panel");
+  await load({ panels: { "leket-panel": d.panel, "leket-messenger-panel": m.panel },
+    stored: { "panelCorner:leket-panel": "top-left" } });
+  assert.equal(corner(d.panel), "64px auto auto 12px");
+  assert.equal(corner(m.panel), "64px 12px auto auto");
+});
+
+test("a drag by the heading settles on the nearest corner; a drag on Move is not also a click", async () => {
+  const { panel, heading } = panelWithHeading();
+  panel.rect = { left: 788, top: 64, width: 200, height: 100 };
+  await load({ panels: { "leket-messenger-panel": panel } });
+  heading.fire("pointerdown", { clientX: 800, clientY: 70 });
+  heading.fire("pointermove", { clientX: 100, clientY: 600 });
+  // mid-drag the panel follows the pointer, clamped to the viewport
+  assert.equal(panel.style.left, "88px");
+  assert.equal(panel.style.top, "594px");
+  heading.fire("pointerup", { clientX: 100, clientY: 600 });
+  assert.equal(corner(panel), "auto auto 12px 12px");
+
+  const g = grip(panel);
+  panel.rect = { left: 12, top: 688, width: 200, height: 100 };
+  g.fire("pointerdown", { clientX: 20, clientY: 690 });
+  g.fire("pointermove", { clientX: 900, clientY: 690 });
+  g.fire("pointerup", { clientX: 900, clientY: 690 });
+  g.fire("click");
+  assert.equal(corner(panel), "auto 12px 12px auto", "the drag's own click moved it on again");
+});
+
+test("a press that barely moves is a click, and Escape mid-drag puts the panel back", async () => {
+  const { panel, heading } = panelWithHeading();
+  panel.rect = { left: 788, top: 64, width: 200, height: 100 };
+  const { document, writes } = await load({ panels: { "leket-messenger-panel": panel } });
+  heading.fire("pointerdown", { clientX: 800, clientY: 70 });
+  heading.fire("pointermove", { clientX: 802, clientY: 71 });
+  heading.fire("pointerup", { clientX: 802, clientY: 71 });
+  assert.equal(corner(panel), "64px 12px auto auto");
+  assert.equal((document.listeners.keydown || []).length, 0, "the Escape listener outlived its press");
+  heading.fire("pointerdown", { clientX: 800, clientY: 70 });
+  heading.fire("pointermove", { clientX: 100, clientY: 600 });
+  const esc = document.fire("keydown", { key: "Escape" });
+  assert.ok(esc.defaultPrevented);
+  assert.equal(corner(panel), "64px 12px auto auto");
+  assert.equal((document.listeners.keydown || []).length, 0);
+  // the pointer's later moves and release do nothing more
+  heading.fire("pointermove", { clientX: 100, clientY: 600 });
+  heading.fire("pointerup", { clientX: 100, clientY: 600 });
+  assert.equal(corner(panel), "64px 12px auto auto");
+  assert.deepEqual(writes, []);
+});
+
+test("a panel whose only <div> is a live region (YouTube's) has no heading handle, and no chrome.storage is no error", async () => {
+  const panel = new El("div");
+  panel.id = "leket-youtube-panel";
+  const log = new El("div");
+  log.setAttribute("role", "status");
+  panel.appendChild(log);
+  const { api } = await load({ noChrome: true });
+  api.attach(panel);
+  assert.ok(grip(panel));
+  assert.equal(log.style.cursor, undefined);
+  grip(panel).fire("click");
+  assert.equal(corner(panel), "auto 12px 12px auto");
+});
+
+test("the manifest asks for storage exactly when src/ uses chrome.storage", () => {
+  const manifest = JSON.parse(readFileSync(new URL("../manifest.json", import.meta.url), "utf8"));
+  const root = new URL("../src/", import.meta.url).pathname;
+  const users = [];
+  const walk = (dir) => {
+    for (const name of readdirSync(dir)) {
+      const p = join(dir, name);
+      if (statSync(p).isDirectory()) walk(p);
+      else if (/\.(m?js|html)$/.test(name) && readFileSync(p, "utf8").includes("chrome.storage")) users.push(p.slice(root.length));
+    }
+  };
+  walk(root);
+  assert.deepEqual(users, ["lib/panel-move.js"]);
+  assert.ok(manifest.permissions.includes("storage"), manifest.permissions.join(", "));
+});

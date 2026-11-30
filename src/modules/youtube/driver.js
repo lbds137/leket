@@ -52,15 +52,16 @@ export async function driveYouTube(opts) {
   // the overlay, one line per phase; a re-run replaces its lines. White on #1e1f22
   // reads on YouTube's dark and light themes alike
   let panel = document.getElementById("leket-youtube-panel");
+  // the phase lines live in their own live region, so the panel's Move button
+  // (src/lib/panel-move.js) is neither announced as a phase nor wiped by a re-run
+  let log = panel && panel.querySelector('[role="status"]');
   if (!panel) {
     panel = document.createElement("div");
     panel.id = "leket-youtube-panel";
-    // clicks pass through it (it sits over YouTube's own top-right controls), and a
-    // screen reader hears each phase
-    panel.setAttribute("role", "status");
-    panel.setAttribute("aria-live", "polite");
     // its words are English: left to right even on a page an RTL locale mirrors
     panel.dir = "ltr";
+    // clicks pass through it (it sits over YouTube's own top-right controls); only its
+    // Move button takes them
     panel.style.cssText = "position:fixed;top:64px;right:12px;z-index:2147483647;"
       + "box-sizing:border-box;max-width:min(360px,calc(100vw - 24px));overflow-wrap:anywhere;color-scheme:dark;"
       + "padding:8px 12px;border-radius:8px;background:#1e1f22;color:#fff;pointer-events:none;"
@@ -69,10 +70,19 @@ export async function driveYouTube(opts) {
     document.documentElement.appendChild(panel);
   } else {
     // an earlier run's panel, possibly mid-fade: this run owns it now
-    panel.replaceChildren();
+    if (log) log.replaceChildren();
     panel.style.transition = "";
     panel.style.opacity = "";
   }
+  if (!log) {
+    log = document.createElement("div");
+    // a screen reader hears each phase
+    log.setAttribute("role", "status");
+    log.setAttribute("aria-live", "polite");
+    panel.appendChild(log);
+  }
+  // the Move button; page.js injects the mover into this world before the driver runs
+  globalThis.LeketPanelMove?.attach(panel);
   // this run's token: a newer run ("Save again") overwrites it, and from then on the tab
   // and its panel are that run's. The token lives in the extension's isolated world,
   // which every injection into this page shares
@@ -83,7 +93,7 @@ export async function driveYouTube(opts) {
   const say = (text) => {
     const p = document.createElement("div");
     p.textContent = text;
-    if (owned()) panel.appendChild(p);
+    if (owned()) log.appendChild(p);
     return p;
   };
 

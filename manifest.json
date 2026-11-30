@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Leket",
-  "version": "0.19.11",
+  "version": "0.20.0",
   "minimum_chrome_version": "109",
   "description": "Save Discord and Messenger conversations with their attachments, Etsy conversations, Reddit posts, claude.ai sessions, Replika chats and YouTube transcripts and comments as files you keep.",
   "action": {
@@ -11,7 +11,7 @@
   },
   "icons": { "16": "icons/icon16.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },
   "background": { "service_worker": "src/background.js", "type": "module" },
-  "permissions": ["scripting", "downloads", "offscreen"],
+  "permissions": ["scripting", "downloads", "offscreen", "storage"],
   "host_permissions": [
     "https://discord.com/*",
     "https://cdn.discordapp.com/*",
