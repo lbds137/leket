@@ -294,6 +294,16 @@ test("attachment sizes are kept, the newest edge is in the export, and the panel
   assert.equal(d.reached_until, d.messages[d.messages.length - 1].datetime);
 });
 
+test("the date fields carry their name and format in a visible label, not only the placeholder", async () => {
+  const page = await runPage("dm", [], { START_AT: "2021-01-04" });
+  assert.deepEqual(page.fieldLabels, [
+    { words: "start at (YYYY-MM-DD, optional)", name: "start-at", placeholder: "YYYY-MM-DD" },
+    { words: "stop at (YYYY-MM-DD, optional)", name: "stop-at", placeholder: "YYYY-MM-DD" },
+  ]);
+  // the labelled start field is the one the save reads
+  assert.equal(page.export.start_at, "2021-01-04");
+});
+
 test("start at records a chunk's newest edge and calls the overlap harmless", async () => {
   const page = await runPage("dm", [], { START_AT: "2021-01-04" });
   const d = page.export;

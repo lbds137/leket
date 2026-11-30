@@ -447,7 +447,7 @@ const mutated = () => { observed.forEach((cb) => cb([])); return new Promise((r)
     await mutated();
   }
   if (process.env.START_AT) {
-    const box = created.find((e) => e.tag === "input" && e.placeholder.startsWith("start at"));
+    const box = created.find((e) => e.tag === "input" && e.name === "start-at");
     if (box) box.value = process.env.START_AT;
   }
   // the status line, read before Save overwrites it
@@ -459,5 +459,13 @@ const mutated = () => { observed.forEach((cb) => cb([])); return new Promise((r)
     ? { file: link.download, export: JSON.parse(saved) }
     : { file: posted.data.file, export: JSON.parse(posted.data.json) };
   if (posted) out.posted = { ...posted.data, json: undefined, origin: posted.origin };
-  process.stdout.write(JSON.stringify({ ...out, status: status.textContent, panel, downloaded: !!link }));
+  // each label wrapping a text input: its visible words, and the input's name and placeholder
+  const fieldLabels = created
+    .filter((e) => e.tag === "label" && e.children.some((c) => c.tag === "input" && c.type !== "checkbox"))
+    .map((l) => {
+      const input = l.children.find((c) => c.tag === "input");
+      const words = l.children.filter((c) => !c.tag).map((c) => c.textContent).join("");
+      return { words, name: input.name, placeholder: input.placeholder };
+    });
+  process.stdout.write(JSON.stringify({ ...out, status: status.textContent, panel, downloaded: !!link, fieldLabels }));
 })();
