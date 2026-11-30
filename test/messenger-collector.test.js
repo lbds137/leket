@@ -97,6 +97,7 @@ const WARM = [
   ["cdn-full"],
   ["e2ee-cipher"],
   ["e2ee-cipher-noack"],
+  ["e2ee-cipher-weakref-cleared"],
   ["e2ee-cipher", ["Messenger | Facebook"]],
   ["e2ee-cipher-admin-timed"],
   ["e2ee-cipher-admin-hostless"],
@@ -705,6 +706,9 @@ test("36. e2ee ciphertext: texts and quotes come from the row's text component, 
   assert.equal(msgOf("msg-019").text, "synthetic admin notice");
   assert.equal(page.textWalks["msg-017"], 1);
   assert.equal(page.textWalks["msg-019"], 1);
+  // once its text is read, a confirmed admin notice (no time or name will ever come) is
+  // complete: not read again on later visits
+  assert.equal(page.fiberReads["msg-019"], 1);
   // a host with two bodies is no reading (no guess by walk order); a direct text component
   // beats a host body met earlier; a quoted preview of another message inside a host is
   // never its body
@@ -735,6 +739,14 @@ test("36. e2ee ciphertext: texts and quotes come from the row's text component, 
   assert.match(page.statusAfterSave, / 7 texts and 1 quoted message were still encrypted/);
 });
 
+test("36d. a walk backoff whose held fiber was collected walks the row again instead of skipping it", async () => {
+  const page = await runPage("e2ee-cipher-weakref-cleared");
+  // msg-008 has no text component: 2 walks over its mount with the backoff (test 36), one
+  // per visit when the mount can't be shown to be the same
+  assert.equal(page.textWalks["msg-008"], 6);
+  assert.equal(page.export.messages.find((m) => m.id === "msg-002").text, "synthetic message 2");
+});
+
 test("36b. the fallback download's status counts the texts that stayed encrypted", async () => {
   const page = await runPage("e2ee-cipher-noack");
   assert.equal(page.downloaded, true);
@@ -752,6 +764,8 @@ test("36c. an admin notice with a sender id of its own does not make a 1:1 a gro
     assert.equal(notice.time === null, scenario !== "e2ee-cipher-admin-timed", scenario);
     assert.equal(page.export.group_warning, false, scenario);
     assert.ok(!page.statusAfterSweep.includes(GROUP), scenario);
+    // the shape alone (no layout seen) may be a person's row still loading: read again
+    if (scenario === "e2ee-cipher-admin-hostless") assert.ok(page.fiberReads["msg-019"] >= 2, scenario);
   }
   // nor is the notice taken for the other person when a generic tab title is named from them
   const named = await runPage("e2ee-cipher", ["Messenger | Facebook"]);
@@ -801,7 +815,8 @@ test("38. Facebook CDN media (TASK-61): https photos and videos on *.fbcdn.net a
   ]);
   assert.equal(page.fiberReads["msg-047"], 1, "never-fetchable sources settle the row after one read");
   assert.deepEqual(why("msg-048"), ["fetch failed: HTTP 403"]);
-  assert.ok(page.fiberReads["msg-048"] >= 2, "an expired link is tried again on a later visit");
+  assert.ok(page.fiberReads["msg-048"] >= 2, "a row whose link expired is visited again (a remount may bring a fresh link)");
+  assert.equal(page.fetchCalls.filter((u) => u.includes("photo_gone.jpg")).length, 1, "the refused link itself is not fetched again");
   assert.deepEqual(why("msg-049"), [
     "fetch failed: not a photo or video (text/html)",
     "fetch failed: redirected off Facebook's CDN",
@@ -860,6 +875,7 @@ test("38d. full-size photos (TASK-62): a CDN photo is saved from its attachment'
   const late = photo("msg-052");
   assert.equal(late.full_size, false);
   assert.equal(late.full_size_missing, "the full-size copy's link had expired");
+  assert.deepEqual([late.width, late.height], [480, 360], "the preview is saved instead");
   assert.ok(!page.fetchCalls.some((u) => u.includes("late.jpg?oe=")), "an expired full-size link is never fetched");
 
   const nested = photo("msg-053");
@@ -872,9 +888,26 @@ test("38d. full-size photos (TASK-62): a CDN photo is saved from its attachment'
   assert.ok(!page.fetchCalls.some((u) => u.includes("fresh.jpg?oe=")), "the expired one is never fetched");
   assert.ok(!page.fetchCalls.some((u) => u.includes("fresh.jpg?stp=")), "nor is the preview");
 
+  // TASK-67: a link that expired a minute ago by this computer's clock may be a fast clock
+  const skew = photo("msg-055");
+  assert.equal(skew.full_size, true, "a link just past its expiry is still read");
+  assert.deepEqual([skew.width, skew.height], [1600, 1200]);
+
+  const stale = photo("msg-056");
+  assert.equal(stale.full_size, false);
+  assert.equal(stale.full_size_missing, "the full-size copy's link had expired", "a neighbour's attachment met after an expired one is not the answer");
+  assert.deepEqual([stale.width, stale.height], [480, 360]);
+
+  const hang = photo("msg-057");
+  assert.equal(hang.full_size, false);
+  assert.equal(hang.full_size_missing, "the full-size copy did not decode in time");
+  assert.deepEqual([hang.width, hang.height], [480, 360]);
+  assert.match(page.statusAfterSweep, /^Done:/, "a stuck decode does not hold the sweep");
+
+  assert.ok(!page.fetchCalls.some((u) => u.includes("theirs.jpg")), "a neighbour's full-size address is never read");
   assert.deepEqual(page.export.media_not_captured, []);
   // the scenario's other rows add data: photos, which have no size variants and are not counted
-  assert.match(page.countsAfterSweep, /photos \d+ \(6 at preview size\)/);
+  assert.match(page.countsAfterSweep, /photos \d+ \(8 at preview size\)/);
   const dataPhotos = page.export.messages.flatMap((m) => m.media).filter((m) => m.kind === "photo" && m.full_size === null);
   assert.ok(dataPhotos.length > 0 && dataPhotos.every((m) => m.full_size_missing === null), "a data: photo has no full-size verdict");
 });
@@ -902,7 +935,8 @@ test("38c. a CDN answer's bytes decide its type: photo bytes labelled text/html 
   assert.deepEqual(why, [
     "fetch failed: not a photo or video (image/jpeg)",
     "fetch failed: not a photo or video (image/jpeg)",
-  ], "an HTML page and a BOM-prefixed JSON answer, both labelled image/jpeg");
+    "fetch failed: not a photo or video (image/jpeg)",
+  ], "an HTML page, a BOM-prefixed JSON answer and a plain-text error, all labelled image/jpeg");
 });
 
 test("39. panel controls (TASK-59): Start is off during a run and Stop when idle, Save is off until a message is collected; Close with unsaved messages asks in place, and closes at once once they are saved", async () => {

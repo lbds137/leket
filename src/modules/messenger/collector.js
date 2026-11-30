@@ -302,8 +302,13 @@
   // times). The key is the full URL: a remount with a fresh signed URL is a new source and is
   // read, and the query can also pick the variant (fbcdn's stp= size), so it is not dropped
   const timedOutSources = new Set();
+  // a source the CDN refused for good (a 4xx other than 408 or 429: an expired or missing
+  // link) answers the same on every visit, so its answer is kept for the save; a remount
+  // with a fresh signed link is a new source and is read
+  const refusedSources = new Map();
   const readCdnBlob = (src) => new Promise((resolve, reject) => {
     if (timedOutSources.has(src)) return reject(new Error("timed out"));
+    if (refusedSources.has(src)) return reject(new Error(refusedSources.get(src)));
     // the abort ends the request and any unread body, so a stalled read does not keep holding
     // one of the browser's few connections to that CDN host after its deadline; the deadline
     // rejects on its own too, so a fetch that ignores the signal still cannot hold the sweep
@@ -315,7 +320,13 @@
     }, CDN_READ_MS);
     (async () => {
       const res = await fetch(src, { credentials: "omit", signal: ctl.signal });
-      if (!res || res.status !== 200) throw new Error(`HTTP ${res ? res.status : "no answer"}`);
+      if (!res || res.status !== 200) {
+        const why = `HTTP ${res ? res.status : "no answer"}`;
+        if (res && res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
+          refusedSources.set(src, why);
+        }
+        throw new Error(why);
+      }
       if (res.url && !isCdnSource(String(res.url))) throw new Error("redirected off Facebook's CDN");
       const blob = await res.blob();
       if (!blob.size) throw new Error("empty answer");
@@ -327,15 +338,20 @@
     );
   });
   // an error page starts with markup or JSON (after any UTF-8 byte-order mark and blank
-  // space), whatever type it is labelled with; a heuristic, not a media validator
+  // space), or is plain ASCII text throughout its first bytes, whatever type it is labelled
+  // with; a heuristic, not a media validator (no photo or video format starts with 64
+  // printable bytes; a non-ASCII plain-text error is not caught)
   const looksLikeText = (head) => {
-    let i = head[0] === 0xef && head[1] === 0xbb && head[2] === 0xbf ? 3 : 0;
-    for (; i < head.length; i++) {
-      const b = head[i];
-      if (b === 0x20 || b === 0x09 || b === 0x0a || b === 0x0d) continue;
-      return b === 0x3c || b === 0x7b || b === 0x5b;
+    const start = head[0] === 0xef && head[1] === 0xbb && head[2] === 0xbf ? 3 : 0;
+    const blank = (b) => b === 0x20 || b === 0x09 || b === 0x0a || b === 0x0d;
+    let i = start;
+    while (i < head.length && blank(head[i])) i++;
+    if (i === head.length) return false;
+    if (head[i] === 0x3c || head[i] === 0x7b || head[i] === 0x5b) return true;
+    for (let j = start; j < head.length; j++) {
+      if (!blank(head[j]) && (head[j] < 0x20 || head[j] > 0x7e)) return false;
     }
-    return false;
+    return !sniffMime(head);
   };
 
   const readMediaSource = async (src) => {
@@ -411,11 +427,14 @@
   };
   // fbcdn signs an expiry into its links: oe= is unix seconds in hex. A full-size link
   // already past it is refused, so no separate read is made of it (a refused read can still
-  // cost the full deadline)
+  // cost the full deadline). The expiry is the server's clock and the check is this
+  // computer's, so only a link past it by a clear margin counts: a clock running a few
+  // minutes fast still tries a valid link rather than call it expired in the export
+  const EXPIRY_MARGIN_MS = 5 * 60 * 1000;
   const linkExpired = (url) => {
     try {
       const oe = new URL(url).searchParams.get("oe");
-      return /^[0-9a-f]{1,12}$/i.test(oe || "") && parseInt(oe, 16) * 1000 <= Date.now();
+      return /^[0-9a-f]{1,12}$/i.test(oe || "") && parseInt(oe, 16) * 1000 + EXPIRY_MARGIN_MS <= Date.now();
     } catch {
       return false;
     }
@@ -429,19 +448,28 @@
       return false;
     }
   };
-  // the kept photo's pixel size, read from its own bytes (null when they don't decode here;
-  // a page always has createImageBitmap, so its absence is a test stub, read the same way)
-  const decodedSize = async (blob) => {
-    if (typeof createImageBitmap !== "function") return null;
-    try {
-      const bm = await createImageBitmap(blob);
-      const dims = [bm.width, bm.height];
-      if (typeof bm.close === "function") bm.close();
-      return dims[0] > 0 && dims[1] > 0 ? dims : null;
-    } catch {
-      return null;
-    }
-  };
+  // the kept photo's pixel size, read from its own bytes → { dims, late }: dims null when
+  // they don't decode here, late when the decode outran its deadline (a stuck decode must
+  // not hold the sweep, as a stuck read must not). A page always has createImageBitmap, so
+  // its absence is a test stub, read as no decode
+  const DECODE_MS = 60 * 1000;
+  const decodedSize = (blob) => new Promise((resolve) => {
+    if (typeof createImageBitmap !== "function") return resolve({ dims: null, late: false });
+    const timer = setTimeout(() => resolve({ dims: null, late: true }), DECODE_MS);
+    Promise.resolve().then(() => createImageBitmap(blob)).then(
+      (bm) => {
+        clearTimeout(timer);
+        const dims = [bm.width, bm.height];
+        // a bitmap that arrives after the deadline is closed too
+        if (typeof bm.close === "function") bm.close();
+        resolve({ dims: dims[0] > 0 && dims[1] > 0 ? dims : null, late: false });
+      },
+      () => {
+        clearTimeout(timer);
+        resolve({ dims: null, late: false });
+      },
+    );
+  });
   // → the photo to keep: the full-size copy when the page names one and it reads, else the
   // preview with why (fullSize null: a data: or blob: photo, which has no size variants)
   // (full size here means the copy the media viewer shows, not a claim about the upload)
@@ -468,8 +496,11 @@
     } catch (err) {
       return preview(false, `the full-size copy failed: ${(err && err.message) || String(err)}`);
     }
-    const dims = await decodedSize(full.blob);
-    // bytes that don't decode can't be shown to be the bigger copy (or a photo at all)
+    const { dims, late } = await decodedSize(full.blob);
+    if (late) return preview(false, "the full-size copy did not decode in time");
+    // bytes that don't decode can't be shown to be the bigger copy (or a photo at all). Not
+    // a codec this browser lacks: the page's own media viewer shows this copy in this same
+    // browser, so a failed decode is bad bytes or memory pressure, and the preview is kept
     if (!dims) return preview(false, "the full-size copy did not decode");
     // smaller on either side loses detail there, so the preview is kept
     if (dims[0] < rowWidth || dims[1] < rowHeight) {
@@ -522,7 +553,11 @@
 
   const isComplete = (entry) => {
     const m = entry.msg;
-    if (m.time === null || m.sender_id === null || typeof m.outgoing !== "boolean" || m.sender === null) return false;
+    // a confirmed admin notice (its { cta, message } layout was seen) has no time or name
+    // to wait for, so once its text is read it is not read again on every visit; a row with
+    // only the notice's shape (no time, no name) may be a person's row still loading, and is
+    const noticeRead = entry.adminNotice && m.text !== null;
+    if (!noticeRead && (m.time === null || m.sender_id === null || typeof m.outgoing !== "boolean" || m.sender === null)) return false;
     // Guard (photo-late): a media row is complete only once at least one item was captured and every seen item is captured
     // Guard (settled row): or once every seen item is accounted for (captured, or not capturable for a reason that a later visit cannot change)
     if (m.kinds.includes("media") && !entry.settled) return false;
@@ -629,7 +664,8 @@
   // → { text, loading, adminNotice }: text is the plain text or null; loading says the text
   // component is there but holds no plain text yet (empty, or still the ciphertext);
   // adminNotice says the row holds an admin notice's same-id layout. A direct text
-  // component anywhere in the row beats a host's body. A host's body is taken only as the
+  // component outside any host beats a host's body; one inside a host's subtree is read as
+  // that host's body (the row walk does not enter a read host). A host's body is taken only as the
   // row's one reading: a second readable host, a host whose body is still loading, or a
   // host that could not be read leaves the row unread this time.
   const readRenderedText = (rowFiber, rowId) => {
