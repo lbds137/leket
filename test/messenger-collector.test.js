@@ -972,7 +972,7 @@ test("38d2. a stuck decode that fails after its deadline frees the decoder as a 
   assert.equal(page.lateBitmaps, 0, "no bitmap arrived");
 });
 
-test("38b.a CDN read that never finishes gives up at its deadline, is not waited on again, and the sweep still finishes", async () => {
+test("38b. a CDN read that never finishes gives up at its deadline, is not waited on again, and the sweep still finishes", async () => {
   const page = await runPage("cdn-stall");
   assert.match(page.statusAfterSweep, /^Done:/);
   assert.ok(page.rowVisits["msg-049"] >= 2, "the row was visited again");
