@@ -1,5 +1,18 @@
 {
   "env": {
     "SYG_TRACKING_SURFACE": "backlog-md"
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "jq -r '.tool_input.command // empty' | grep -qE 'task edit.*--notes([ =]|$)' && { echo 'backlog: --notes REPLACES the whole Implementation Notes section (history included). Use --append-notes.' >&2; exit 2; } || exit 0"
+          }
+        ]
+      }
+    ]
   }
 }

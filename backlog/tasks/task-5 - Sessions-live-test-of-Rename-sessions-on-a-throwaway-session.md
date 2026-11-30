@@ -25,5 +25,7 @@ Reload the extension -> claude.ai/code -> Rename sessions -> rename one THROWAWA
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+2026-11-30: run by Lila on a throwaway session; the first rename got 401 'Credential is invalid'. Filed as its own task (see the newest Sessions task); TASK-5 closes once rename passes live.
+
 2026-11-30: live rename passed on a throwaway session (Lila, 0.20.17, with TASK-71's fix). Closed.
 <!-- SECTION:NOTES:END -->

@@ -22,5 +22,9 @@ First live run of Rename sessions, 2026-11-30 (TASK-5): the read of the session'
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
+2026-11-30 probe (Lila, claude.ai/code tab console): the same PUT from inside the page answered 200 and renamed the session. Cause confirmed: claude.ai refuses writes sent from the extension page's origin; reads pass. Fix plan: send each write (rename PUT, delete DELETE) from a claude.ai tab via chrome.scripting.executeScript in the page's MAIN world, the sessions page carrying the claude.ai tab id it was opened from; not an Origin-rewriting header rule, which would forge the origin. Prove it with a smoke scenario whose stub refuses writes from a non-claude.ai Origin (red on today's code). Check Delete live on a throwaway after.
+
+2026-11-30 fix (0.20.16): the popup opens the sessions page with ?tab=<claude.ai tab id> before the hash; rename and delete send every request (writes and their read-backs) through tab-fetch.js, chrome.scripting.executeScript in that tab's MAIN world. A tab that has left claude.ai sends nothing (a refusal, not 'may have taken'); a bare page, closed tab or off-site tab refuses before the run. Export still reads from the page. Smoke 'sessions-writes': the stub refuses a write whose Origin isn't https://claude.ai with the live 401; red on the old src (PUT and DELETE carried the chrome-extension:// Origin), green on the fix. Closes when Lila's live rerun passes (rename on a new title + delete on a throwaway).
+
 2026-11-30 live rerun by Lila on 0.20.17: rename of a fresh throwaway session to 'zz leket delete test' and its delete by prefix (dry run 1, confirm 1) both worked as expected. Closed.
 <!-- SECTION:NOTES:END -->
