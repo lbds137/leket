@@ -192,6 +192,30 @@ test("each panel keeps its own corner", async () => {
   assert.equal(corner(m.panel), "64px 12px auto auto");
 });
 
+test("a press during a slide lets it run; a drag taking over picks the panel up where it is drawn", async () => {
+  const slides = [];
+  const { panel, heading } = panelWithHeading();
+  panel.rect = { left: 788, top: 688, width: 200, height: 100 };
+  panel.animate = () => { const a = { cancelled: false, cancel() { this.cancelled = true; } }; slides.push(a); return a; };
+  // the fake's box gains the slide's offset while it runs, as a drawn transform would
+  const box = panel.getBoundingClientRect.bind(panel);
+  panel.getBoundingClientRect = () => {
+    const r = box();
+    return slides.some((a) => !a.cancelled) ? { ...r, left: r.left - 100, top: r.top - 50 } : r;
+  };
+  await load({ panels: { "leket-messenger-panel": panel } });
+  grip(panel).fire("click");
+  assert.equal(slides.length, 1);
+  heading.fire("pointerdown", { clientX: 800, clientY: 70 });
+  assert.equal(slides[0].cancelled, false, "the press snapped the panel to its corner");
+  heading.fire("pointermove", { clientX: 790, clientY: 70 });
+  assert.ok(slides[0].cancelled, "the drag left the slide running under it");
+  // bottom-right's box (left 788, top auto: the fake's 688) drawn 100 left and 50 up, then the pointer's 10 left
+  assert.equal(panel.style.left, "678px");
+  assert.equal(panel.style.top, "638px");
+  heading.fire("pointerup", { clientX: 790, clientY: 70 });
+});
+
 test("a drag by the heading settles on the nearest corner; a drag on Move is not also a click", async () => {
   const { panel, heading } = panelWithHeading();
   panel.rect = { left: 788, top: 64, width: 200, height: 100 };
