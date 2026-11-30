@@ -143,6 +143,7 @@ const el = (props = {}) => ({
     return this.onclick ? this.onclick() : undefined;
   },
   attrs: {}, setAttribute(k, v) { this.attrs = { ...this.attrs, [k]: String(v) }; },
+  focus() { this.focused = true; },
   removeAttribute(k) { const { [k]: _, ...rest } = this.attrs; this.attrs = rest; },
   listeners: {}, addEventListener(type, fn) { this.listeners = { ...this.listeners, [type]: [...(this.listeners[type] || []), fn] }; },
   ...props,
@@ -152,17 +153,20 @@ const created = [];
 const dateBox = (name) => created.find((e) => e.tag === "input" && e.name === name);
 const breakDate = (name) => Object.assign(dateBox(name), { value: "", validity: { valid: false, badInput: true } });
 // START_AT and STOP_AT fill those fields with a whole day (valid, as a picker's is);
-// DATE_BAD=start-at|stop-at leaves that one half-typed; DATE_BAD_AT_STEP=N breaks stop-at
-// as step N's pause is scheduled, mid-climb
+// DATE_BAD=start-at|stop-at (or both, comma-separated) leaves those half-typed;
+// DATE_BAD_AT_STEP=N[:field] breaks that field (default stop-at) as step N's pause is
+// scheduled, mid-climb
 const fillDates = () => {
   for (const [name, v] of [["start-at", process.env.START_AT], ["stop-at", process.env.STOP_AT]]) {
     if (v) Object.assign(dateBox(name), { value: v, validity: { valid: true, badInput: false } });
   }
-  if (process.env.DATE_BAD) breakDate(process.env.DATE_BAD);
+  if (process.env.DATE_BAD) process.env.DATE_BAD.split(",").forEach(breakDate);
 };
-// the reason line under the fields, and each field's aria-invalid
+const [badStep, badStepField = "stop-at"] = (process.env.DATE_BAD_AT_STEP || "").split(":");
+// the reason line under the fields, each field's aria-invalid, and the fields given focus
 const dateReport = () => ({ dateError: created.find((e) => e.id === "leket-date-error").textContent,
-  invalid: ["start-at", "stop-at"].map((n) => dateBox(n).attrs["aria-invalid"] || null) });
+  invalid: ["start-at", "stop-at"].map((n) => dateBox(n).attrs["aria-invalid"] || null),
+  focused: ["start-at", "stop-at"].filter((n) => dateBox(n).focused) });
 // the panel's status line, found by its words ("N messages, oldest …"), not its position
 const statusLine = () => created.find((e) => e.tag === "div" && /^\d+ messages, oldest/.test(e.textContent));
 const autoButton = () => created.find((e) => e.tag === "button" && (e.textContent === "Auto-scroll" || e.textContent === "Stop"));
@@ -218,7 +222,7 @@ let restarted = false, waitStops = 0;
 const virtualSetTimeout = (f, ms = 0) => {
   if (f.name === "step") {
     paces.push(ms);
-    if (Number(process.env.DATE_BAD_AT_STEP) === paces.length) breakDate("stop-at");
+    if (badStep && Number(badStep) === paces.length) breakDate(badStepField);
     // the status line, and how many messages had loaded, as a long rest begins
     if (ms >= 30000) {
       restNotes.push(statusLine().textContent);
