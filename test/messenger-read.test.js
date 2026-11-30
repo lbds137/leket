@@ -268,6 +268,7 @@ test("renderMarkdown splits days across midnight in a non-UTC zone, renders medi
   assert.ok(md.includes("www.messenger.com"));
   assert.ok(md.includes("99"));
   assert.ok(md.includes("6 messages"));
+  assert.ok(R.renderMarkdown({ count: 1, messages: [] }).includes(" · 1 message · "), "one message reads singular (TASK-63)");
   assert.ok(md.includes("2026-11-15"));
   assert.ok(md.includes("2026-11-16"));
   assert.ok(md.includes("2026-11-16T01:00:00.000Z"));
