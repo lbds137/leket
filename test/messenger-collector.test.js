@@ -812,7 +812,7 @@ test("38. Facebook CDN media (TASK-61): https photos and videos on *.fbcdn.net a
   assert.deepEqual(why("msg-046"), []);
 });
 
-test("38d. full-size photos (TASK-62): a CDN photo is saved from its attachment's full-size address at the size its bytes decode to; a full copy that stalls, is missing, belongs to another path or decodes smaller leaves the preview, with why", async () => {
+test("38d. full-size photos (TASK-62): a CDN photo is saved from its attachment's full-size address at the size its bytes decode to; a full copy that stalls, is missing, belongs to another path, has expired, decodes smaller or does not decode leaves the preview, with why", async () => {
   const page = await runPage("cdn-full");
   const photo = (id) => {
     const media = page.export.messages.find((x) => x.id === id).media;
@@ -845,9 +845,30 @@ test("38d. full-size photos (TASK-62): a CDN photo is saved from its attachment'
   assert.equal(small.full_size_missing, "the full-size copy was smaller (2048x300)", "shorter than the preview, though more pixels in all");
   assert.deepEqual([small.width, small.height], [480, 360]);
 
+  const odd = photo("msg-050");
+  assert.equal(odd.full_size, false);
+  assert.equal(odd.full_size_missing, "the full-size copy did not decode");
+  assert.deepEqual([odd.width, odd.height], [480, 360]);
+  assert.ok(page.fetchCalls.includes("https://scontent.xx.fbcdn.net/v/t1/odd.jpg?stp=dst-jpg_s480x480&oh=prev"), "the preview is read instead");
+
+  const same = photo("msg-051");
+  assert.equal(same.full_size, true, "an attachment naming the row's own address is the full copy already");
+  assert.equal(same.full_size_missing, null);
+  assert.deepEqual([same.width, same.height], [480, 360]);
+  assert.equal(page.fetchCalls.filter((u) => u.includes("same.jpg")).length, 1, "read once, not twice");
+
+  const late = photo("msg-052");
+  assert.equal(late.full_size, false);
+  assert.equal(late.full_size_missing, "the full-size copy's link had expired");
+  assert.ok(!page.fetchCalls.some((u) => u.includes("late.jpg?oe=")), "an expired full-size link is never fetched");
+
+  const nested = photo("msg-053");
+  assert.equal(nested.full_size, true, "a nearer attachment on another path is passed over, not taken as the answer");
+  assert.deepEqual([nested.width, nested.height], [1600, 1200]);
+
   assert.deepEqual(page.export.media_not_captured, []);
   // the scenario's other rows add data: photos, which have no size variants and are not counted
-  assert.match(page.countsAfterSweep, /photos \d+ \(4 at preview size\)/);
+  assert.match(page.countsAfterSweep, /photos \d+ \(6 at preview size\)/);
   const dataPhotos = page.export.messages.flatMap((m) => m.media).filter((m) => m.kind === "photo" && m.full_size === null);
   assert.ok(dataPhotos.length > 0 && dataPhotos.every((m) => m.full_size_missing === null), "a data: photo has no full-size verdict");
 });

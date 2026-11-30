@@ -387,17 +387,28 @@
   // img's own fiber chain names the uncapped copy the media viewer shows: playableUrl (seen
   // live 11-29: 13 fibers up, the same path with its own signature, 2048x1542 against the
   // row's 480x361). Only a CDN address on the preview's path counts, so a neighbour's
-  // attachment never stands in; the signature covers the query, so stp is never edited.
+  // attachment never stands in (the walk passes it and goes on up); the signature covers
+  // the query, so stp is never edited.
   const ATTACHMENT_DEPTH = 30;
-  const fullSizeSource = (img) => {
+  const fullSizeSource = (img, src) => {
     const fKey = Object.keys(img).find((k) => k.startsWith("__reactFiber$"));
     for (let f = fKey ? img[fKey] : null, depth = 0; f && depth <= ATTACHMENT_DEPTH; f = f.return, depth++) {
       const att = f.memoizedProps && f.memoizedProps.attachment;
       if (!att || typeof att !== "object") continue;
       const url = typeof att.playableUrl === "string" ? att.playableUrl : "";
-      return isCdnSource(url) ? url : null;
+      if (isCdnSource(url) && samePath(url, src)) return url;
     }
     return null;
+  };
+  // fbcdn signs an expiry into its links: oe= is unix seconds in hex. A link already past it
+  // is refused, so it is not fetched (a refused read can still cost the full deadline)
+  const linkExpired = (url) => {
+    try {
+      const oe = new URL(url).searchParams.get("oe");
+      return /^[0-9a-f]{1,12}$/i.test(oe || "") && parseInt(oe, 16) * 1000 <= Date.now();
+    } catch {
+      return false;
+    }
   };
   const samePath = (a, b) => {
     try {
@@ -435,9 +446,10 @@
       why,
     });
     if (!isCdnSource(src)) return preview(null, null);
-    const fullSrc = fullSizeSource(img);
-    if (!fullSrc || !samePath(fullSrc, src)) return preview(false, "the page named no full-size copy");
+    const fullSrc = fullSizeSource(img, src);
+    if (!fullSrc) return preview(false, "the page named no full-size copy");
     if (fullSrc === src) return preview(true, null);
+    if (linkExpired(fullSrc)) return preview(false, "the full-size copy's link had expired");
     let full;
     try {
       full = await readMediaSource(fullSrc);
@@ -445,11 +457,13 @@
       return preview(false, `the full-size copy failed: ${(err && err.message) || String(err)}`);
     }
     const dims = await decodedSize(full.blob);
+    // bytes that don't decode can't be shown to be the bigger copy (or a photo at all)
+    if (!dims) return preview(false, "the full-size copy did not decode");
     // smaller on either side loses detail there, so the preview is kept
-    if (dims && (dims[0] < rowWidth || dims[1] < rowHeight)) {
+    if (dims[0] < rowWidth || dims[1] < rowHeight) {
       return preview(false, `the full-size copy was smaller (${dims[0]}x${dims[1]})`);
     }
-    return { ...full, width: dims ? dims[0] : null, height: dims ? dims[1] : null, fullSize: true, why: null };
+    return { ...full, width: dims[0], height: dims[1], fullSize: true, why: null };
   };
 
   const withCollisionSuffix = (base, k) => {
@@ -551,6 +565,7 @@
   // component further down the tree: a fiber whose props carry this message (same id)
   // and a plain `text` string. Its sibling reply-quote component carries the same
   // message with ciphertext, so a ciphertext `text` never counts.
+  // (the Messenger fixture pads 5000 fibers to pass this limit: a change here moves it too)
   const RENDERED_WALK_LIMIT = 5000;
   // Two row kinds draw their words through a text component that carries no message (seen
   // live 11-29): an emoji-only text, whose same-id host has exactly the props
@@ -571,6 +586,7 @@
   };
   const isWrappedTextHost = (p) => HOST_KEYS.some((want) => hasExactly(p, want));
   const isAdminNoticeHost = (p) => hasExactly(p, ADMIN_NOTICE_KEYS);
+  // (the Messenger fixture pads 210 fibers to pass this limit: a change here moves it too)
   const WRAPPED_WALK_LIMIT = 200;
   // → { kind: "none" } (walked whole, no body), { kind: "single", text } (the body's text,
   // possibly empty or ciphertext) or { kind: "blocked" } (two or more bodies, or cut short)
