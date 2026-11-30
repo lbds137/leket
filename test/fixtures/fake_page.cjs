@@ -460,9 +460,15 @@ const mutated = () => { observed.forEach((cb) => cb([])); return new Promise((r)
     close.click();
     const asking = { close: close.textContent, background: close.style.background, removed: !!panelEl.removed };
     const spokenAsking = spoken ? spoken.textContent : null;
+    // a message harvested while Close asks: the button's count grows with it
+    const late = { id: snowflake(99), author: users.alice, content: "late" };
+    lis.push(el({ id: `chat-messages-${CHANNEL}-${late.id}`, parentElement: null,
+      "__reactFiber$x": { memoizedProps: { message: late }, return: null } }));
+    await mutated();
+    const grown = { close: close.textContent, spoken: spoken ? spoken.textContent : null };
     close.click();
     return void process.stdout.write(JSON.stringify({ saveOff, collected, heading, spokenBefore, asking, spokenAsking,
-      removedAfterSecond: !!panelEl.removed }));
+      grown, removedAfterSecond: !!panelEl.removed }));
   }
   // CLOSE=midsave (with BRIDGE=1 BRIDGE_ACK=0): Save posts to an export tab that never
   // answers, and Close is confirmed while Save waits for that answer

@@ -1344,7 +1344,7 @@
   // the ask in words for a screen reader, which needn't announce a focused button's new text
   const closeAsk = document.createElement("div");
   closeAsk.setAttribute("role", "status");
-  closeAsk.style.cssText = "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap";
+  closeAsk.style.cssText = "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap";
   panel.appendChild(closeAsk);
 
   // The buttons carry the run state: Start is off during a run, Stop off when idle, Save off
@@ -1365,7 +1365,9 @@
     if (n === 0) closeArmed = false;
     closeBtn.textContent = closeArmed ? `Close and discard ${n} ${n === 1 ? "message" : "messages"}?` : "Close";
     Object.assign(closeBtn.style, closeArmed ? CLOSE_ASKING : CLOSE_IDLE);
-    const ask = closeArmed ? `${closeBtn.textContent} Press Close again to discard.` : "";
+    // spoken once as Close arms: a count that grows while it asks changes the button, not the
+    // status region, which would announce every change (the other collector has the same)
+    const ask = !closeArmed ? "" : closeAsk.textContent || `${closeBtn.textContent} Press Close again to discard.`;
     if (closeAsk.textContent !== ask) closeAsk.textContent = ask;
   }
 
