@@ -137,10 +137,8 @@
       if (e.button !== 0 || drag) return;
       // a drag that ended without its click (a cancel) leaves no suppression behind
       suppressClick = false;
-      // a drag picks the panel up where it is drawn: a slide still running would offset it
-      const rect = panel.getBoundingClientRect();
-      stopSlide();
-      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, left: rect.left, top: rect.top, on: false, el: e.currentTarget };
+      // where the panel is picked up is read once the press becomes a drag (move, below)
+      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, left: 0, top: 0, on: false, el: e.currentTarget };
       try { drag.el.setPointerCapture(e.pointerId); } catch { /* the pointer is already gone */ }
       // the heading never holds focus, so Escape is heard on the document while a drag lasts
       document.addEventListener("keydown", cancelOnEscape, true);
@@ -149,6 +147,15 @@
       if (!drag || e.pointerId !== drag.id) return;
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       if (!drag.on && Math.hypot(dx, dy) < DRAG_PX) return;
+      if (!drag.on) {
+        // picked up where it is drawn now, a slide still running included, and only then
+        // is the slide stopped: stopping it at the press would snap the panel to its
+        // corner, and a press that stays a click lets the slide finish
+        const rect = panel.getBoundingClientRect();
+        stopSlide();
+        drag.left = rect.left;
+        drag.top = rect.top;
+      }
       drag.on = true;
       grabbed(drag.el, true);
       const w = panel.offsetWidth, h = panel.offsetHeight;
