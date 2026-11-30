@@ -557,8 +557,8 @@ async function waitFor(fn, what, ms = 15000) {
     try {
       const got = await Promise.race([fn(), cutoff]);
       // the poll before the hung one often says what the wait was looking at: keep it
-      // the wait ran past its own timeout by the grace: the message says so
-      if (got === NO_ANSWER) { last = new Error(`its last poll never answered, ${LATE_GRACE_MS / 1000}s past the deadline${last === undefined ? "" : ` (before that, ${told(last)})`}`); break; }
+      // the wait may run past its own timeout by up to the grace: the message says so
+      if (got === NO_ANSWER) { last = new Error(`its last poll did not answer before the cutoff (${LATE_GRACE_MS / 1000}s grace after the deadline)${last === undefined ? "" : ` (before that, ${told(last)})`}`); break; }
       last = got;
       if (last) return last;
     } catch (e) { if (e && e.fatal) throw e; last = e; } finally { clearTimeout(timer); }
@@ -740,14 +740,15 @@ async function scenarios(cdp, downloads) {
   // Each has a guard of its own, so a missing deadline FAILs here rather than hanging
   const guard = (p, ms) => Promise.race([p, sleep(ms).then(() => { throw new Error(`still waiting after ${ms / 1000}s`); })]);
   const stuck = await guard(waitFor(() => new Promise(() => {}), "a poll that never answers", 300), 5000).then(() => "it resolved", (e) => e.message);
-  check(stuck === "timed out after 0.3s waiting for a poll that never answers (last error: its last poll never answered, 0.5s past the deadline)",
+  check(stuck === "timed out after 0.3s waiting for a poll that never answers (last error: its last poll did not answer before the cutoff (0.5s grace after the deadline))",
     `harness: a wait whose poll never answers ends at its own timeout (${stuck})`);
   let polls = 0;
   const hidden = await guard(waitFor(() => (polls++ ? new Promise(() => {}) : false), "a poll that hangs after a false one", 300), 5000)
     .then(() => "it resolved", (e) => e.message);
-  check(hidden === "timed out after 0.3s waiting for a poll that hangs after a false one (last error: its last poll never answered, 0.5s past the deadline (before that, answer: false))",
+  check(hidden === "timed out after 0.3s waiting for a poll that hangs after a false one (last error: its last poll did not answer before the cutoff (0.5s grace after the deadline) (before that, answer: false))",
     `harness: a hung poll keeps the answer before it (${hidden})`);
-  // lands 250 ms past the 0.3 s deadline and 250 ms inside the grace: a late timer either way still lands on its side
+  // nominally lands midway through the grace: 250 ms after the 0.3 s deadline and 250 ms
+  // before the cutoff (a margin under load, not a guarantee)
   const marginal = await guard(waitFor(() => sleep(550).then(() => "late"), "a poll that lands just late", 300), 5000)
     .then((v) => v, (e) => e.message);
   check(marginal === "late", `harness: a poll that answers just past the deadline still counts (${marginal})`);
@@ -766,7 +767,8 @@ async function scenarios(cdp, downloads) {
     const detached = gone === `Runtime.evaluate of "new Promise(() => {})" in page about:blank: its session detached before answering`;
     // ("No target with given id found (-32000)" is one too). Only the detach form names its
     // page, so the check says which form it saw
-    const closedError = /\(-32000\)$/.test(gone) && /closed|detached|not found|no target/i.test(gone);
+    const closedError = /No target with given id found \(-32000\)$/.test(gone)
+      || (/\(-32000\)$/.test(gone) && /closed|detached|not found/i.test(gone));
     const form = detached ? "detach" : closedError ? "closed-target error" : "neither form";
     check(detached || closedError, `harness: an evaluate in a page that closes fails at once (${form}: ${gone})`);
   }
