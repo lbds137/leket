@@ -150,6 +150,11 @@ test("notes: unsent hides media, fallback without an entry, partial capture, lin
   assert.equal(notes({ kinds: ["other:8", "link"] }), "[link, not captured]");
   assert.equal(notes({ kinds: ["other:4096"], text: "words" }), "words");
   assert.equal(notes({ kinds: ["other:4096"], unsent: true }), "[unsent]");
+  assert.equal(notes({ kinds: ["link"], link: "javascript:alert(1)" }), "[link, not shown]");
+  assert.equal(notes({ kinds: ["text"] }), "[an item Leket can't show yet]");
+  // a quote or an unread marker is something to show: no placeholder
+  assert.equal(notes({ kinds: ["other:4096"], reply_to: { text: "quoted" } }), "> quoted");
+  assert.equal(notes({ kinds: ["text"] }, { text_not_read: [{ message_id: "m1", part: "text" }] }), "[text, could not be read]");
   assert.equal(notes({ kinds: ["media", "video"] }), "[video, not captured]");
   assert.equal(notes({ kinds: ["media"], media: [{ file: "p.jpg", kind: "photo" }] },
     { media_not_captured: [{ message_id: "m1", kind: "photo" }, { message_id: "m1", kind: "video" }] }),

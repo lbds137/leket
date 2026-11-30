@@ -302,10 +302,12 @@
         // only a web link renders as one: javascript:, data: and the like are dropped
         if (typeof m.link === "string" && /^https?:\/\//i.test(m.link)) notes.push(`[link preview](<${safeHref(m.link)}>)`);
         // TASK-78: a message with nothing left to show still says it was there, and what
-        // Leket knows of it, instead of a bare name and time
+        // Leket knows of it, instead of a bare name and time. A whitespace-only text is text
+        // the sender sent, so it gets no placeholder (it renders as nothing, on purpose).
         if (blocks.length === 1 && !notes.length && (m.text == null || m.text === "")) {
           const unknown = kinds.filter((k) => /^other:\d+$/.test(k)).map((k) => k.slice(6));
-          if (kinds.includes("link")) notes.push("[link, not captured]");
+          if (typeof m.link === "string" && m.link !== "") notes.push("[link, not shown]");
+          else if (kinds.includes("link")) notes.push("[link, not captured]");
           else notes.push(`[an item Leket can't show yet${unknown.length ? ` (kind ${unknown.join(", ")})` : ""}]`);
         }
       }
