@@ -2,8 +2,8 @@
 // bin/reddit-export, now in deck-platform (its post_of, media_post, images, save_images
 // naming, when, quote, comments, render — the python file is the spec). Pure by design:
 // no chrome APIs, no fetch, no DOM — the extension's fetch half lives in prepare.js and
-// its download half in download.js. Saved images link relatively into folderRel; any that couldn't be
-// saved link out.
+// its download half in download.js. Saved images link relatively into folderRel; any
+// that couldn't be saved link out.
 //
 // Where the port deliberately differs from the python:
 // - null fields fall back to the placeholder (u/[deleted], r/?, (untitled)) where
