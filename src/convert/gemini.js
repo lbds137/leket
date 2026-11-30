@@ -193,8 +193,13 @@ export function fileNames(names) {
   return m;
 }
 
+// a line break in a one-line field (a title, an attachment's name or link) would end the
+// line it sits on: any run of \r and \n reads as one space
+const oneLine = (s) => s.replace(/[\r\n]+/g, " ");
+
 // blockquote lines for what Takeout says about attachments and images; files (fileNames)
-// gives a stored file's real name, shown with the stored one beside it
+// gives a stored file's real name, shown with the stored one beside it (codeSpan keeps
+// those on one line)
 function fileLines(e, files) {
   const shownName = (stored) => {
     const real = files.get(stemKey(stored));
@@ -202,10 +207,10 @@ function fileLines(e, files) {
   };
   const lines = [], named = new Set();
   for (const s of list(e.subtitles)) {
-    let text = str(s?.name).trim();
+    let text = oneLine(str(s?.name).trim());
     const url = str(s?.url);
     if (str(s?.name).includes("\n")) continue; // a Canvas document: written to canvases/
-    if (/^https?:/.test(url)) text += ` <${url}>`;
+    if (/^https?:/.test(url)) text += ` <${oneLine(url)}>`;
     else if (url) { named.add(url); text += ` (saved as ${shownName(url)})`; }
     lines.push(`> ${text}`);
   }
@@ -229,8 +234,8 @@ const turnLine = (user, assistant) => new RegExp(`^ {0,3}### (?:${reText(user)}|
 // closed before it stays as written. Fences follow CommonMark: a closing one is the same
 // character, at least as long, with only spaces or tabs after it; a ``` whose info string
 // holds a ` opens nothing. Line endings are read as Python reads a text file (\r\n, \r and
-// \n each end a line) and written as \n, so a CRLF fence is seen and the file comes out
-// with one kind of line ending. Nothing else ends a line: the fence regex's s flag lets .
+// \n each end a line) and written as \n, so a CRLF fence is seen; with oneLine on the
+// one-line fields, the file comes out with one kind of line ending. Nothing else ends a line: the fence regex's s flag lets .
 // take U+2028 and U+2029, which a JS . otherwise stops at but CommonMark reads as text.
 export function escapeTurns(text, turnLike) {
   const lines = text.split(/\r\n?|\n/);
@@ -258,7 +263,7 @@ function renderRow(e, { md, user, assistant, turnLike, timeZone, canvas, inChat,
   else if (e.title.startsWith(PROMPTED)) out.push(`### ${user} · ${t}`, own(e.title.slice(PROMPTED.length)));
   else if (e.title.startsWith(ADDED)) out.push(`### ${user} · ${t}`, "*(chat added from a shared link)*", "", own(e.title.slice(ADDED.length)));
   else {
-    out.push(`*${escapeText(e.title.trim())} · ${t}*`);
+    out.push(`*${escapeText(oneLine(e.title.trim()))} · ${t}*`);
     const cid = convId(e);
     if (cid && !inChat) out.push(`https://gemini.google.com/app/${cid}`);
     if (canvasDoc(e)) out.push(`Document: ${canvas(e)}`);
@@ -365,8 +370,8 @@ export function plan({ rows, other: otherProducts = 0, siteTurns: siteAdded = 0 
     taken.add(key(name));
     const n = es.filter(isPrompt).length;
     const gems = [...new Set(es.flatMap((e) => list(e.subtitles).map((s) => str(s?.name))
-      .filter((s) => s.includes(" was used in this chat")).map((s) => s.split(" was used")[0])))].sort();
-    const head = [`# ${escapeHeading(Object.hasOwn(titles, cid) ? titles[cid] : slug(first))}`, "",
+      .filter((s) => s.includes(" was used in this chat")).map((s) => oneLine(s.split(" was used")[0]))))].sort();
+    const head = [`# ${escapeHeading(oneLine(Object.hasOwn(titles, cid) ? titles[cid] : slug(first)))}`, "",
       `Conversation: https://gemini.google.com/app/${cid}`,
       `First: ${stamp(secs(es[0]), timeZone)}`, `Last: ${stamp(secs(es[es.length - 1]), timeZone)}`, `Prompts: ${n}`];
     if (gems.length) head.push(`Gem: ${gems.join(", ")}`);

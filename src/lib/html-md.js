@@ -140,7 +140,8 @@ export function oneLineText(s) {
 // code spans raw. Unlike oneLineText, escapeHeading drops the trailing whitespace
 // TRAILING_HASH matched after the # run ("$1\\$2" vs "$1\\$2$3") — nothing renders
 // differently where the title ends the heading line (every converter but Discord, whose
-// suffix headings append to the escaped title: "x # " → "x \#, 2025", one missing space).
+// headings append a suffix to the escaped title: "x # " → "x \#, 2025" for a part and
+// "x \#: participants" for the participants page, one missing space each).
 // Order is canonical: escapeTag first (its lookbehind counts raw
 // backslashes, so "`<b>" becomes "\`\<b>"), odd-backtick sweep second, trailing-# last.
 // (The three steps happen to commute — the sweep's inserted backslash lands before a
