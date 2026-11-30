@@ -27,7 +27,7 @@
 // when a later run adds an earlier one of the same name. A linked conversation with no prompt
 // in Takeout moves from other-activity.md to a chat file once a site copy gives it one.
 // Pure: no file access. bin/leket.js reads the exports and writes what plan() returns.
-import { codeSpan, decode, escapeHeading, escapeText, htmlToMarkdown, oneLineText } from "../lib/html-md.js";
+import { codeSpan, decode, escapeHeading, escapeLineStart, escapeText, htmlToMarkdown, oneLineText } from "../lib/html-md.js";
 import { safeTitle, stamp } from "./common.js";
 
 const CONV = /^https?:\/\/gemini\.google\.com\/app\/([0-9a-f]+)/;
@@ -198,16 +198,16 @@ export function fileNames(names) {
 // full export's file name go through oneLineText, which does the same and escapes them)
 const oneLine = (s) => s.replace(/[\r\n]+/g, " ");
 
-// Takeout's line for a Gem: "<name> was used in this chat. Manage your Gems."
-const GEM_USED = " was used in this chat";
+// Takeout's line for a Gem: "<name> was used in this chat. Manage your Gems." (the bare
+// form without the last sentence too); the Gem's name, or undefined for any other line.
+// Anchored at the end, so an attachment named "x was used in this chat.txt" isn't one.
+const GEM_USED = /^(.*) was used in this chat(?:\. Manage your Gems\.)?$/;
+const gemName = (s) => GEM_USED.exec(oneLine(s.trim()))?.[1];
 
 // text at the start of a blockquote line (trimmed: no leading indent), escaped to show as
-// written: a first character that would start a block (# heading, > quote, = or - setext
-// underline or rule, + list, "1." or "1)" list) is escaped too
-const blockText = (s) => {
-  const t = escapeText(s);
-  return /^[#>+=-]/.test(t) ? `\\${t}` : t.replace(/^(\d+)([.)])/, "$1\\$2");
-};
+// written, a first character that would start a block (# heading, = or - setext underline
+// or rule, + list, "1." or "1)" list) included
+const blockText = (s) => escapeLineStart(escapeText(s));
 
 // blockquote lines for what Takeout says about attachments and images; files (fileNames)
 // gives a stored file's real name, shown with the stored one beside it (codeSpan keeps
@@ -232,7 +232,7 @@ function fileLines(e, files) {
     const name = str(s?.name);
     if (name.includes("\n")) continue; // a Canvas document: written to canvases/
     const one = oneLine(name.trim());
-    const bullet = one.includes(GEM_USED) ? undefined : /^- {1,4}(?=\S)/.exec(one)?.[0];
+    const bullet = gemName(one) !== undefined ? undefined : /^- {1,4}(?=\S)/.exec(one)?.[0];
     let text = bullet ? bullet + blockText(one.slice(bullet.length)) : blockText(one);
     const url = str(s?.url);
     // a link that can't be a <…> autolink (a space, control character, < or > in it) is
@@ -399,8 +399,8 @@ export function plan({ rows, other: otherProducts = 0, siteTurns: siteAdded = 0 
     for (let k = 2; taken.has(key(name)); k++) name = `${base} (${cid.slice(0, 6)} ${k}).md`;
     taken.add(key(name));
     const n = es.filter(isPrompt).length;
-    const gems = [...new Set(es.flatMap((e) => list(e.subtitles).map((s) => str(s?.name))
-      .filter((s) => s.includes(GEM_USED)).map((s) => oneLine(s.split(" was used")[0]))))].sort();
+    const gems = [...new Set(es.flatMap((e) => list(e.subtitles).map((s) => gemName(str(s?.name)))
+      .filter((g) => g !== undefined)))].sort();
     const head = [`# ${escapeHeading(oneLine(Object.hasOwn(titles, cid) ? titles[cid] : slug(first)))}`, "",
       `Conversation: https://gemini.google.com/app/${cid}`,
       `First: ${stamp(secs(es[0]), timeZone)}`, `Last: ${stamp(secs(es[es.length - 1]), timeZone)}`, `Prompts: ${n}`];

@@ -153,8 +153,9 @@ export const escapeHeading = (s) => {
   return out.replace(TRAILING_HASH, "$1\\$2");
 };
 
-// what would make a line start a block: a heading, list, quote, rule or setext underline
-function escapeLineStart(line) {
+// what would make a line of escapeText output start a block: a heading, list, rule or setext
+// underline (escapeText has already escaped a > quote and a * list or rule)
+export function escapeLineStart(line) {
   return line
     .replace(/^(#{1,6})(?=\s|$)/, "\\$1")
     .replace(/^([-+=])/, "\\$1")
