@@ -485,7 +485,7 @@ class Cdp {
           for (const [id, p] of this.pending) {
             if (p.sessionId !== m.params.sessionId) continue;
             this.pending.delete(id);
-            p.fail(new Error(`${p.what}: its target closed before answering`));
+            p.fail(new Error(`${p.what}: its session detached before answering`));
           }
         }
         for (const h of this.handlers) h(m);
@@ -507,12 +507,16 @@ class Cdp {
       const id = ++this.id;
       const what = method === "Runtime.evaluate" ? `${method} of ${JSON.stringify(String(params.expression).slice(0, 80))}` : method;
       const timer = setTimeout(() => {
-        this.pending.delete(id);
-        fail(new Error(`${what} got no answer in ${ms / 1000}s`));
+        if (this.pending.delete(id)) fail(new Error(`${what} got no answer in ${ms / 1000}s`));
       }, ms);
       const settle = (f) => (v) => { clearTimeout(timer); f(v); };
       this.pending.set(id, { ok: settle(ok), fail: settle(fail), sessionId, what });
-      this.ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+      try {
+        this.ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+      } catch (e) {
+        this.pending.delete(id);
+        settle(fail)(e);
+      }
     });
   }
   on(h) { this.handlers.push(h); }
@@ -718,18 +722,19 @@ async function scenarios(cdp, downloads) {
   // never answers, each fail fast and name themselves instead of eating the run's 5 minutes.
   // Each has a guard of its own, so a missing deadline FAILs here rather than hanging
   const guard = (p, ms) => Promise.race([p, sleep(ms).then(() => { throw new Error(`still waiting after ${ms / 1000}s`); })]);
-  const hung = await guard(evalIn(helper.sessionId, "new Promise(() => {})", 300), 5000).then(() => "it answered", (e) => e.message);
-  check(hung === `Runtime.evaluate of "new Promise(() => {})" got no answer in 0.3s`, `harness: an evaluate that never settles fails, naming itself (${hung})`);
+  // A throwaway page, so the evaluates left hanging in Chrome go with it
   const stuck = await guard(waitFor(() => new Promise(() => {}), "a poll that never answers", 300), 5000).then(() => "it resolved", (e) => e.message);
   check(stuck === "timed out after 0.3s waiting for a poll that never answers (last error: its last poll never answered)",
     `harness: a wait whose poll never answers ends at its own timeout (${stuck})`);
   {
     const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
     const t = await target((x) => x.targetId === targetId, "the closing page");
+    const hung = await guard(evalIn(t.sessionId, "new Promise(() => {})", 300), 5000).then(() => "it answered", (e) => e.message);
+    check(hung === `Runtime.evaluate of "new Promise(() => {})" got no answer in 0.3s`, `harness: an evaluate that never settles fails, naming itself (${hung})`);
     const call = guard(evalIn(t.sessionId, "new Promise(() => {})"), 5000).then(() => "it answered", (e) => e.message);
     await cdp.send("Target.closeTarget", { targetId });
     const gone = await call;
-    check(gone === `Runtime.evaluate of "new Promise(() => {})": its target closed before answering`,
+    check(gone === `Runtime.evaluate of "new Promise(() => {})": its session detached before answering`,
       `harness: an evaluate in a page that closes fails at once (${gone})`);
   }
 
