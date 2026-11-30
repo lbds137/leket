@@ -198,43 +198,52 @@ export function fileNames(names) {
 // full export's file name go through oneLineText, which does the same and escapes them)
 const oneLine = (s) => s.replace(/[\r\n]+/g, " ");
 
-// what Takeout says about an attachment, escaped to show as written at the start of a
-// blockquote line: a first character that would start a block (# heading, > quote, = or -
-// setext underline or rule, + list, "1." or "1)" list) is escaped too. Takeout's own
-// "-  name" bullet stays a list item, its name escaped the same way; five or more spaces
-// after the - would make the name an indented code block, so that form is escaped whole.
+// Takeout's line for a Gem: "<name> was used in this chat. Manage your Gems."
+const GEM_USED = " was used in this chat";
+
+// text at the start of a blockquote line (trimmed: no leading indent), escaped to show as
+// written: a first character that would start a block (# heading, > quote, = or - setext
+// underline or rule, + list, "1." or "1)" list) is escaped too
 const blockText = (s) => {
   const t = escapeText(s);
   return /^[#>+=-]/.test(t) ? `\\${t}` : t.replace(/^(\d+)([.)])/, "$1\\$2");
 };
-const quoteText = (s) => {
-  const bullet = /^- {1,4}(?=\S)/.exec(s)?.[0];
-  return bullet ? bullet + blockText(s.slice(bullet.length)) : blockText(s);
-};
 
 // blockquote lines for what Takeout says about attachments and images; files (fileNames)
 // gives a stored file's real name, shown with the stored one beside it (codeSpan keeps
-// those on one line)
+// those on one line). Takeout's own "-  name" bullet for an attached file stays a list
+// item, its name escaped as blockText does; five or more spaces after the - would make the
+// name an indented code block, so that form is escaped whole, as is a Gem's line (a Gem
+// may be named "-  x"). A line after a list item that isn't one is set apart by an empty
+// quote line, or it would continue the item's text.
 function fileLines(e, files) {
   const shownName = (stored) => {
     const real = files.get(stemKey(stored));
     return real && real !== stored ? `${codeSpan(real)}, in Takeout as ${codeSpan(stored)}` : codeSpan(stored);
   };
   const lines = [], named = new Set();
+  let inList = false;
+  const push = (text, item) => {
+    if (inList && !item) lines.push(">");
+    lines.push(`> ${text}`);
+    inList = item;
+  };
   for (const s of list(e.subtitles)) {
     const name = str(s?.name);
     if (name.includes("\n")) continue; // a Canvas document: written to canvases/
-    let text = quoteText(oneLine(name.trim()));
+    const one = oneLine(name.trim());
+    const bullet = one.includes(GEM_USED) ? undefined : /^- {1,4}(?=\S)/.exec(one)?.[0];
+    let text = bullet ? bullet + blockText(one.slice(bullet.length)) : blockText(one);
     const url = str(s?.url);
     // a link that can't be a <…> autolink (a space, control character, < or > in it) is
     // shown as code instead: joining it across a break could point somewhere else
     if (/^https?:/.test(url)) text += /[\x00-\x20\x7f<>]/.test(url) ? ` ${codeSpan(url)}` : ` <${url}>`;
     else if (url) { named.add(url); text += ` (saved as ${shownName(url)})`; }
-    lines.push(`> ${text}`);
+    push(text, !!bullet);
   }
   const extra = [...list(e.attachedFiles).filter((x) => typeof x === "string")];
   if (typeof e.imageFile === "string" && e.imageFile) extra.push(e.imageFile);
-  for (const name of new Set(extra)) if (name && !named.has(name)) lines.push(`> file: ${shownName(name)}`);
+  for (const name of new Set(extra)) if (name && !named.has(name)) push(`file: ${shownName(name)}`, false);
   return lines;
 }
 
@@ -391,7 +400,7 @@ export function plan({ rows, other: otherProducts = 0, siteTurns: siteAdded = 0 
     taken.add(key(name));
     const n = es.filter(isPrompt).length;
     const gems = [...new Set(es.flatMap((e) => list(e.subtitles).map((s) => str(s?.name))
-      .filter((s) => s.includes(" was used in this chat")).map((s) => oneLine(s.split(" was used")[0]))))].sort();
+      .filter((s) => s.includes(GEM_USED)).map((s) => oneLine(s.split(" was used")[0]))))].sort();
     const head = [`# ${escapeHeading(oneLine(Object.hasOwn(titles, cid) ? titles[cid] : slug(first)))}`, "",
       `Conversation: https://gemini.google.com/app/${cid}`,
       `First: ${stamp(secs(es[0]), timeZone)}`, `Last: ${stamp(secs(es[es.length - 1]), timeZone)}`, `Prompts: ${n}`];

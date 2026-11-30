@@ -142,22 +142,30 @@ test("small parts: the chat id, the gutted test, the row filter", () => {
   for (const f of crlf.files) assert.doesNotMatch(f.text, /\r/, f.name);
   // an attachment's or Gem's name shows as written: its Markdown escaped, and a block
   // marker at the start of a quoted line too; Takeout's own "-  name" bullet stays a list
-  // item, escaped after its marker, unless the spaces after it would make a code block
+  // item, escaped after its marker, unless the spaces after it would make a code block or
+  // the line is a Gem's (a Gem named "-  x" keeps its dash); a line after a list item that
+  // isn't one follows an empty quote line, so it doesn't continue the item
   const marked = plan(collect([{ rows: [{ header: "Gemini Apps", title: "Prompted hi", time: "2025-01-01T00:00:00Z",
     details: [{ url: "https://gemini.google.com/app/abc" }],
-    subtitles: [{ name: "# *G* [a](b) <i> `x` was used in this chat" }, { name: "-  *f* [1].png", url: "f.png" },
-      { name: "> 1. q" }, { name: "2) z" }, { name: "-      code" }, { name: "- # h" }] }] }])).files.find((f) => f.id === "abc").text;
+    subtitles: [{ name: "# *G* [a](b) <i> `x` was used in this chat" }, { name: "-  Studio was used in this chat" },
+      { name: "-  *f* [1].png", url: "f.png" }, { name: "> 1. q" }, { name: "2) z" }, { name: "-      code" },
+      { name: "- # h" }, { name: "-  [x] notes.txt" }],
+    attachedFiles: ["late.txt"] }] }])).files.find((f) => f.id === "abc").text;
   assert.ok(marked.includes(String.raw`
-Gem: # \*G\* \[a\](b) \<i\> \`x\`
+Gem: # \*G\* \[a\](b) \<i\> \`x\`, -  Studio
 `), marked);
   assert.ok(marked.includes(String.raw`
 > \# \*G\* \[a\](b) \<i\> \`x\` was used in this chat
+> \-  Studio was used in this chat
 > -  \*f\* \[1\].png (saved as ${"`f.png`"})
+>
 > \> 1. q
 > 2\) z
 > \-      code
 > - \# h
-`), marked);
+> -  \[x\] notes.txt
+>
+> file: ${"`late.txt`"}`), marked);
   // a chat sent by --folders into the canvas folder never takes a canvas's file name
   const at = "2025-01-01T01:00:00Z";
   const rows = [
@@ -442,7 +450,7 @@ test("--files: an attachment's real name beside the one Takeout stored it under"
   assert.deepEqual([...files], [["map_1a2b", "map-1a2b.jpeg"], ["notes", "notes.txt"]]);
   assert.equal(files.ambiguous, 0);
   const text = byName(run({ files }), "2025-03-01 Plan a trip to Lisbon 3 days, cheap.md").text;
-  assert.match(text, /\n> -  map\.jpg \(saved as `map-1a2b\.jpeg`, in Takeout as `map-1a2b\.jpg`\)\n> file: `notes\.txt`\n/);
+  assert.match(text, /\n> -  map\.jpg \(saved as `map-1a2b\.jpeg`, in Takeout as `map-1a2b\.jpg`\)\n>\n> file: `notes\.txt`\n/);
   // two real names sharing a stem: which one a stored file is can't be told, in either order
   for (const names of [["map-1a2b.jpeg", "map 1a2b.png"], ["map 1a2b.png", "map-1a2b.jpeg"]]) {
     const two = fileNames(names);

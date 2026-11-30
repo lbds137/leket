@@ -12,6 +12,7 @@ Plan a trip to Lisbon: 3 days, *cheap*
 > Trip Gem was used in this chat. Manage your Gems. <https://gemini.google.com/gems/view>
 > Attached 1 file.
 > -  map.jpg (saved as `map-1a2b.jpg`)
+>
 > file: `notes.txt`
 
 ### Gemini · 2025-03-01T09:00:00Z
