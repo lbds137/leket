@@ -6,7 +6,10 @@ const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
 
-const scenario = process.argv[2] || "full";
+// cdn-full-reject: cdn-full, except that the stuck decode fails when released, after its deadline
+const scenarioArg = process.argv[2] || "full";
+const lateDecodeRejects = scenarioArg === "cdn-full-reject";
+const scenario = lateDecodeRejects ? "cdn-full" : scenarioArg;
 const customTitle = process.argv[3];
 const lateTitle = process.argv[4];
 
@@ -1062,6 +1065,8 @@ const document = {
 
 let vnow = Date.UTC(2026, 10, 15, 12, 0, 0);
 const startVnow = vnow;
+// counts lines read while the default sweep still runs (TASK-70)
+const countsDuringSweep = new Set();
 const timers = new Map();
 let nextTimerId = 1;
 let pumpScheduled = false;
@@ -1233,10 +1238,11 @@ const sandbox = {
     // 127: more pixels than its 480x360 preview, but shorter
     const tag = (b - 4) & 0xff;
     // 140: a decode that outruns the collector's 1-minute deadline; its bitmap still arrives
-    // later (when the fetch stub releases it), and must be closed
+    // later (when the fetch stub releases it), and must be closed; cdn-full-reject: it fails then
     if (tag === 140) {
-      return new Promise((resolve) => {
+      return new Promise((resolve, reject) => {
         releaseHang = () => {
+          if (lateDecodeRejects) return reject(new Error("undecodable"));
           lateBitmaps++;
           resolve({ width: 1600, height: 1200, close() { lateBitmapCloses++; } });
         };
@@ -1592,7 +1598,12 @@ const isSweepTerminal = (s) =>
     // (cdn-stall and cdn-full: one CDN read waits out its 5-minute deadline first, and
     // cdn-full a photo decode its 1-minute one)
     const capMs = scenario === "cdn-stall" || scenario === "cdn-full" ? 15 * 60000 : 60000;
-    await waitUntil(() => isSweepTerminal(getStatusText()) || vnow - startVnow >= capMs);
+    await waitUntil(() => {
+      const terminal = isSweepTerminal(getStatusText());
+      // TASK-70: each counts line seen while the sweep still runs
+      if (!terminal) countsDuringSweep.add(getCountsText());
+      return terminal || vnow - startVnow >= capMs;
+    });
   }
 
   const statusAfterSweep = getStatusText();
@@ -1687,6 +1698,7 @@ const isSweepTerminal = (s) =>
     closeAfterSave,
     closedAtOnceAfterSave,
     countsAfterSweep,
+    countsDuringSweep: [...countsDuringSweep],
     elapsedMs,
     scrollHistory,
     panelCount,

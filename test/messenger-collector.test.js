@@ -950,11 +950,29 @@ test("38d. full-size photos (TASK-62): a CDN photo is saved from its attachment'
   assert.deepEqual(page.export.media_not_captured, []);
   // the scenario's other rows add data: photos, which have no size variants and are not counted
   assert.match(page.countsAfterSweep, /photos \d+ \(12 at preview size, 2 after a slow decode: Close and save again to retry them\)/);
+  // TASK-70: the retry hint waits for the sweep to end; Closing mid-sweep loses what was read
+  // (12 is the final count, so the 2 stalled photos are already counted mid-sweep, without the hint)
+  assert.ok(page.countsDuringSweep.some((c) => c.includes("photos 21 (12 at preview size),")), page.countsDuringSweep.join("\n"));
+  assert.deepEqual(page.countsDuringSweep.filter((c) => c.includes("slow decode")), [], "no retry hint mid-sweep");
   const dataPhotos = page.export.messages.flatMap((m) => m.media).filter((m) => m.kind === "photo" && m.full_size === null);
   assert.ok(dataPhotos.length > 0 && dataPhotos.every((m) => m.full_size_missing === null), "a data: photo has no full-size verdict");
 });
 
-test("38b. a CDN read that never finishes gives up at its deadline, is not waited on again, and the sweep still finishes", async () => {
+test("38d2. a stuck decode that fails after its deadline frees the decoder as a late bitmap does (TASK-69)", async () => {
+  const page = await runPage("cdn-full-reject");
+  const photo = (id) => page.export.messages.find((x) => x.id === id).media[0];
+  assert.match(page.statusAfterSweep, /^Done:/);
+  const hang = photo("msg-058");
+  assert.equal(hang.full_size_missing, "the full-size copy did not decode in time");
+  assert.equal(hang.full_size_stalled, true);
+  assert.equal(photo("msg-059").full_size_stalled, true, "skipped while the decode was stuck");
+  const again = photo("msg-060");
+  assert.equal(again.full_size, true, "the failure freed the decoder");
+  assert.equal(again.full_size_stalled, false);
+  assert.equal(page.lateBitmaps, 0, "no bitmap arrived");
+});
+
+test("38b.a CDN read that never finishes gives up at its deadline, is not waited on again, and the sweep still finishes", async () => {
   const page = await runPage("cdn-stall");
   assert.match(page.statusAfterSweep, /^Done:/);
   assert.ok(page.rowVisits["msg-049"] >= 2, "the row was visited again");

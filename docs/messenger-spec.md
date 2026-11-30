@@ -395,7 +395,9 @@ the photo link, the placeholders, and line-start escaping.
      while an earlier one was still decoding`), and after it they are again (TASK-69). Both
      cases set `full_size_stalled: true`. "Full size" means the copy the media viewer shows,
      not a claim about the original upload; the panel's counts line adds `(N at preview
-     size)`, or `(N at preview size, M after a slow decode: Close and save again to retry them)`, and
+     size)`, or, once the sweep has ended (Done, stalled, stopped or an error; mid-sweep a
+     Close would lose what was read, TASK-70), `(N at preview size, M after a slow decode:
+     Close and save again to retry them)`, and
      the Markdown note `(preview size: <reason>)`; the Markdown header adds `M photo(s) kept
      at preview size after a slow decode: saving the conversation again may get them at full
      size.` when M > 0. All reads

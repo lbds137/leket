@@ -170,15 +170,24 @@ test("TASK-69: the header counts photos kept at preview size after a slow decode
   const photo = (file, stalled) => ({ file, kind: "photo", full_size: false, full_size_missing: "x", full_size_stalled: stalled });
   const save = (messages) => R.renderMarkdown({ title: "T", time_zone: "UTC", messages: messages.map((m, i) => ({
     id: `m${i}`, time: "2026-11-15T10:00:00.000Z", sender: "S", text: null, kinds: ["media"], link: null, unsent: false, ...m })) });
-  const lineAfterMeta = (md) => md.split("\n\n")[2];
+  // the header's slow-decode line, found by its words; it sits before the first day heading
+  const stalledLine = (md) => {
+    const lines = md.split("\n");
+    const at = lines.findIndex((l) => l.includes("after a slow decode"));
+    const firstDay = lines.findIndex((l) => l.startsWith("## "));
+    assert.ok(firstDay > 0, "a day heading follows the header");
+    if (at === -1) return null;
+    assert.ok(at < firstDay, "the line is in the header, before the first day");
+    return lines[at];
+  };
   assert.equal(
-    lineAfterMeta(save([{ media: [photo("a.jpg", true), photo("b.jpg", false)] }, { media: [photo("c.jpg", true)] }])),
+    stalledLine(save([{ media: [photo("a.jpg", true), photo("b.jpg", false)] }, { media: [photo("c.jpg", true)] }])),
     "2 photos kept at preview size after a slow decode: saving the conversation again may get them at full size.",
   );
-  assert.equal(lineAfterMeta(save([{ media: [photo("a.jpg", true)] }])).split(" kept")[0], "1 photo");
-  // none stalled (or only on an unsent message, whose photos aren't shown): no line, the day heading follows the meta
+  assert.equal(stalledLine(save([{ media: [photo("a.jpg", true)] }])).split(" kept")[0], "1 photo");
+  // none stalled (or only on an unsent message, whose photos aren't shown): no line
   for (const messages of [[{ media: [photo("a.jpg", false)] }], [{ unsent: true, media: [photo("a.jpg", true)] }], [{ media: [] }]]) {
-    assert.match(lineAfterMeta(save(messages)), /^## /);
+    assert.equal(stalledLine(save(messages)), null);
   }
 });
 
