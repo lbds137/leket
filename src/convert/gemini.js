@@ -193,8 +193,9 @@ export function fileNames(names) {
   return m;
 }
 
-// a line break in a one-line field (a title, an attachment's or Gem's name) would end the
-// line it sits on: any run of \r and \n reads as one space
+// a line break in a one-line field (a title, an attachment's or Gem's name, a full
+// export's file name) would end the line it sits on: any run of \r and \n reads as one
+// space
 const oneLine = (s) => s.replace(/[\r\n]+/g, " ");
 
 // blockquote lines for what Takeout says about attachments and images; files (fileNames)
@@ -207,11 +208,13 @@ function fileLines(e, files) {
   };
   const lines = [], named = new Set();
   for (const s of list(e.subtitles)) {
-    let text = oneLine(str(s?.name).trim());
+    const name = str(s?.name);
+    if (name.includes("\n")) continue; // a Canvas document: written to canvases/
+    let text = oneLine(name.trim());
     const url = str(s?.url);
-    if (str(s?.name).includes("\n")) continue; // a Canvas document: written to canvases/
-    // a link holds no space (one ends a <…> autolink), so a line break in it is dropped
-    if (/^https?:/.test(url)) text += ` <${url.replace(/[\r\n]+/g, "")}>`;
+    // a link that can't be a <…> autolink (a space, control character, < or > in it) is
+    // shown as code instead: joining it across a break could point somewhere else
+    if (/^https?:/.test(url)) text += /[\x00-\x20\x7f<>]/.test(url) ? ` ${codeSpan(url)}` : ` <${url}>`;
     else if (url) { named.add(url); text += ` (saved as ${shownName(url)})`; }
     lines.push(`> ${text}`);
   }
@@ -338,7 +341,9 @@ export function plan({ rows, other: otherProducts = 0, siteTurns: siteAdded = 0 
     for (let k = 2; takenCanvas.has(name.toLowerCase()); k++) name = `${base} (${k}).md`;
     takenCanvas.add(name.toLowerCase());
     canvasNames.set(e, name);
-    canvasFiles.push({ folder: canvasDir, name, text: `${doc}\n`, kind: "canvas" });
+    // a lone \r doesn't make a Canvas (canvasDoc looks for \n), but once one does, its
+    // \r\n and \r are written as \n like every other file's
+    canvasFiles.push({ folder: canvasDir, name, text: `${doc.replace(/\r\n?/g, "\n")}\n`, kind: "canvas" });
   }
   const canvasLink = (from) => (e) => {
     const name = canvasNames.get(e);
@@ -381,7 +386,7 @@ export function plan({ rows, other: otherProducts = 0, siteTurns: siteAdded = 0 
     if (fromSite) head.push(`Read from gemini.google.com: ${fromSite} ${fromSite === 1 ? "turn" : "turns"} Takeout left out${onlySite ? " (Takeout has none of this chat)" : ""}`);
     const hasFull = Object.hasOwn(full, cid);
     if (hasFull) {
-      head.push(`Full export: [${escapeText(full[cid])}](${pathTo(folder, full[cid])}) (made with the AI Chat Exporter plug-in; ` +
+      head.push(`Full export: [${escapeText(oneLine(full[cid]))}](${pathTo(folder, full[cid])}) (made with the AI Chat Exporter plug-in; ` +
         "has the reply text Takeout removed, and Gemini's thinking steps)");
       fullLinked++;
     }
