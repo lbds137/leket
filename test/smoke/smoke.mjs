@@ -763,7 +763,7 @@ async function scenarios(cdp, downloads) {
     const gone = await call;
     // this Chromium sends only the detach for a call in flight; one that first answered it
     // with a closed-target CDP error ("Target closed (-32000)"; "No target with given id
-    // found (-32000)" is one too) would be right too, and is let through. Any other CDP
+    // found (-32000)" is one too) would be right, and is let through. Any other CDP
     // error (bad params, unknown method) is not
     const detached = gone === `Runtime.evaluate of "new Promise(() => {})" in page about:blank: its session detached before answering`;
     // only the detach form names its page, so the check says which form it saw

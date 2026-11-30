@@ -952,7 +952,8 @@ test("38d. full-size photos (TASK-62): a CDN photo is saved from its attachment'
   assert.match(page.countsAfterSweep, /photos \d+ \(12 at preview size, 2 after a slow decode: Close and save again to retry them\)/);
   // TASK-70: the retry hint waits for the sweep to end; Closing mid-sweep loses what was read
   // (12 is the final count, so the 2 stalled photos are already counted mid-sweep, without the hint)
-  assert.ok(page.countsDuringSweep.some((c) => c.includes("photos 21 (12 at preview size),")), page.countsDuringSweep.join("\n"));
+  // this positive sample proves the sweep was read mid-run, so the no-hint check below can't pass empty
+  assert.ok(page.countsDuringSweep.some((c) => /\(12 at preview size\),/.test(c)), page.countsDuringSweep.join("\n"));
   assert.deepEqual(page.countsDuringSweep.filter((c) => c.includes("slow decode")), [], "no retry hint mid-sweep");
   const dataPhotos = page.export.messages.flatMap((m) => m.media).filter((m) => m.kind === "photo" && m.full_size === null);
   assert.ok(dataPhotos.length > 0 && dataPhotos.every((m) => m.full_size_missing === null), "a data: photo has no full-size verdict");

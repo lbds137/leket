@@ -177,6 +177,11 @@ Gem: # \*G\* \[a\](b) \<i\> \`x\`, -  Studio
     details: [{ url: "https://gemini.google.com/app/abc" }],
     subtitles: [{ name: `${ls} was used in this chat. Manage your Gems.` }] }] }])).files.find((f) => f.id === "abc").text;
   assert.ok(sep.includes(`\nGem: ${ls}\n`), sep);
+  // the spaces before "was used" are Takeout's, not the name's: "x  was used" is Gem x
+  const spaced = plan(collect([{ rows: [{ header: "Gemini Apps", title: "Prompted hi", time: "2025-01-01T00:00:00Z",
+    details: [{ url: "https://gemini.google.com/app/abc" }],
+    subtitles: [{ name: "x  was used in this chat" }] }] }])).files.find((f) => f.id === "abc").text;
+  assert.ok(spaced.includes("\nGem: x\n"), spaced);
   // a chat sent by --folders into the canvas folder never takes a canvas's file name
   const at = "2025-01-01T01:00:00Z";
   const rows = [
