@@ -117,6 +117,8 @@
   // [{ name, blob }] in capture order
   const capturedFiles = [];
   let totalPhotos = 0;
+  // photos kept at preview size because the full-size copy was missing or failed
+  let totalPreviewPhotos = 0;
   let totalVideos = 0;
   let totalBytes = 0;
 
@@ -187,7 +189,7 @@
     heading.textContent = `Leket: ${nameOf(threadTitle())}`;
     const mb = (totalBytes / 1048576).toFixed(1);
     const large = totalBytes > LARGE_BYTES ? LARGE_NOTE : "";
-    countsLine.textContent = `${seen.size} messages, oldest ${oldestDay()}, photos ${totalPhotos}, videos ${totalVideos}, ${mb} MB${large}`;
+    countsLine.textContent = `${seen.size} messages, oldest ${oldestDay()}, photos ${totalPhotos}${totalPreviewPhotos ? ` (${totalPreviewPhotos} at preview size)` : ""}, videos ${totalVideos}, ${mb} MB${large}`;
   };
 
   const ROW_SEL = 'div[data-message-id][data-scope="messages_table"]';
@@ -377,6 +379,75 @@
     // the saved file carries the type its name says (slice re-labels without copying)
     const out = cdn && blob.type !== mime ? blob.slice(0, size, mime) : blob;
     return { size, head, tail, blob: out, mime };
+  };
+
+  // A CDN photo's row img is a size-capped preview (fbcdn's stp=). The attachment in the
+  // img's own fiber chain names the uncapped copy the media viewer shows: playableUrl (seen
+  // live 11-29: 13 fibers up, the same path with its own signature, 2048x1542 against the
+  // row's 480x361). Only a CDN address on the preview's path counts, so a neighbour's
+  // attachment never stands in; the signature covers the query, so stp is never edited.
+  const ATTACHMENT_DEPTH = 30;
+  const fullSizeSource = (img) => {
+    const fKey = Object.keys(img).find((k) => k.startsWith("__reactFiber$"));
+    for (let f = fKey ? img[fKey] : null, depth = 0; f && depth <= ATTACHMENT_DEPTH; f = f.return, depth++) {
+      const att = f.memoizedProps && f.memoizedProps.attachment;
+      if (!att || typeof att !== "object") continue;
+      const url = typeof att.playableUrl === "string" ? att.playableUrl : "";
+      return isCdnSource(url) ? url : null;
+    }
+    return null;
+  };
+  const samePath = (a, b) => {
+    try {
+      const x = new URL(a);
+      const y = new URL(b);
+      return x.hostname === y.hostname && x.pathname === y.pathname;
+    } catch {
+      return false;
+    }
+  };
+  // the kept photo's pixel size, read from its own bytes (null when they don't decode here)
+  const decodedSize = async (blob) => {
+    if (typeof createImageBitmap !== "function") return null;
+    try {
+      const bm = await createImageBitmap(blob);
+      const dims = [bm.width, bm.height];
+      if (typeof bm.close === "function") bm.close();
+      return dims[0] > 0 && dims[1] > 0 ? dims : null;
+    } catch {
+      return null;
+    }
+  };
+  // → the photo to keep: the full-size copy when the page names one and it reads, else the
+  // preview with why (fullSize null: a data: or blob: photo, which has no size variants)
+  // (full size here means the copy the media viewer shows, not a claim about the upload)
+  const readPhoto = async (img, src) => {
+    // the row's size is read before any await: a virtualized row can be recycled meanwhile
+    const rowWidth = img.naturalWidth;
+    const rowHeight = img.naturalHeight;
+    const preview = async (fullSize, why) => ({
+      ...(await readMediaSource(src)),
+      width: rowWidth,
+      height: rowHeight,
+      fullSize,
+      why,
+    });
+    if (!isCdnSource(src)) return preview(null, null);
+    const fullSrc = fullSizeSource(img);
+    if (!fullSrc || !samePath(fullSrc, src)) return preview(false, "the page named no full-size copy");
+    if (fullSrc === src) return preview(true, null);
+    let full;
+    try {
+      full = await readMediaSource(fullSrc);
+    } catch (err) {
+      return preview(false, `the full-size copy failed: ${(err && err.message) || String(err)}`);
+    }
+    const dims = await decodedSize(full.blob);
+    // smaller on either side loses detail there, so the preview is kept
+    if (dims && (dims[0] < rowWidth || dims[1] < rowHeight)) {
+      return preview(false, `the full-size copy was smaller (${dims[0]}x${dims[1]})`);
+    }
+    return { ...full, width: dims ? dims[0] : null, height: dims ? dims[1] : null, fullSize: true, why: null };
   };
 
   const withCollisionSuffix = (base, k) => {
@@ -725,7 +796,7 @@
                 continue;
               }
               try {
-                const { size, head, tail, blob, mime } = await readMediaSource(src);
+                const { size, head, tail, blob, mime, width, height, fullSize, why } = await readPhoto(img, src);
                 if (closed || checkMoved()) return;
                 clearNotCaptured(entry, slot, key);
                 entry.capturedKeys.add(key);
@@ -739,11 +810,14 @@
                   file,
                   kind: "photo",
                   mime,
-                  width: img.naturalWidth,
-                  height: img.naturalHeight,
+                  width,
+                  height,
                   bytes: size,
                   duration_s: null,
+                  full_size: fullSize,
+                  full_size_missing: why,
                 });
+                if (fullSize === false) totalPreviewPhotos++;
                 capturedFiles.push({ name: file, blob });
                 totalBytes += size;
                 totalPhotos++;

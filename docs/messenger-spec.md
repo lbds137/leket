@@ -117,6 +117,9 @@ Message = { id, time (ISO|null), sender_id (string|null), sender (string|null),
   kinds: [string],   // per contentKinds, plus "video" when seen
   link: string|null, media: [Media] }
 Media = { file, kind: "photo"|"video", mime, width, height, bytes, duration_s }      // file = name inside messenger-media/
+  // a photo also carries full_size (true | false | null: a data: or blob: photo, no size
+  // variants) and full_size_missing (string|null: why a CDN photo is at preview size);
+  // width/height are null when the kept full-size bytes don't decode in the page
 ```
 
 `normalize()` returns a Message with `link: null` and `media: []`. The collector fills
@@ -168,7 +171,7 @@ A classic script, with no `import` or `export`. It is injected into the page bef
 - `safePart(s, max)` → `s` with every character outside `[\p{L}\p{N}._-]` replaced by `_`,
   runs of `_` collapsed, leading dots stripped, and cut to `max` characters (default 40);
   `"x"` if that leaves it empty. `mediaName(day, messageId, n, mime)` →
-  `<day>_<safePart(messageId)>_<n>.<jpg|png|webp|gif|mp4|webm|mov|bin>` (by MIME type). Uniqueness comes from the
+  `<day>_<safePart(messageId)>_<n>.<jpg|png|webp|gif|avif|heic|heif|mp4|webm|mov|bin>` (by MIME type). Uniqueness comes from the
   collector, not the name: it appends `-2`, `-3` and so on when a name is already taken,
   comparing names case-insensitively (the export tab folds case, since a zip unpacked on
   macOS or Windows holds `a.jpg` and `A.JPG` as one file). `validMediaName(name)` (a bare
@@ -364,9 +367,23 @@ the photo link, the placeholders, and line-start escaping.
      `blob.slice(0, 64)`, `blob.slice(Math.max(0, size - 64))` and `blob.size` (never
      calling `arrayBuffer()` on the whole blob, and keeping the Blob itself for posting),
      sniffing the first 12 bytes when `blob.type` is empty (JPEG `FF D8 FF`, PNG `89 50 4E 47`, GIF `47 49 46 38`, WEBP
-     `RIFF....WEBP`, MP4/MOV `....ftyp`, WEBM `1A 45 DF A3`, else empty → `.bin`). All reads
+     `RIFF....WEBP`, MP4/MOV `....ftyp`, WEBM `1A 45 DF A3`, else empty → `.bin`). A CDN
+     photo's row `<img>` is a size-capped preview (fbcdn's `stp=`; observed 11-29: 480x361 in
+     the row, 2048x1542 in the media viewer). Walking at most 30 fibers up from the `<img>`,
+     the first `memoizedProps.attachment` names the full-size copy in `playableUrl` (observed
+     11-29: 13 fibers up, exactly the viewer's address; same path, a different `oh`
+     signature, so `stp` is never edited). That copy is read instead, by the CDN rules above,
+     only when it is a CDN address on the preview's host and path; its width and height come
+     from `createImageBitmap` on its bytes. The preview is read and kept instead, with
+     `full_size: false` and the reason in `full_size_missing`, when the page names no such
+     copy (`the page named no full-size copy`), its read fails (`the full-size copy failed:
+     <message>`) or it decodes narrower or shorter than the preview (`the full-size copy was
+     smaller (<w>x<h>)`). "Full size" means the copy the media viewer shows, not a claim
+     about the original upload; the panel's counts line adds `(N at preview size)` and the
+     Markdown note `(preview size: <reason>)`. All reads
      in a harvest finish before the next scroll step. Each captured item is a `{ file, kind,
-     mime, width, height, bytes, duration_s }` entry on `message.media` (`n` in `mediaName`
+     mime, width, height, bytes, duration_s }` entry on `message.media` (photos add
+     `full_size` and `full_size_missing`; `n` in `mediaName`
      is the 1-based capture order within the message; case-insensitive collisions across the
      save insert `-2`, `-3`, … before the extension while staying ≤ 120 chars and passing
      `validMediaName`). Seen media not captured by the end of the sweep gets one
