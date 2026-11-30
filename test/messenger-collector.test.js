@@ -93,6 +93,7 @@ const WARM = [
   ["cdn"],
   ["cdn-stall"],
   ["cdn-mime"],
+  ["cdn-full"],
   ["e2ee-cipher"],
   ["e2ee-cipher-noack"],
   ["e2ee-cipher", ["Messenger | Facebook"]],
@@ -797,6 +798,46 @@ test("38. Facebook CDN media (TASK-61): https photos and videos on *.fbcdn.net a
   assert.equal(msgOf("msg-049").media.length, 0, "none of them is saved as a photo");
   assert.deepEqual(why("msg-045"), []);
   assert.deepEqual(why("msg-046"), []);
+});
+
+test("38d. full-size photos (TASK-62): a CDN photo is saved from its attachment's full-size address at the size its bytes decode to; a full copy that stalls, is missing, belongs to another path or decodes smaller leaves the preview, with why", async () => {
+  const page = await runPage("cdn-full");
+  const photo = (id) => {
+    const media = page.export.messages.find((x) => x.id === id).media;
+    assert.equal(media.length, 1, `${id} keeps one photo`);
+    assert.ok(page.posted.files.some((f) => f.name === media[0].file), `${id}'s photo is in the zip`);
+    return media[0];
+  };
+  const big = photo("msg-045");
+  assert.equal(big.full_size, true);
+  assert.equal(big.full_size_missing, null);
+  assert.deepEqual([big.width, big.height], [2048, 1536], "the size of the bytes kept, not the row preview's");
+  assert.ok(page.fetchCalls.includes("https://scontent.xx.fbcdn.net/v/t1/big.jpg?oh=full"));
+  assert.ok(!page.fetchCalls.some((u) => u.includes("big.jpg?stp=")), "the preview is not read when the full copy is");
+
+  const slow = photo("msg-046");
+  assert.equal(slow.full_size, false);
+  assert.equal(slow.full_size_missing, "the full-size copy failed: timed out");
+  assert.deepEqual([slow.width, slow.height], [480, 360]);
+  assert.equal(page.fetchCalls.filter((u) => u.includes("slow.jpg?oh=full")).length, 1, "the stalled full copy is waited on once");
+
+  for (const id of ["msg-047", "msg-048"]) {
+    const p = photo(id);
+    assert.equal(p.full_size, false);
+    assert.equal(p.full_size_missing, "the page named no full-size copy");
+  }
+  assert.ok(!page.fetchCalls.some((u) => u.includes("theirs.jpg")), "a neighbour's full-size address is never read");
+
+  const small = photo("msg-049");
+  assert.equal(small.full_size, false);
+  assert.equal(small.full_size_missing, "the full-size copy was smaller (2048x300)", "shorter than the preview, though more pixels in all");
+  assert.deepEqual([small.width, small.height], [480, 360]);
+
+  assert.deepEqual(page.export.media_not_captured, []);
+  // the scenario's other rows add data: photos, which have no size variants and are not counted
+  assert.match(page.countsAfterSweep, /photos \d+ \(4 at preview size\)/);
+  const dataPhotos = page.export.messages.flatMap((m) => m.media).filter((m) => m.kind === "photo" && m.full_size === null);
+  assert.ok(dataPhotos.length > 0 && dataPhotos.every((m) => m.full_size_missing === null), "a data: photo has no full-size verdict");
 });
 
 test("38b. a CDN read that never finishes gives up at its deadline, is not waited on again, and the sweep still finishes", async () => {

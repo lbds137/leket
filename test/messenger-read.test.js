@@ -97,6 +97,10 @@ test("safePart and mediaName sanitize ids with /, $, =, .. and a leading dot", (
   assert.equal(R.mediaName("2026-11-15", "m1", 6, "video/webm"), "2026-11-15_m1_6.webm");
   assert.equal(R.mediaName("2026-11-15", "m1", 7, "video/quicktime"), "2026-11-15_m1_7.mov");
   assert.equal(R.mediaName("2026-11-15", "m1", 8, "application/octet-stream"), "2026-11-15_m1_8.bin");
+  // a CDN avif or heic photo keeps its own extension (carried low from #247)
+  assert.equal(R.mediaName("2026-11-15", "m1", 9, "image/avif"), "2026-11-15_m1_9.avif");
+  assert.equal(R.mediaName("2026-11-15", "m1", 10, "image/heic"), "2026-11-15_m1_10.heic");
+  assert.equal(R.mediaName("2026-11-15", "m1", 11, "image/heif"), "2026-11-15_m1_11.heif");
 });
 
 test("normalize handles both e2ee-shaped and plain-shaped message objects", () => {

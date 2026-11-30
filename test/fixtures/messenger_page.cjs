@@ -73,6 +73,16 @@ const cdnStore = new Map([
   ["https://scontent.xx.fbcdn.net/v/t1/octet.jpg", { bytes: makeJpegBytes(114), type: "application/octet-stream" }],
   ["https://scontent.xx.fbcdn.net/v/t1/fake_jpeg.jpg", { bytes: Buffer.from("\n<!doctype html><p>error</p>"), type: "image/jpeg" }],
   ["https://scontent.xx.fbcdn.net/v/t1/bom_json.jpg", { bytes: Buffer.from("\ufeff [{\"error\":1}]"), type: "image/jpeg" }],
+  // cdn-full (TASK-62): a row preview and its full-size copy share a path and differ in the
+  // query, so these are looked up by the whole address first
+  ["https://scontent.xx.fbcdn.net/v/t1/big.jpg?stp=dst-jpg_s480x480&oh=prev", { bytes: makeJpegBytes(120), type: "image/jpeg" }],
+  ["https://scontent.xx.fbcdn.net/v/t1/big.jpg?oh=full", { bytes: makeJpegBytes(121), type: "image/jpeg" }],
+  ["https://scontent.xx.fbcdn.net/v/t1/slow.jpg?stp=dst-jpg_s480x480&oh=prev", { bytes: makeJpegBytes(122), type: "image/jpeg" }],
+  ["https://scontent.xx.fbcdn.net/v/t1/slow.jpg?oh=full", { stall: true }],
+  ["https://scontent.xx.fbcdn.net/v/t1/bare.jpg", { bytes: makeJpegBytes(123), type: "image/jpeg" }],
+  ["https://scontent.xx.fbcdn.net/v/t1/mine.jpg", { bytes: makeJpegBytes(124), type: "image/jpeg" }],
+  ["https://scontent.xx.fbcdn.net/v/t1/small.jpg?stp=dst-jpg_s480x480&oh=prev", { bytes: makeJpegBytes(126), type: "image/jpeg" }],
+  ["https://scontent.xx.fbcdn.net/v/t1/small.jpg?oh=full", { bytes: makeJpegBytes(127), type: "image/jpeg" }],
   ["https://scontent.xx.fbcdn.net/v/t1/avif.jpg", { bytes: Buffer.from([0, 0, 0, 0x1c, 0x66, 0x74, 0x79, 0x70, 0x61, 0x76, 0x69, 0x66, 1, 2, 3, 4]), type: "image/avif" }],
 ]);
 
@@ -373,7 +383,7 @@ for (let i = 0; i < TOTAL_ROWS; i++) {
   } else if (i === 40) {
     bits = 3;
     text = "media row with small icons and one real photo";
-  } else if ((i >= 44 && i <= 48 && (scenario === "settled" || scenario === "cdn")) || (i === 48 && (scenario === "cdn-stall" || scenario === "cdn-mime"))) {
+  } else if ((i >= 44 && i <= 48 && (scenario === "settled" || scenario === "cdn" || scenario === "cdn-full")) || (i === 48 && (scenario === "cdn-stall" || scenario === "cdn-mime"))) {
     bits = 3;
     text = `https media row ${i}`;
   } else if (i === 42 || i === 43) {
@@ -651,6 +661,32 @@ function buildRowDom(spec) {
       naturalHeight: 720,
       getBoundingClientRect: () => ({ width: 480, height: 360 }),
     }));
+  } else if (spec.index >= 44 && spec.index <= 48 && scenario === "cdn-full") {
+    // TASK-62: each row photo is a capped preview; its img's fiber chain carries the
+    // attachment (13 fibers up, as seen live) whose playableUrl names the full-size copy
+    const base = "https://scontent.xx.fbcdn.net/v/t1/";
+    const cases = {
+      44: { name: "big", full: `${base}big.jpg?oh=full` }, // read at full size
+      45: { name: "slow", full: `${base}slow.jpg?oh=full` }, // the full copy never answers
+      46: { name: "bare", full: undefined }, // no attachment in the chain
+      47: { name: "mine", full: `${base}theirs.jpg?oh=full` }, // a neighbour's attachment
+      48: { name: "small", full: `${base}small.jpg?oh=full` }, // the full copy decodes shorter than the preview
+    };
+    const c = cases[spec.index];
+    const src = c.name === "bare" || c.name === "mine" ? `${base}${c.name}.jpg` : `${base}${c.name}.jpg?stp=dst-jpg_s480x480&oh=prev`;
+    const img = makeEl("img", {
+      src,
+      complete: true,
+      naturalWidth: 480,
+      naturalHeight: 360,
+      getBoundingClientRect: () => ({ width: 480, height: 360 }),
+    });
+    if (c.full !== undefined) {
+      let fiber = { memoizedProps: { attachment: { playableUrl: c.full, previewUrl: src } }, return: null };
+      for (let d = 0; d < 13; d++) fiber = { memoizedProps: d === 0 ? { src } : {}, return: fiber };
+      img.__reactFiber$img = fiber;
+    }
+    row.appendChild(img);
   } else if (spec.index === 45 && scenario === "cdn") {
     row.appendChild(makeEl("video", {
       src: "https://video-abc1-1.xx.fbcdn.net/v/t2/clip_1.mp4?oh=sig",
@@ -1010,7 +1046,7 @@ const fakeFetch = async (url, opts) => {
   if (s.startsWith("https://")) {
     // Facebook's CDN (scenario "cdn"): the signed query is ignored, as a remount changes it
     const path = s.split("?")[0];
-    const cdn = cdnStore.get(path);
+    const cdn = cdnStore.get(s) || cdnStore.get(path);
     if (!cdn) throw new Error(`unexpected https fetch: ${path}`);
     cdnFetchOpts.push(opts);
     // a stall answers nothing until its signal aborts (as a real fetch does)
@@ -1104,6 +1140,14 @@ const sandbox = {
   atob: (b64) => Buffer.from(b64, "base64").toString("binary"),
   btoa: (bin) => Buffer.from(bin, "binary").toString("base64"),
   fetch: fakeFetch,
+  // decodes a synthetic JPEG by its tag byte (makeJpegBytes puts 4 + tag at offset 4)
+  async createImageBitmap(blob) {
+    const [b] = new Uint8Array(await blob.slice(4, 5).arrayBuffer());
+    // 127: more pixels than its 480x360 preview, but shorter
+    const dims = { 121: [2048, 1536], 127: [2048, 300] }[(b - 4) & 0xff];
+    if (!dims) throw new Error("undecodable");
+    return { width: dims[0], height: dims[1], close() {} };
+  },
   AbortController,
   // the real URL class (the collector parses hosts with it), with the object-URL statics stubbed
   URL: class extends URL {

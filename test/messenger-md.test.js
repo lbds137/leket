@@ -149,6 +149,14 @@ test("notes: unsent hides media, fallback without an entry, partial capture, lin
   "![photo](messenger-media/p.jpg)\\\n[photo, not captured]\\\n[video, not captured]");
   assert.equal(notes({ kinds: ["media"], media: [{ file: "v.mp4", kind: "video", duration_s: 9.6 }] }),
     "[video, 10 s](messenger-media/v.mp4)");
+  // TASK-62: a photo kept at preview size says why; full size or no verdict adds nothing
+  assert.equal(notes({ kinds: ["media"], media: [{ file: "p.jpg", kind: "photo", full_size: false,
+    full_size_missing: "the full-size copy failed: HTTP 403" }] }),
+  "![photo](messenger-media/p.jpg) (preview size: the full-size copy failed: HTTP 403)");
+  for (const full_size of [true, null]) {
+    assert.equal(notes({ kinds: ["media"], media: [{ file: "p.jpg", kind: "photo", full_size, full_size_missing: null }] }),
+      "![photo](messenger-media/p.jpg)");
+  }
 
   const link = "https://example.com/a b/<c>\\d(1)";
   const md = one({ kinds: ["link"], link });

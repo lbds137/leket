@@ -16,6 +16,9 @@
     "image/png": "png",
     "image/webp": "webp",
     "image/gif": "gif",
+    "image/avif": "avif",
+    "image/heic": "heic",
+    "image/heif": "heif",
     "video/mp4": "mp4",
     "video/webm": "webm",
     "video/quicktime": "mov",
@@ -262,7 +265,11 @@
             const secs = Number.isFinite(med.duration_s) ? `, ${Math.round(med.duration_s)} s` : "";
             notes.push(`[video${secs}](messenger-media/${med.file})`);
           } else {
-            notes.push(`![photo](messenger-media/${med.file})`);
+            // a photo kept at preview size says so, and why the full-size copy is missing
+            const preview = med.full_size === false
+              ? ` (preview size: ${escapeInline(String(med.full_size_missing || "no reason recorded"))})`
+              : "";
+            notes.push(`![photo](messenger-media/${med.file})${preview}`);
           }
         }
         const kinds = m.kinds || [];
