@@ -304,15 +304,19 @@
   }
 
   // What stayed encrypted, by part: a message's own text, or the quote of the message it
-  // replies to (TASK-50). An entry with no part (none were written so) counts as a text.
+  // replies to (TASK-50). The collector always writes a part; any entry without "reply"
+  // counts as a text, as every entry did before.
   function unreadParts(list) {
     let texts = 0;
     let quotes = 0;
-    for (const x of Array.isArray(list) ? list : []) x && x.part === "reply" ? quotes++ : texts++;
+    for (const x of Array.isArray(list) ? list : []) {
+      if (x && x.part === "reply") quotes++;
+      else texts++;
+    }
     return { texts, quotes };
   }
   // "7 texts and 1 quoted message", "" for none; `verb` adds "was"/"were" for the total
-  function unreadPhrase({ texts, quotes }, verb = false) {
+  function unreadPhrase({ texts = 0, quotes = 0 } = {}, verb = false) {
     const parts = [];
     if (texts) parts.push(`${texts} ${texts === 1 ? "text" : "texts"}`);
     if (quotes) parts.push(`${quotes} ${quotes === 1 ? "quoted message" : "quoted messages"}`);

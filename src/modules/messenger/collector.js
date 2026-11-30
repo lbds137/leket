@@ -941,7 +941,7 @@
     const phrase = unreadPhrase(parts, true);
     return phrase ? ` ${phrase} still encrypted and saved as "could not be read".` : "";
   };
-  const unreadCount = () => {
+  const unreadSoFar = () => {
     const parts = { texts: 0, quotes: 0 };
     for (const e of seen.values()) {
       if (e.textUnread) parts.texts++;
@@ -951,7 +951,7 @@
   };
   const skipNote = () => {
     const rows = unreadableRows.size > 0 ? ` (${unreadableRows.size} ${unreadableRows.size === 1 ? "row" : "rows"} could not be read)` : "";
-    return `${rows}${unreadNote(unreadCount())}`;
+    return `${rows}${unreadNote(unreadSoFar())}`;
   };
 
   const finishStopped = () => {
