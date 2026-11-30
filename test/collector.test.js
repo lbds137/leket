@@ -75,8 +75,13 @@ const WARM = [
   ["dm", [], { START_AT: "2021-01-04" }],
   ["dm", [], { START_AT: "2021-01-10" }],
   ["dm", [], { START_AT: "2021-01-08" }],
+  ["dm", [], { DATE_BAD: "start-at" }],
   ["dm-forward"],
   ["auto"],
+  ["auto", [], { DATE_BAD: "stop-at" }],
+  ["auto", [], { DATE_BAD: "start-at" }],
+  ["auto", [], { STOP_AT: "2021-01-01" }],
+  ["auto", [], { DATE_BAD_AT_STEP: "3" }],
   ["auto", [], { AUTO_QUOTE: "1" }],
   ["auto", [], { AUTO_QUOTE: "short" }],
   ["auto", [], { AUTO_QUOTE: "nested" }],
@@ -300,14 +305,52 @@ test("attachment sizes are kept, the newest edge is in the export, and the panel
   assert.equal(d.reached_until, d.messages[d.messages.length - 1].datetime);
 });
 
-test("the date fields carry their name and format in a visible label, not only the placeholder", async () => {
+test("the date fields are date pickers, each in a visible label naming it", async () => {
   const page = await runPage("dm", [], { START_AT: "2021-01-04" });
+  const picker = { type: "date", min: "2015-01-01", max: "9999-12-31" };
   assert.deepEqual(page.fieldLabels, [
-    { words: "start at (YYYY-MM-DD, optional)", name: "start-at", placeholder: "YYYY-MM-DD" },
-    { words: "stop at (YYYY-MM-DD, optional)", name: "stop-at", placeholder: "YYYY-MM-DD" },
+    { words: "start at (optional, a UTC day)", name: "start-at", ...picker },
+    { words: "stop at (optional, a UTC day)", name: "stop-at", ...picker },
   ]);
   // the labelled start field is the one the save reads
   assert.equal(page.export.start_at, "2021-01-04");
+  assert.equal(page.dateError, "");
+  assert.deepEqual(page.invalid, ["false", "false"]);
+});
+
+test("a half-typed stop-at date blocks Auto-scroll and says why, instead of climbing to the start", async () => {
+  const page = await runPage("auto", [], { DATE_BAD: "stop-at" });
+  assert.equal(page.loads, 0, "nothing scrolled");
+  assert.deepEqual(page.paces, []);
+  assert.equal(page.dateError, `The "stop at" date can't be read: pick a whole day from its calendar (2015 or later), or clear it.`);
+  assert.deepEqual(page.invalid, ["false", "true"]);
+  // the same for start-at, whose reason names it
+  const start = await runPage("auto", [], { DATE_BAD: "start-at" });
+  assert.equal(start.loads, 0);
+  assert.match(start.dateError, /^The "start at" date can't be read/);
+  assert.deepEqual(start.invalid, ["true", "false"]);
+});
+
+test("a whole stop-at date stops the climb at that day", async () => {
+  const page = await runPage("auto", [], { STOP_AT: "2021-01-01" });
+  assert.equal(page.loads, 1);
+  assert.match(page.status, / — reached 2021-01-01$/);
+  assert.equal(page.dateError, "");
+});
+
+test("a stop-at date made unreadable mid-climb stops the climb, not runs it to the start", async () => {
+  const page = await runPage("auto", [], { DATE_BAD_AT_STEP: "3" });
+  assert.ok(page.loads < 25, `stopped before the start (${page.loads} loads)`);
+  assert.match(page.status, / — stopped: The "stop at" date can't be read/);
+  assert.ok(!/reached the start/.test(page.status));
+});
+
+test("Save still saves with a half-typed start-at, and says it recorded none", async () => {
+  const page = await runPage("dm", [], { DATE_BAD: "start-at" });
+  assert.equal(page.export.messages.length, 7);
+  assert.equal(page.export.start_at, null);
+  assert.match(page.status, /; "start at" could not be read, so this save records no start-at \(fix it and save again to have it checked\)$/);
+  assert.match(page.dateError, /^The "start at" date can't be read/);
 });
 
 test("start at records a chunk's newest edge and calls the overlap harmless", async () => {

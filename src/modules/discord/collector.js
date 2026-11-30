@@ -579,13 +579,11 @@
     "box-sizing:border-box;max-width:min(420px,calc(100vw - 24px));max-height:calc(100vh - 76px);overflow:auto;" +
     "font:13px/1.5 system-ui,-apple-system,'Segoe UI',sans-serif;text-align:left;padding:8px 12px;border-radius:8px;" +
     "border:1px solid #9499a3;border-top:3px solid #F3C969;box-shadow:0 2px 8px rgba(0,0,0,.5)";
-  // the rules inline styles can't carry, scoped to the panel: the inputs' placeholder text,
-  // at AA on their #2b2d31 field (#bec5cd, 7.9:1) instead of Chrome's grey (about 3:1); a
-  // hover look for the buttons, a brightness lift (a border colour would lose to the
-  // inline borders, and Save's border is already the accent); and the keyboard focus ring
+  // the rules inline styles can't carry, scoped to the panel: a hover look for the buttons,
+  // a brightness lift (a border colour would lose to the inline borders, and Save's border
+  // is already the accent); and the keyboard focus ring
   const panelStyle = document.createElement("style");
-  panelStyle.textContent = "#leket-panel input::placeholder{color:#bec5cd;opacity:1}"
-    + "#leket-panel button:hover:not(:disabled){filter:brightness(1.15)}"
+  panelStyle.textContent = "#leket-panel button:hover:not(:disabled){filter:brightness(1.15)}"
     + "#leket-panel button:focus-visible,#leket-panel input:focus-visible{outline:2px solid #b6beff;outline-offset:2px}";
   panel.appendChild(panelStyle);
   const heading = document.createElement("div");
@@ -667,23 +665,55 @@
   // clipped: messages on or after the day only overlap the chunk before, and Save warns
   // when the newest message is more than a day older (a jump that landed too far back and
   // may have left a gap).
-  // each date field sits inside a visible label with its name and format: a placeholder
-  // alone disappears once she types (WCAG 3.3.2)
+  // each date field is a date picker (its value is still YYYY-MM-DD) inside a visible label
+  // with its name (WCAG 3.3.2). A date typed only in part, or outside min..max, holds no
+  // value: in Chromium it reads "" with validity.badInput, or a range error (a year typed
+  // with six digits is otherwise a valid "202455-01-01"; probed on Chromium 1255), so the
+  // fields are judged by their validity, not their value, and an unreadable one blocks
+  // Auto-scroll with a visible reason instead of reading as no date. min is the snowflake
+  // epoch: Discord has no message older
   const dateField = (name, words) => {
     const label = document.createElement("label");
     label.style.cssText = "display:block;margin-top:6px";
     label.appendChild(document.createTextNode(words));
     const input = document.createElement("input");
+    input.type = "date";
     input.name = name;
-    input.placeholder = "YYYY-MM-DD";
+    input.min = "2015-01-01";
+    input.max = "9999-12-31";
     input.style.cssText = "display:block;margin-top:2px;width:210px;" + fieldStyle;
     label.appendChild(input);
     panel.appendChild(label);
     return input;
   };
-  const startAt = dateField("start-at", "start at (YYYY-MM-DD, optional)");
+  const startAt = dateField("start-at", "start at (optional, a UTC day)");
   // "stop at": in a busy server channel, scroll back only as far as this day
-  const since = dateField("stop-at", "stop at (YYYY-MM-DD, optional)");
+  const since = dateField("stop-at", "stop at (optional, a UTC day)");
+  // why a field can't be read: words, not colour, and spoken as it appears
+  const dateError = document.createElement("div");
+  dateError.id = "leket-date-error";
+  dateError.setAttribute("role", "alert");
+  dateError.style.cssText = "margin-top:4px;color:#F3C969";
+  panel.appendChild(dateError);
+  const DAY = /^\d{4}-\d{2}-\d{2}$/;
+  const unreadable = (input) => (input.validity ? !input.validity.valid : false)
+    || (input.value.trim() !== "" && !DAY.test(input.value.trim()));
+  // the reason the first unreadable field gives, or "" when both read (an empty field is
+  // fine: both are optional); each field is marked for assistive tech as it goes
+  const dateProblem = () => {
+    let problem = "";
+    for (const [input, name] of [[startAt, "start at"], [since, "stop at"]]) {
+      const bad = unreadable(input);
+      input.setAttribute("aria-invalid", bad ? "true" : "false");
+      if (bad) input.setAttribute("aria-describedby", dateError.id);
+      else input.removeAttribute("aria-describedby");
+      if (bad && !problem) problem = `The "${name}" date can't be read: pick a whole day from its calendar (2015 or later), or clear it.`;
+    }
+    if (dateError.textContent !== problem) dateError.textContent = problem;
+    return problem;
+  };
+  // fixed is cleared at once; a new problem shows when Auto-scroll or Save meets it
+  for (const input of [startAt, since]) input.addEventListener("input", () => { if (dateError.textContent) dateProblem(); });
   // whether the export tab downloads the attachments into the zip too
   const withFiles = document.createElement("label");
   withFiles.style.cssText = "display:block;margin-top:6px";
@@ -694,8 +724,8 @@
   withFiles.appendChild(document.createTextNode(" save attachments too"));
   panel.appendChild(withFiles);
   let reachedSince = null;
-  const sinceDay = () => (/^\d{4}-\d{2}-\d{2}$/.test(since.value.trim()) ? since.value.trim() : null);
-  const startAtDay = () => (/^\d{4}-\d{2}-\d{2}$/.test(startAt.value.trim()) ? startAt.value.trim() : null);
+  const sinceDay = () => (!unreadable(since) && DAY.test(since.value.trim()) ? since.value.trim() : null);
+  const startAtDay = () => (!unreadable(startAt) && DAY.test(startAt.value.trim()) ? startAt.value.trim() : null);
   const oldestDay = () => {
     const ids = [...seen.keys()].sort((x, y) => (BigInt(x) < BigInt(y) ? -1 : 1));
     return ids.length ? seen.get(ids[0]).datetime.slice(0, 10) : null;
@@ -735,7 +765,12 @@
       if (seen.size === before && Date.now() - started < 5000) return (timer = setTimeout(wait, 250));
       idle = seen.size === before ? idle + 1 : 0;
       const now = scroller(), day = sinceDay(), oldest = oldestDay();
-      if (now && atStart(now) && idle >= 2) {
+      // "stop at" made unreadable mid-climb would otherwise climb on to the very start
+      const problem = dateProblem();
+      if (problem) {
+        stopAuto();
+        status.textContent += ` — stopped: ${problem}`;
+      } else if (now && atStart(now) && idle >= 2) {
         reachedStart = true;
         stopAuto();
         status.textContent += ` — reached the start of the ${IS_DM ? "DM" : "channel"}`;
@@ -775,6 +810,8 @@
   const autoBtn = btn("Auto-scroll", () => {
     if (timer) return stopAuto();
     if (!scroller()) return alert("Open the conversation first, then press Auto-scroll again.");
+    // the reason shows under the fields; nothing scrolls until both read
+    if (dateProblem()) return;
     idle = 0;
     autoBtn.textContent = "Stop";
     const left = Math.max(0, nextStepAt - Date.now());
@@ -851,6 +888,8 @@
     }
     const messages = [...seen.values()].sort((x, y) => (BigInt(x.id) < BigInt(y.id) ? -1 : 1));
     const startDay = startAtDay();
+    dateProblem();
+    const startDayProblem = unreadable(startAt);
     const afterStart = startDay ? messages.filter((m) => String(m.datetime || "").slice(0, 10) >= startDay).length : 0;
     const newest = messages.length ? messages[messages.length - 1].datetime : null;
     const newestDay = newest ? newest.slice(0, 10) : null;
@@ -942,7 +981,9 @@
       (hiddenGroups.length ? `; ${hiddenGroups.length - notOpened} blocked/ignored group${hiddenGroups.length - notOpened === 1 ? "" : "s"} opened` : "") +
       (notOpened ? `, ${notOpened} WOULD NOT OPEN: their messages are missing` +
         whereShut([...hidden.values()].filter((g) => !g.opened)) : "") +
-      (expandError ? `; ERROR opening blocked/ignored messages: ${expandError}` : "");
+      (expandError ? `; ERROR opening blocked/ignored messages: ${expandError}` : "") +
+      // Save never refuses (collected messages are not held back), but says what it left out
+      (startDayProblem ? `; "start at" could not be read, so this save records no start-at (fix it and save again to have it checked)` : "");
   }
   // one Save at a time, held until its handoff or download is done: a second press would
   // save twice, and an earlier Save finishing last would undercount what is saved
