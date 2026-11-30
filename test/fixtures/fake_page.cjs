@@ -467,8 +467,9 @@ const mutated = () => { observed.forEach((cb) => cb([])); return new Promise((r)
     await mutated();
     const grown = { close: close.textContent, spoken: spoken ? spoken.textContent : null };
     close.click();
+    const panelStyle = created.find((e) => e.tag === "style").textContent;
     return void process.stdout.write(JSON.stringify({ saveOff, collected, heading, spokenBefore, asking, spokenAsking,
-      grown, removedAfterSecond: !!panelEl.removed }));
+      grown, panelStyle, removedAfterSecond: !!panelEl.removed }));
   }
   // CLOSE=midsave (with BRIDGE=1 BRIDGE_ACK=0): Save posts to an export tab that never
   // answers, and Close is confirmed while Save waits for that answer
@@ -476,9 +477,11 @@ const mutated = () => { observed.forEach((cb) => cb([])); return new Promise((r)
     const first = save.click();
     close.click();
     close.click();
+    // the confirmed Close cancels the wait at once: its ack listener is gone before any timeout
+    const ackListenersAfterClose = listeners.length;
     await first;
     return void process.stdout.write(JSON.stringify({ removed: !!panelEl.removed, posts: postCount,
-      downloaded: created.some((e) => e.tag === "a") }));
+      downloaded: created.some((e) => e.tag === "a"), ackListenersAfterClose }));
   }
   if (AUTO) {
     const auto = autoButton();

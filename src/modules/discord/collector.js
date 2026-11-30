@@ -580,28 +580,19 @@
     "font:13px/1.5 system-ui,-apple-system,'Segoe UI',sans-serif;text-align:left;padding:8px 12px;border-radius:8px;" +
     "border:1px solid #9499a3;border-top:3px solid #F3C969;box-shadow:0 2px 8px rgba(0,0,0,.5)";
   // the rules inline styles can't carry, scoped to the panel: the inputs' placeholder text,
-  // at AA on their #2b2d31 field (#bec5cd, 7.9:1) instead of Chrome's grey (about 3:1); and
-  // a hover look for the buttons, a brightness lift (a border colour would lose to the
-  // inline borders, and Save's border is already the accent)
-  const placeholderStyle = document.createElement("style");
-  placeholderStyle.textContent = "#leket-panel input::placeholder{color:#bec5cd;opacity:1}"
-    + "#leket-panel button:hover:not(:disabled){filter:brightness(1.15)}";
-  panel.appendChild(placeholderStyle);
+  // at AA on their #2b2d31 field (#bec5cd, 7.9:1) instead of Chrome's grey (about 3:1); a
+  // hover look for the buttons, a brightness lift (a border colour would lose to the
+  // inline borders, and Save's border is already the accent); and the keyboard focus ring
+  const panelStyle = document.createElement("style");
+  panelStyle.textContent = "#leket-panel input::placeholder{color:#bec5cd;opacity:1}"
+    + "#leket-panel button:hover:not(:disabled){filter:brightness(1.15)}"
+    + "#leket-panel button:focus-visible,#leket-panel input:focus-visible{outline:2px solid #b6beff;outline-offset:2px}";
+  panel.appendChild(panelStyle);
   const heading = document.createElement("div");
   heading.textContent = `Leket: ${NAME}`;
   heading.style.cssText = "font-weight:bold;margin-bottom:4px";
   panel.appendChild(heading);
   const status = document.createElement("div");
-  // inline styles can't express :focus-visible, so the focus ring is set by hand
-  const focusRing = (el) => {
-    el.addEventListener("focus", () => {
-      if (typeof el.matches === "function" && el.matches(":focus-visible")) {
-        el.style.outline = "2px solid #b6beff";
-        el.style.outlineOffset = "2px";
-      }
-    });
-    el.addEventListener("blur", () => { el.style.outline = ""; el.style.outlineOffset = ""; });
-  };
   const fieldStyle = "box-sizing:border-box;min-height:28px;padding:4px 10px;font:inherit;border-radius:6px;"
     + "background:#2b2d31;color:#dbdee1;border:1px solid #9499a3";
   const btn = (label, fn, primary = false) => {
@@ -611,7 +602,6 @@
       + "font:inherit;border-radius:6px;"
       + (primary ? "background:#b6beff;color:#1e1f22;border:1px solid #b6beff;font-weight:600"
         : "background:#3f4147;color:#dbdee1;border:1px solid #9499a3");
-    focusRing(b);
     b.onclick = fn;
     panel.appendChild(b);
     return b;
@@ -679,22 +669,21 @@
   // may have left a gap).
   // each date field sits inside a visible label with its name and format: a placeholder
   // alone disappears once she types (WCAG 3.3.2)
-  const dateField = (name, words, gap) => {
+  const dateField = (name, words) => {
     const label = document.createElement("label");
-    label.style.cssText = "display:block" + (gap ? ";margin-top:6px" : "");
+    label.style.cssText = "display:block;margin-top:6px";
     label.appendChild(document.createTextNode(words));
     const input = document.createElement("input");
     input.name = name;
     input.placeholder = "YYYY-MM-DD";
     input.style.cssText = "display:block;margin-top:2px;width:210px;" + fieldStyle;
-    focusRing(input);
     label.appendChild(input);
     panel.appendChild(label);
     return input;
   };
-  const startAt = dateField("start-at", "start at (YYYY-MM-DD, optional)", true);
+  const startAt = dateField("start-at", "start at (YYYY-MM-DD, optional)");
   // "stop at": in a busy server channel, scroll back only as far as this day
-  const since = dateField("stop-at", "stop at (YYYY-MM-DD, optional)", true);
+  const since = dateField("stop-at", "stop at (YYYY-MM-DD, optional)");
   // whether the export tab downloads the attachments into the zip too
   const withFiles = document.createElement("label");
   withFiles.style.cssText = "display:block;margin-top:6px";
@@ -803,12 +792,15 @@
     autoBtn.textContent = "Auto-scroll";
   }
 
-  // true once the bridge says the export tab is opening; false after 5 s without a word
+  // true once the bridge says the export tab is opening; false after 5 s without a word, or
+  // at once when Close is confirmed while it waits (cancelHandOver)
+  let cancelHandOver = null;
   const handOver = (json) => new Promise((resolve) => {
     if (document.documentElement.dataset.leketBridge !== "1") return resolve(false);
     const id = `${Date.now()}-${Math.random()}`;
     const done = (ok) => {
       clearTimeout(timeout);
+      cancelHandOver = null;
       window.removeEventListener("message", onAck);
       resolve(ok);
     };
@@ -817,6 +809,7 @@
       if (e.source === window && d && d.type === "leket:ack" && d.id === id) done(!!d.ok);
     };
     const timeout = setTimeout(() => done(false), 5000);
+    cancelHandOver = () => done(false);
     window.addEventListener("message", onAck);
     window.postMessage({ type: "leket:export", id, file: OUT, json, attachments: withFilesBox.checked }, location.origin);
   });
@@ -961,7 +954,8 @@
       await saveNow();
     } finally {
       saving = false;
-      syncButtons();
+      // a confirmed Close has removed the panel: nothing left to sync
+      if (!closed) syncButtons();
     }
   }, true);
   // Close with unsaved messages turns red and asks in place; a second press discards them
@@ -974,6 +968,7 @@
     }
     closed = true;
     stopAuto();
+    if (cancelHandOver) cancelHandOver();
     clearTimeout(observer.t);
     observer.disconnect();
     panel.remove();
@@ -988,6 +983,7 @@
   const CLOSE_IDLE = { background: "#3f4147", color: "#dbdee1", borderColor: "#9499a3", fontWeight: "" };
   // #1e1f22 on #f28b82: 6.9:1; the wording carries the ask as well as the colour
   const CLOSE_ASKING = { background: "#f28b82", color: "#1e1f22", borderColor: "#f28b82", fontWeight: "600" };
+  const CLOSE_ASK_SPOKEN = "Close and discard the unsaved messages? Press Close again to discard.";
   function syncButtons() {
     saveBtn.disabled = saving || seen.size === 0;
     saveBtn.style.opacity = saveBtn.disabled ? "0.5" : "";
@@ -995,9 +991,10 @@
     const n = unsaved();
     if (n === 0) closeArmed = false;
     closeBtn.textContent = closeArmed ? `Close and discard ${n} ${n === 1 ? "message" : "messages"}?` : "Close";
-    // spoken once as Close arms: a count that grows while it asks changes the button, not the
-    // status region, which would announce every change (the other collector has the same)
-    const ask = !closeArmed ? "" : closeAsk.textContent || `${closeBtn.textContent} Press Close again to discard.`;
+    // spoken once as Close arms, without a count: the button's name carries the live count,
+    // and a count here would go stale as it grows, or be announced again on every change
+    // (the other collector has the same)
+    const ask = closeArmed ? CLOSE_ASK_SPOKEN : "";
     if (closeAsk.textContent !== ask) closeAsk.textContent = ask;
     Object.assign(closeBtn.style, closeArmed ? CLOSE_ASKING : CLOSE_IDLE);
   }

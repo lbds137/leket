@@ -285,7 +285,7 @@ const makeEl = (tag, props = {}) => {
     setAttribute(attr, value) {
       if (attr === "role") this.role = String(value);
     },
-    // the panel's focus rings; nothing in the fake fires focus or blur
+    // element listeners are never fired in the fake
     addEventListener() {},
     querySelectorAll(sel) {
       const out = [];
@@ -1455,6 +1455,13 @@ const isSweepTerminal = (s) =>
     closeBtn.click();
     const asking = { ...controls(), mounted: Boolean(document.getElementById("leket-messenger-panel")), background: closeBtn.style.background,
       spokenBefore, spoken: getSpokenAsk() ? getSpokenAsk().textContent : null };
+    // Start again while Close asks: the run collects more, and the button's count grows with it
+    startBtn.click();
+    await waitUntil(() => getCountsText() !== collected);
+    stopBtn.click();
+    await waitUntil(() => getStatusText().startsWith("Stopped:"));
+    const grown = { collected: getCountsText(), close: closeBtn.textContent, spoken: getSpokenAsk() ? getSpokenAsk().textContent : null };
+    const panelStyle = panel.children.find((c) => c.tag === "style").textContent;
     closeBtn.click();
     process.stdout.write(JSON.stringify({
       controlsAtLaunch,
@@ -1463,6 +1470,8 @@ const isSweepTerminal = (s) =>
       controlsStopped,
       collected,
       asking,
+      grown,
+      panelStyle,
       mountedAfterSecondClose: Boolean(document.getElementById("leket-messenger-panel")),
       posted: Boolean(posted),
       downloaded: Boolean(downloadedFile),

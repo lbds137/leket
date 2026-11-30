@@ -432,23 +432,26 @@ test("panel controls (TASK-59): Save is off until a message is collected; Close 
   assert.deepEqual(ask.asking, { close: `Close and discard ${n} messages?`, background: "#f28b82", removed: false },
     "Close with unsaved messages must ask, in words as well as colour, before discarding them");
   assert.equal(ask.removedAfterSecond, true, "the second press discards");
-  // a screen reader hears the ask from a status region, silent until Close asks
+  // a screen reader hears the ask from a status region, silent until Close asks; the
+  // region carries no count, which would go stale as the count grows (the button has it)
   assert.equal(ask.spokenBefore, "");
-  assert.equal(ask.spokenAsking, `Close and discard ${n} messages? Press Close again to discard.`);
+  assert.equal(ask.spokenAsking, "Close and discard the unsaved messages? Press Close again to discard.");
   // a count that grows while Close asks updates the button but isn't spoken again
   assert.equal(ask.grown.close, `Close and discard ${n + 1} messages?`);
   assert.equal(ask.grown.spoken, ask.spokenAsking, "the status region re-announced the ask on a count change");
   // src/lib/panel-move.js makes the heading a drag handle only when it starts "Leket:"
   assert.match(ask.heading, /^Leket: /);
+  // the keyboard focus ring is a :focus-visible rule scoped to the panel (inline styles can't carry one)
+  assert.match(ask.panelStyle, /#leket-panel button:focus-visible,#leket-panel input:focus-visible\{outline:2px solid #b6beff/);
 
   // a Close confirmed while Save waits on an export tab that never answers: no download
-  // follows the discard (TASK-66)
+  // follows the discard (TASK-66), and the wait ends with the Close, not at its timeout
   const mid = await runPage("dm", [], { CLOSE: "midsave", BRIDGE: "1", BRIDGE_ACK: "0" });
-  assert.deepEqual(mid, { removed: true, posts: 1, downloaded: false });
-  // confirmed earlier, during the second Save gives a bar that won't open (guild-hidden has
-  // one): the export tab is never even asked
+  assert.deepEqual(mid, { removed: true, posts: 1, downloaded: false, ackListenersAfterClose: 0 });
+  // confirmed sooner, while Save gives a bar that won't open (guild-hidden has one) its
+  // second to render: the export tab is never even asked
   const barWait = await runPage("guild-hidden", [], { CLOSE: "midsave", BRIDGE: "1", BRIDGE_ACK: "0" });
-  assert.deepEqual(barWait, { removed: true, posts: 0, downloaded: false });
+  assert.deepEqual(barWait, { removed: true, posts: 0, downloaded: false, ackListenersAfterClose: 0 });
 
   // a Save, downloaded or handed to the export tab, leaves nothing unsaved; Save is pressed
   // twice and is held off until the first finishes its handoff or download

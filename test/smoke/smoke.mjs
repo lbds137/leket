@@ -1667,6 +1667,10 @@ async function scenarios(cdp, downloads) {
     await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "ArrowUp", code: "ArrowUp", windowsVirtualKeyCode: 38 }, thread.sessionId);
     check(await placed() === "top-left | 64px | auto | auto | 12px | Move panel, now top left",
       `messenger-collector: ArrowUp on Move goes top left (${await placed()})`);
+    // keyboard focus on Move shows the ring: a :focus-visible rule panel-move.js scopes to it
+    const ring = await evalIn(thread.sessionId, `(() => { const c = getComputedStyle(${PANEL}.querySelector("[data-leket-move]"));
+      return [c.outlineStyle, c.outlineWidth, c.outlineColor].join(" "); })()`);
+    check(ring === "solid 2px rgb(182, 190, 255)", `messenger-collector: keyboard focus on Move shows the focus ring (${ring})`);
     const storedCorner = await waitFor(() => extEval(`chrome.storage.local.get("panelCorner:leket-messenger-panel").then((g) => g["panelCorner:leket-messenger-panel"] === "top-left" && "top-left")`),
       "the corner to be stored", 5000).catch(soft((e) => e.message));
     check(storedCorner === "top-left", `messenger-collector: the corner is stored (${storedCorner})`);

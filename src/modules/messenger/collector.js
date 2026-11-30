@@ -31,23 +31,14 @@
     "font:13px/1.5 system-ui,-apple-system,'Segoe UI',sans-serif;text-align:left;padding:8px 12px;border-radius:8px;" +
     "border:1px solid #9499a3;border-top:3px solid #F3C969;box-shadow:0 2px 8px rgba(0,0,0,.5)";
 
-  // the one rule inline styles can't carry, scoped to the panel: a hover look for its
-  // buttons, a brightness lift (a border colour would lose to the inline borders, and
-  // Save's border is already the accent)
-  const hoverStyle = document.createElement("style");
-  hoverStyle.textContent = "#leket-messenger-panel button:hover:not(:disabled){filter:brightness(1.15)}";
-  panel.appendChild(hoverStyle);
+  // the rules inline styles can't carry, scoped to the panel: a hover look for its buttons,
+  // a brightness lift (a border colour would lose to the inline borders, and Save's border
+  // is already the accent), and the keyboard focus ring
+  const panelStyle = document.createElement("style");
+  panelStyle.textContent = "#leket-messenger-panel button:hover:not(:disabled){filter:brightness(1.15)}"
+    + "#leket-messenger-panel button:focus-visible{outline:2px solid #b6beff;outline-offset:2px}";
+  panel.appendChild(panelStyle);
 
-  // inline styles can't express :focus-visible, so the focus ring is set by hand
-  const focusRing = (el) => {
-    el.addEventListener("focus", () => {
-      if (typeof el.matches === "function" && el.matches(":focus-visible")) {
-        el.style.outline = "2px solid #b6beff";
-        el.style.outlineOffset = "2px";
-      }
-    });
-    el.addEventListener("blur", () => { el.style.outline = ""; el.style.outlineOffset = ""; });
-  };
   const btn = (label, fn, primary = false) => {
     const b = document.createElement("button");
     b.textContent = label;
@@ -55,7 +46,6 @@
       + "font:inherit;border-radius:6px;"
       + (primary ? "background:#b6beff;color:#1e1f22;border:1px solid #b6beff;font-weight:600"
         : "background:#3f4147;color:#dbdee1;border:1px solid #9499a3");
-    focusRing(b);
     b.onclick = fn;
     panel.appendChild(b);
     return b;
@@ -1323,7 +1313,8 @@
       }
     } finally {
       saving = false;
-      syncButtons();
+      // a confirmed Close has removed the panel: nothing left to sync
+      if (!closed) syncButtons();
     }
   }, true);
 
@@ -1353,6 +1344,7 @@
   const CLOSE_IDLE = { background: "#3f4147", color: "#dbdee1", borderColor: "#9499a3", fontWeight: "" };
   // #1e1f22 on #f28b82: 6.9:1; the wording carries the ask as well as the colour
   const CLOSE_ASKING = { background: "#f28b82", color: "#1e1f22", borderColor: "#f28b82", fontWeight: "600" };
+  const CLOSE_ASK_SPOKEN = "Close and discard the unsaved messages? Press Close again to discard.";
   function syncButtons() {
     startBtn.disabled = sweeping || saving;
     stopBtn.disabled = !sweeping;
@@ -1365,9 +1357,10 @@
     if (n === 0) closeArmed = false;
     closeBtn.textContent = closeArmed ? `Close and discard ${n} ${n === 1 ? "message" : "messages"}?` : "Close";
     Object.assign(closeBtn.style, closeArmed ? CLOSE_ASKING : CLOSE_IDLE);
-    // spoken once as Close arms: a count that grows while it asks changes the button, not the
-    // status region, which would announce every change (the other collector has the same)
-    const ask = !closeArmed ? "" : closeAsk.textContent || `${closeBtn.textContent} Press Close again to discard.`;
+    // spoken once as Close arms, without a count: the button's name carries the live count,
+    // and a count here would go stale as it grows, or be announced again on every change
+    // (the other collector has the same)
+    const ask = closeArmed ? CLOSE_ASK_SPOKEN : "";
     if (closeAsk.textContent !== ask) closeAsk.textContent = ask;
   }
 

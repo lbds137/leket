@@ -67,14 +67,10 @@
     grip.style.cssText = "float:right;position:sticky;top:0;z-index:1;margin:0 0 4px 8px;cursor:grab;touch-action:none;pointer-events:auto;"
       + "box-sizing:border-box;min-width:24px;min-height:24px;padding:2px 8px;font:inherit;font-size:12px;"
       + "border-radius:6px;background:#3f4147;color:#dbdee1;border:1px solid #9499a3";
-    // inline styles can't express :focus-visible, so the focus ring is set by hand
-    grip.addEventListener("focus", () => {
-      if (typeof grip.matches === "function" && grip.matches(":focus-visible")) {
-        grip.style.outline = "2px solid #b6beff";
-        grip.style.outlineOffset = "2px";
-      }
-    });
-    grip.addEventListener("blur", () => { grip.style.outline = ""; grip.style.outlineOffset = ""; });
+    // inline styles can't express :focus-visible: the keyboard focus ring is a rule scoped
+    // to this panel's Move button
+    const ring = document.createElement("style");
+    ring.textContent = `#${panel.id} [data-leket-move]:focus-visible{outline:2px solid #b6beff;outline-offset:2px}`;
 
     const settle = (to, save = true) => {
       corner = to;
@@ -177,6 +173,7 @@
       header.style.userSelect = "none";
     }
     panel.insertBefore(grip, panel.firstChild);
+    panel.appendChild(ring);
 
     const store = storage();
     if (store) {
