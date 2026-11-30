@@ -64,7 +64,7 @@
     grip.title = "Drag to a corner, click for the next corner, or use the arrow keys";
     // YouTube's panel lets clicks through to the page; its Move button takes them. Sticky
     // keeps it in view while a long panel (Discord's, Messenger's) is scrolled
-    grip.style.cssText = "float:right;position:sticky;top:0;margin:0 0 4px 8px;cursor:grab;touch-action:none;pointer-events:auto;"
+    grip.style.cssText = "float:right;position:sticky;top:0;z-index:1;margin:0 0 4px 8px;cursor:grab;touch-action:none;pointer-events:auto;"
       + "box-sizing:border-box;min-width:24px;min-height:24px;padding:2px 8px;font:inherit;font-size:12px;"
       + "border-radius:6px;background:#3f4147;color:#dbdee1;border:1px solid #9499a3";
     // inline styles can't express :focus-visible, so the focus ring is set by hand

@@ -106,7 +106,7 @@ test("a panel already on the page gets one Move button, first, named with its co
   assert.match(g.style.cssText, /min-width:24px/);
   assert.match(g.style.cssText, /min-height:24px/);
   // a long panel scrolled down keeps Move in view (sticky works on a float in Chromium)
-  assert.match(g.style.cssText, /position:sticky;top:0/);
+  assert.match(g.style.cssText, /position:sticky;top:0;z-index:1/);
   assert.equal(corner(panel), "64px 12px auto auto");
   assert.equal(heading.style.cursor, "grab", "the heading is a drag handle");
   // a second launch re-runs the mover; the panel keeps its one button
