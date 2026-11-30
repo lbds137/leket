@@ -949,7 +949,7 @@ test("38d. full-size photos (TASK-62): a CDN photo is saved from its attachment'
   assert.ok(!page.fetchCalls.some((u) => u.includes("theirs.jpg")), "a neighbour's full-size address is never read");
   assert.deepEqual(page.export.media_not_captured, []);
   // the scenario's other rows add data: photos, which have no size variants and are not counted
-  assert.match(page.countsAfterSweep, /photos \d+ \(12 at preview size, 2 after a slow decode: saving again may get them\)/);
+  assert.match(page.countsAfterSweep, /photos \d+ \(12 at preview size, 2 after a slow decode: Close and save again to retry them\)/);
   const dataPhotos = page.export.messages.flatMap((m) => m.media).filter((m) => m.kind === "photo" && m.full_size === null);
   assert.ok(dataPhotos.length > 0 && dataPhotos.every((m) => m.full_size_missing === null), "a data: photo has no full-size verdict");
 });
