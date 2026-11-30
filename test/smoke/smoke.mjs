@@ -467,6 +467,8 @@ const WEB = new Map([
 ]);
 
 // ---- a small CDP client over Node's own WebSocket ----
+// every real call answers in well under a second; a whole scenario takes under 8 s
+const SEND_MS = 60_000;
 class Cdp {
   constructor(ws) {
     this.ws = ws; this.id = 0; this.pending = new Map(); this.handlers = [];
@@ -477,6 +479,15 @@ class Cdp {
         this.pending.delete(m.id);
         m.error ? fail(new Error(`${m.error.message} (${m.error.code})`)) : ok(m.result);
       } else if (m.method) {
+        // a target that goes away mid-call (a popup closing as its save launches) never
+        // answers the calls sent into its session: fail them now (TASK-55's stalls)
+        if (m.method === "Target.detachedFromTarget") {
+          for (const [id, p] of this.pending) {
+            if (p.sessionId !== m.params.sessionId) continue;
+            this.pending.delete(id);
+            p.fail(new Error(`${p.what}: its target closed before answering`));
+          }
+        }
         for (const h of this.handlers) h(m);
       }
     });
@@ -488,11 +499,19 @@ class Cdp {
       this.pending.clear();
     });
   }
-  send(method, params = {}, sessionId) {
+  // a call the browser never answers (seen under heavy load, TASK-55) fails after ms,
+  // naming the call, so its scenario fails and says where; not fatal, so the run moves on
+  send(method, params = {}, sessionId, ms = SEND_MS) {
     return new Promise((ok, fail) => {
       if (this.closed) return fail(this.closed);
       const id = ++this.id;
-      this.pending.set(id, { ok, fail });
+      const what = method === "Runtime.evaluate" ? `${method} of ${JSON.stringify(String(params.expression).slice(0, 80))}` : method;
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        fail(new Error(`${what} got no answer in ${ms / 1000}s`));
+      }, ms);
+      const settle = (f) => (v) => { clearTimeout(timer); f(v); };
+      this.pending.set(id, { ok: settle(ok), fail: settle(fail), sessionId, what });
       this.ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
     });
   }
@@ -511,12 +530,21 @@ const check = (ok, what) => {
 // a wait's catch that turns its timeout into an answer for the check after it — but
 // never a dead browser's (fatal) error, which ends the run with its own message
 const soft = (answer) => (e) => { if (e && e.fatal) throw e; return answer(e); };
+const NO_ANSWER = Symbol("no answer");
 async function waitFor(fn, what, ms = 15000) {
   const end = Date.now() + ms;
   let last;
   while (Date.now() < end) {
-    // a dead browser won't come back: say so now, not after this wait's whole timeout
-    try { last = await fn(); if (last) return last; } catch (e) { if (e && e.fatal) throw e; last = e; }
+    // a poll that never settles can't outlast the wait: the deadline is raced, not only
+    // checked between polls. A dead browser won't come back: say so now, not after the
+    // wait's whole timeout
+    let timer;
+    const late = new Promise((r) => { timer = setTimeout(() => r(NO_ANSWER), Math.max(0, end - Date.now())); });
+    try {
+      last = await Promise.race([fn(), late]);
+      if (last === NO_ANSWER) { last = new Error("its last poll never answered"); break; }
+      if (last) return last;
+    } catch (e) { if (e && e.fatal) throw e; last = e; } finally { clearTimeout(timer); }
     await sleep(40);
   }
   throw new Error(`timed out after ${ms / 1000}s waiting for ${what} (last ${last instanceof Error ? `error: ${last.message}` : `answer: ${JSON.stringify(last)}`})`);
@@ -668,8 +696,8 @@ async function scenarios(cdp, downloads) {
     const all = (await cdp.send("Target.getTargets")).targetInfos.map((t) => `${t.type} ${t.url}${t.attached ? "" : " (not attached)"}`);
     throw new Error(`${e.message}\n  targets now:\n    ${all.join("\n    ")}`);
   });
-  const evalIn = async (sessionId, expression) => {
-    const r = await cdp.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId);
+  const evalIn = async (sessionId, expression, ms) => {
+    const r = await cdp.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId, ms);
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text);
     return r.result.value;
   };
@@ -685,6 +713,25 @@ async function scenarios(cdp, downloads) {
   await cdp.send("Page.navigate", { url: helperUrl }, helper.sessionId);
   await waitFor(() => evalIn(helper.sessionId, `location.href === ${JSON.stringify(helperUrl)} && typeof chrome.action?.openPopup === "function" && typeof chrome.downloads === "object"`), "the helper page's chrome.* APIs");
   const extEval = (expression) => evalIn(helper.sessionId, expression);
+
+  // the harness's own deadlines (TASK-55): an evaluate that never settles, and a poll that
+  // never answers, each fail fast and name themselves instead of eating the run's 5 minutes.
+  // Each has a guard of its own, so a missing deadline FAILs here rather than hanging
+  const guard = (p, ms) => Promise.race([p, sleep(ms).then(() => { throw new Error(`still waiting after ${ms / 1000}s`); })]);
+  const hung = await guard(evalIn(helper.sessionId, "new Promise(() => {})", 300), 5000).then(() => "it answered", (e) => e.message);
+  check(hung === `Runtime.evaluate of "new Promise(() => {})" got no answer in 0.3s`, `harness: an evaluate that never settles fails, naming itself (${hung})`);
+  const stuck = await guard(waitFor(() => new Promise(() => {}), "a poll that never answers", 300), 5000).then(() => "it resolved", (e) => e.message);
+  check(stuck === "timed out after 0.3s waiting for a poll that never answers (last error: its last poll never answered)",
+    `harness: a wait whose poll never answers ends at its own timeout (${stuck})`);
+  {
+    const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
+    const t = await target((x) => x.targetId === targetId, "the closing page");
+    const call = guard(evalIn(t.sessionId, "new Promise(() => {})"), 5000).then(() => "it answered", (e) => e.message);
+    await cdp.send("Target.closeTarget", { targetId });
+    const gone = await call;
+    check(gone === `Runtime.evaluate of "new Promise(() => {})": its target closed before answering`,
+      `harness: an evaluate in a page that closes fails at once (${gone})`);
+  }
 
   const open = async (url) => {
     // blank first, then navigate: the tab's requests are intercepted only once a session
