@@ -68,6 +68,7 @@ const WARM = [
   ["remount-no-double"],
   ["save-close"],
   ["save-close-ack"],
+  ["close-confirm"],
   ["control-stop-save"],
   ["control-stop-start"],
   ["control-start-while-sweeping"],
@@ -267,7 +268,10 @@ test("10. pin: when no rows mount within 10 virtual seconds, status shows PIN se
     page.statusAfterSweep,
     "No messages are showing. If Messenger is asking for your PIN to restore chats, enter it there, then press Start again.",
   );
-  assert.equal(page.statusAfterSave, "Nothing collected yet: press Start.");
+  // nothing collected: Save is off, so pressing it changes nothing, and Close closes at once
+  assert.equal(page.controlsAfterSweep.save, true);
+  assert.equal(page.statusAfterSave, page.statusAfterSweep);
+  assert.equal(page.closedAtOnce, true);
   assert.deepEqual(page.nonPanelClicks, []);
   assert.equal(page.posted, false);
   assert.equal(page.downloaded, false);
@@ -442,6 +446,7 @@ test("21. memory: blob: reads slice only first/last 64 bytes, never call arrayBu
 
 test("22. close: Save pressed mid-sweep then Close before ack posts nothing and downloads nothing; Close during ack wait skips fallback download", async () => {
   const mid = await runPage("save-close");
+  assert.equal(mid.mountedAfterFirstClose, true, "a Save not yet done leaves the messages unsaved, so the first Close only asks");
   assert.equal(mid.panelMountedAfterClose, false);
   assert.equal(mid.posted, null);
   assert.equal(mid.downloaded, false);
@@ -587,7 +592,7 @@ test("30. thread pin during the wait for rows: foreign rows that mount while wai
   assert.equal(page.statusWhileMoved, MOVED_TEXT);
   assert.equal(page.scrollsAfterMove, 0);
   assert.equal(page.postsWhileMoved, 0);
-  assert.equal(page.statusAfterReturnSave, "Nothing collected yet: press Start.", "nothing from the other conversation was kept");
+  assert.equal(page.saveOffOnReturn, true, "nothing from the other conversation was kept, so Save is off");
   assert.equal(page.postCount, 0);
 });
 
@@ -864,4 +869,34 @@ test("38c. a CDN answer's bytes decide its type: photo bytes labelled text/html 
     "fetch failed: not a photo or video (image/jpeg)",
     "fetch failed: not a photo or video (image/jpeg)",
   ], "an HTML page and a BOM-prefixed JSON answer, both labelled image/jpeg");
+});
+
+test("39. panel controls (TASK-59): Start is off during a run and Stop when idle, Save is off until a message is collected; Close with unsaved messages asks in place, and closes at once once they are saved", async () => {
+  const page = await runPage("close-confirm");
+  const off = (c) => ({ start: c.start, stop: c.stop, save: c.save });
+  assert.deepEqual(off(page.controlsAtLaunch), { start: false, stop: true, save: true }, "idle, nothing collected");
+  assert.deepEqual(off(page.controlsAfterStart), { start: true, stop: false, save: true }, "running, nothing collected yet");
+  assert.deepEqual(off(page.controlsMidSweep), { start: true, stop: false, save: false }, "running, messages collected");
+  assert.deepEqual(off(page.controlsStopped), { start: false, stop: true, save: false }, "stopped, messages kept");
+  assert.equal(page.controlsStopped.close, "Close");
+
+  // unsaved messages: the first Close asks in place, in words as well as colour, and discards nothing
+  const n = Number(page.collected.match(/^(\d+) messages/)[1]);
+  assert.ok(n > 0);
+  assert.equal(page.asking.close, `Close and discard ${n} messages?`);
+  assert.equal(page.asking.background, "#f28b82");
+  assert.equal(page.asking.mounted, true, "Close with unsaved messages must ask before discarding them");
+  assert.equal(page.mountedAfterSecondClose, false, "the second press discards");
+  assert.equal(page.posted, false);
+  assert.equal(page.downloaded, false);
+
+  // a successful Save (handed over, or downloaded) leaves nothing unsaved: one Close closes
+  for (const s of ["full", "handoff-no-bridge"]) {
+    const saved = await runPage(s);
+    assert.equal(saved.closeAfterSave, "Close", s);
+    assert.equal(saved.closedAtOnceAfterSave, true, s);
+  }
+  // a Save the bridge refused saved nothing: Close still asks
+  const refused = await runPage("handoff-too-soon");
+  assert.equal(refused.closedAtOnceAfterSave, false);
 });

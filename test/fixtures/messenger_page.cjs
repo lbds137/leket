@@ -298,6 +298,8 @@ const makeEl = (tag, props = {}) => {
     },
     click() {
       if (!this._isPanelButton && this.tag !== "a") nonPanelClicks.push(this.id || this.tag);
+      // a disabled button ignores clicks, as a browser's does
+      if (this.disabled) return;
       if (typeof this.onclick === "function") return this.onclick();
     },
   };
@@ -1178,8 +1180,12 @@ const sandbox = {
       postCount++;
       posted = { data, origin: targetOrigin };
       if (scenario === "save-close-ack") {
+        // nothing is saved yet: the first press asks, the second discards
         const closeBtn = findButton("Close");
-        if (closeBtn) closeBtn.click();
+        if (closeBtn) {
+          closeBtn.click();
+          closeBtn.click();
+        }
       }
       if (bridgeAckMode !== "none") {
         const winProxy = vm.runInContext("window", sandbox);
@@ -1266,7 +1272,16 @@ const isSweepTerminal = (s) =>
   const stopBtn = findButton("Stop");
   const saveBtn = findButton("Save");
   const closeBtn = findButton("Close");
+  // which panel buttons are off, and what Close says
+  const controls = () => ({
+    start: startBtn.disabled === true,
+    stop: stopBtn.disabled === true,
+    save: saveBtn.disabled === true,
+    close: closeBtn.textContent,
+  });
+  const controlsAtLaunch = controls();
   startBtn.click();
+  const controlsAfterStart = controls();
   // the tab's own title changing after the panel opened (Facebook fixing a generic title)
   if (lateTitle !== undefined) document.title = lateTitle;
 
@@ -1404,11 +1419,13 @@ const isSweepTerminal = (s) =>
     const downloadedWhileMoved = Boolean(downloadedFile);
     comeBack();
     let statusAfterReturnSave = null;
+    const saveOffOnReturn = saveBtn.disabled === true;
     if (!skipFinalSave) {
       await saveBtn.click();
       statusAfterReturnSave = getStatusText();
     }
     process.stdout.write(JSON.stringify({
+      saveOffOnReturn,
       statusWhileMoved,
       scrollsAfterMove,
       scrollsAfterStart,
@@ -1420,13 +1437,39 @@ const isSweepTerminal = (s) =>
       export: posted ? JSON.parse(posted.data.json) : null,
     }));
     return;
+  } else if (scenario === "close-confirm") {
+    await waitUntil(() => getStatusText().startsWith("Going up:") && currentScrollTop < 2000 && currentScrollTop > 0);
+    const controlsMidSweep = controls();
+    stopBtn.click();
+    await waitUntil(() => getStatusText().startsWith("Stopped:"));
+    const controlsStopped = controls();
+    const collected = getCountsText();
+    closeBtn.click();
+    const asking = { ...controls(), mounted: Boolean(document.getElementById("leket-messenger-panel")), background: closeBtn.style.background };
+    closeBtn.click();
+    process.stdout.write(JSON.stringify({
+      controlsAtLaunch,
+      controlsAfterStart,
+      controlsMidSweep,
+      controlsStopped,
+      collected,
+      asking,
+      mountedAfterSecondClose: Boolean(document.getElementById("leket-messenger-panel")),
+      posted: Boolean(posted),
+      downloaded: Boolean(downloadedFile),
+    }));
+    return;
   } else if (scenario === "save-close") {
     await waitUntil(() => getStatusText().startsWith("Going up:") && currentScrollTop < 2000 && currentScrollTop > 0);
     const savePromise = saveBtn.click();
+    // nothing is saved yet: the first press asks, the second discards
+    closeBtn.click();
+    const mountedAfterFirstClose = Boolean(document.getElementById("leket-messenger-panel"));
     closeBtn.click();
     await savePromise;
     await new Promise((r) => setImmediate(r));
     process.stdout.write(JSON.stringify({
+      mountedAfterFirstClose,
       posted: posted ? { type: posted.data.type } : null,
       downloaded: Boolean(downloadedFile),
       panelMountedAfterClose: Boolean(document.getElementById("leket-messenger-panel")),
@@ -1441,6 +1484,7 @@ const isSweepTerminal = (s) =>
 
   const statusAfterSweep = getStatusText();
   const countsAfterSweep = getCountsText();
+  const controlsAfterSweep = controls();
   const elapsedMs = vnow - startVnow;
   if (!isSweepTerminal(statusAfterSweep) && !statusAfterSweep.startsWith("Stopped:")) {
     stopBtn.click();
@@ -1449,9 +1493,14 @@ const isSweepTerminal = (s) =>
 
   if (scenario === "pin") {
     await saveBtn.click();
+    const statusAfterSave = getStatusText();
+    // nothing collected, so nothing to discard: one press closes
+    closeBtn.click();
     process.stdout.write(JSON.stringify({
+      controlsAfterSweep,
+      closedAtOnce: !document.getElementById("leket-messenger-panel"),
       statusAfterSweep,
-      statusAfterSave: getStatusText(),
+      statusAfterSave,
       elapsedMs,
       nonPanelClicks,
       posted: Boolean(posted),
@@ -1502,6 +1551,12 @@ const isSweepTerminal = (s) =>
 
   const exp = fallbackExport || (posted ? JSON.parse(posted.data.json) : null);
   const file = downloadedFile || (posted ? posted.data.file : null);
+  const statusAfterSave = getStatusText();
+  const heading = getPanelDivs()[0].textContent;
+  // after the Save: Close's words, then whether one press closed the panel
+  const closeAfterSave = closeBtn.textContent;
+  closeBtn.click();
+  const closedAtOnceAfterSave = !document.getElementById("leket-messenger-panel");
 
   process.stdout.write(JSON.stringify({
     file,
@@ -1512,7 +1567,12 @@ const isSweepTerminal = (s) =>
     revokedUrlsCount: revokedUrls.length,
     statusAfterSweep,
     statusAfterStop,
-    statusAfterSave: getStatusText(),
+    statusAfterSave,
+    controlsAtLaunch,
+    controlsAfterStart,
+    controlsAfterSweep,
+    closeAfterSave,
+    closedAtOnceAfterSave,
     countsAfterSweep,
     elapsedMs,
     scrollHistory,
@@ -1524,7 +1584,7 @@ const isSweepTerminal = (s) =>
     blobSlices: collectorBlobSlices,
     nonPanelClicks,
     saveElapsedMs,
-    heading: getPanelDivs()[0].textContent,
+    heading,
     fiberReads,
     textWalks,
     rowVisits: Object.fromEntries(rowSpecs.map((r) => [r.id, r.visits])),

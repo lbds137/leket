@@ -66,6 +66,10 @@ const WARM = [
   ["dm"],
   ["dm", [], { BRIDGE: "1" }],
   ["dm", [], { BRIDGE: "1", BRIDGE_ACK: "0" }],
+  ["dm", [], { CLOSE: "empty" }],
+  ["dm", [], { CLOSE: "ask" }],
+  ["dm", [], { CLOSE: "saved" }],
+  ["dm", [], { CLOSE: "saved", BRIDGE: "1" }],
   ["dm", [], { START_AT: "2021-01-04" }],
   ["dm", [], { START_AT: "2021-01-10" }],
   ["dm", [], { START_AT: "2021-01-08" }],
@@ -412,6 +416,30 @@ test("Stop and Auto-scroll again during the long rest wait out the rest", async 
   assert.match(restNotes[1], /resting for up to a minute/);
   assert.equal(loads, 25);
   assert.match(status, /reached the start of the channel/);
+});
+
+test("panel controls (TASK-59): Save is off until a message is collected; Close with unsaved messages asks in place, and closes at once when nothing is unsaved", async () => {
+  const empty = await runPage("dm", [], { CLOSE: "empty" });
+  assert.equal(empty.saveOff, true, "nothing collected");
+  assert.equal(empty.closedAtOnce, true, "nothing to discard");
+
+  const ask = await runPage("dm", [], { CLOSE: "ask" });
+  assert.equal(ask.saveOff, false);
+  const n = Number(ask.collected.match(/^(\d+) messages/)[1]);
+  assert.ok(n > 0);
+  assert.deepEqual(ask.asking, { close: `Close and discard ${n} messages?`, background: "#f28b82", removed: false },
+    "Close with unsaved messages must ask, in words as well as colour, before discarding them");
+  assert.equal(ask.removedAfterSecond, true, "the second press discards");
+
+  // a Save, downloaded or handed to the export tab, leaves nothing unsaved; Save is pressed
+  // twice and is held off until the first finishes its handoff or download
+  for (const env of [{ CLOSE: "saved" }, { CLOSE: "saved", BRIDGE: "1" }]) {
+    const saved = await runPage("dm", [], env);
+    assert.equal(saved.saveOffDuringSave, true, JSON.stringify(env));
+    assert.equal(saved.saves, 1, `one Save at a time: ${JSON.stringify(env)}`);
+    assert.equal(saved.closeAfterSave, "Close", JSON.stringify(env));
+    assert.equal(saved.closedAtOnceAfterSave, true, JSON.stringify(env));
+  }
 });
 
 test("every page the tests ask for is in WARM", () => {

@@ -288,6 +288,13 @@ the photo link, the placeholders, and line-start escaping.
   `Leket: <name>`, a counts line (messages, oldest date `YYYY-MM-DD` or `-`, photos N,
   videos N, total MB to one decimal), a status line, and buttons **Start**, **Stop**,
   **Save**, **Close** (Close stops any sweep and removes the panel, as Discord's does).
+- Button state (TASK-59): **Start** is disabled during a sweep or a save, **Stop** when no
+  sweep runs, **Save** until a message is collected and during a save; a disabled button is
+  dimmed as well as natively disabled. Messages collected since the last successful Save
+  (handed to the export tab, or downloaded) are unsaved: **Close** with any unsaved turns
+  red and reads `Close and discard N messages?`, and a second press discards them; with
+  none it closes at once. A refused handoff (too soon, not a thread) saves nothing.
+  Discord's panel does the same for Save and Close.
 - Controls and status prefixes:
   - **Start** while sweeping does nothing.
   - **Stop** ends the current leg at the next step; the status says

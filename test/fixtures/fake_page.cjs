@@ -135,7 +135,7 @@ if (scenario !== "guild-guildstore-roles") modules[7] = { exports: { default: ne
 const el = (props = {}) => ({
   style: {}, children: [], textContent: "", value: "",
   appendChild(c) { this.children.push(c); return c; },
-  remove() {}, click() { if (this.onClickHook) this.onClickHook(this); },
+  remove() { this.removed = true; }, click() { if (this.onClickHook) this.onClickHook(this); },
   ...props,
 });
 const created = [];
@@ -320,7 +320,8 @@ if (scenario.startsWith("guild-hidden")) {
 const document = {
   title: title || (IS_DM ? "Discord | @someone" : "Discord | #general | Test Server"),
   body: el(),
-  querySelectorAll: (sel) => (sel !== ROW ? [] : scenario.startsWith("guild-hidden") ? list.querySelectorAll(ROW) : lis),
+  // CLOSE=empty: no message rows at all
+  querySelectorAll: (sel) => (sel !== ROW || process.env.CLOSE === "empty" ? [] : scenario.startsWith("guild-hidden") ? list.querySelectorAll(ROW) : lis),
   querySelector: (sel) => (AUTO && sel === ROW ? lis[0]
     : scenario.startsWith("guild-hidden") && sel === '[data-list-id="chat-messages"]' ? list : null),
   getElementById: (id) => {
@@ -343,6 +344,7 @@ const document = {
   documentElement: { dataset: process.env.BRIDGE === "1" ? { leketBridge: "1" } : {} },
 };
 let posted = null;
+let postCount = 0;
 const listeners = [];
 const observed = [];
 // The sandbox's timers, scaled: the collector's real waits (its 300 ms debounce, the 1 s
@@ -365,6 +367,7 @@ const sandbox = {
   postMessage: (data, origin) => {
     if (data.type !== "leket:export") return;
     posted = { data, origin };
+    postCount++;
     if (process.env.BRIDGE_ACK !== "0") {
       setTimeout(() => listeners.forEach((f) => f({ source: vm.runInContext("window", sandbox), data: { type: "leket:ack", id: data.id, ok: true } })), 10);
     }
@@ -424,11 +427,29 @@ vm.runInNewContext(src, sandbox);
 lateLoaded = true;
 if (growing) growing.text = "2 blocked messages";
 const save = created.find((e) => e.tag === "button" && e.textContent === "Save");
+// CLOSE=empty | ask | saved: what Save and Close do with nothing collected, with messages
+// not yet saved (Close pressed twice), and after a Save (Close pressed once)
+const CLOSE = process.env.CLOSE;
+const close = created.find((e) => e.tag === "button" && e.textContent === "Close");
+const panelEl = created.find((e) => e.id === "leket-panel");
 // a change to the page, then the collector's 300 ms debounce (scaled like every sandbox
 // timer, to 15 ms at 1/20): this wait is on node's real clock, so it scales the same way
 // and adds an absolute 20 ms slack — a bare 350*SCALE would leave only 2.5 ms of margin
 const mutated = () => { observed.forEach((cb) => cb([])); return new Promise((r) => setTimeout(r, 300 * SCALE + 20)); };
 (async () => {
+  if (CLOSE === "empty") {
+    const saveOff = save.disabled === true;
+    close.onclick();
+    return void process.stdout.write(JSON.stringify({ saveOff, closedAtOnce: !!panelEl.removed }));
+  }
+  if (CLOSE === "ask") {
+    const saveOff = save.disabled === true;
+    const collected = statusLine().textContent;
+    close.onclick();
+    const asking = { close: close.textContent, background: close.style.background, removed: !!panelEl.removed };
+    close.onclick();
+    return void process.stdout.write(JSON.stringify({ saveOff, collected, asking, removedAfterSecond: !!panelEl.removed }));
+  }
   if (AUTO) {
     const auto = autoButton();
     auto.onclick();
@@ -453,7 +474,14 @@ const mutated = () => { observed.forEach((cb) => cb([])); return new Promise((r)
   // the status line, read before Save overwrites it
   const status = statusLine();
   const panel = status.textContent;
-  await save.onclick();
+  // CLOSE=saved: Save is pressed twice, the second while the first is still under way
+  const first = save.onclick();
+  let saveOffDuringSave = null;
+  if (CLOSE === "saved") {
+    saveOffDuringSave = save.disabled === true;
+    await save.onclick();
+  }
+  await first;
   const link = created.find((e) => e.tag === "a");
   const out = link
     ? { file: link.download, export: JSON.parse(saved) }
@@ -467,5 +495,12 @@ const mutated = () => { observed.forEach((cb) => cb([])); return new Promise((r)
       const words = l.children.filter((c) => !c.tag).map((c) => c.textContent).join("");
       return { words, name: input.name, placeholder: input.placeholder };
     });
+  if (CLOSE === "saved") {
+    out.saveOffDuringSave = saveOffDuringSave;
+    out.saves = created.filter((e) => e.tag === "a").length + postCount;
+    out.closeAfterSave = close.textContent;
+    close.onclick();
+    out.closedAtOnceAfterSave = !!panelEl.removed;
+  }
   process.stdout.write(JSON.stringify({ ...out, status: status.textContent, panel, downloaded: !!link, fieldLabels }));
 })();
