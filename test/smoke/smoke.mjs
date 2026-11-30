@@ -1031,7 +1031,7 @@ async function scenarios(cdp, downloads) {
         fails: [...document.getElementById("outputs-failures").children].map((li) => li.textContent) }; })()`),
     "the chat page's end line", 15000).catch(soft((e) => ({ t: e.message, fails: [] })));
     const name = landed().find((f) => f.startsWith("claude-chat-outputs-"));
-    check(end.t === `Done: 3 chats, 1 files saved to ${name}. 2 chat(s) failed — their entries carry an "error".` && end.cls === "warn",
+    check(end.t === `Done: 3 chats, 1 file saved to ${name}. 2 chats failed — their entries carry an "error".` && end.cls === "warn",
       `chat: the run probes the org, saves one output and names the failed chats (it said: ${end.t} [${end.cls}])`);
     check(JSON.stringify(end.fails) === JSON.stringify([`a gone chat (${CHAT_GONE}): 404 list-files?prefix=`, `${CHAT_NAMELESS}: 404 list-files?prefix=`]),
       `chat: the failure list names the gone chat by its name and id, the nameless one by its id (${JSON.stringify(end.fails)})`);
@@ -1053,7 +1053,7 @@ async function scenarios(cdp, downloads) {
       return (t.startsWith("Done:") || (p.className === "warn" && t !== "")) && t; })()`), "the chat page's second end line", 15000).catch(soft((e) => e.message));
     const twice = await waitFor(() => extEval(`chrome.downloads.search({ filenameRegex: "claude-chat-outputs-", state: "complete" }).then((d) => d.length)`)
       .then((n) => n >= 2 && n), "the second chat save to finish").catch(soft((e) => e.message));
-    check(twice === 2 && again.startsWith("Done: 3 chats, 1 files saved to"), `chat: a second run saves again (${twice} finished; it said: ${again})`);
+    check(twice === 2 && again.startsWith("Done: 3 chats, 1 file saved to"), `chat: a second run saves again (${twice} finished; it said: ${again})`);
     await sleep(200); // a stray third save would have a moment to land: Chrome's count, read again, still matches
     const settled = await extEval(`chrome.downloads.search({ filenameRegex: "claude-chat-outputs-" }).then((d) => d.length)`);
     check(settled === 2, `chat: no further chat download started (${settled} in Chrome's list)`);
@@ -1382,13 +1382,13 @@ async function scenarios(cdp, downloads) {
       return (t.startsWith("Saved replika-") || p.className === "warn") && { t, cls: p.className,
         fails: [...document.getElementById("replika-problems").children].map((li) => li.textContent) }; })()`),
     "the replika page's end line", 90000).catch(soft((e) => ({ t: e.message, fails: [] })));
-    check(/^Saved replika-\d{4}-\d{2}-\d{2}-\d{6}\.zip: 8 messages, 2 diary entries, 3 memories, 2 pictures and voice clips \(4 item\(s\) not saved\)$/.test(end.t) && end.cls === "warn",
+    check(/^Saved replika-\d{4}-\d{2}-\d{2}-\d{6}\.zip: 8 messages, 2 diary entries, 3 memories, 2 pictures and voice clips \(4 items not saved\)$/.test(end.t) && end.cls === "warn",
       `replika: the end line names the file and the counts, both pictures (chat and diary) saved, the refused voice clip, the stray, the moved and the oversized picture not (it said: ${end.t} [${end.cls}])`);
     // reasons in the order they first appear, the oldest message first
     check(JSON.stringify(end.fails) === JSON.stringify([
-      "1 item(s) not saved: the file is over 50 MB",
-      "2 item(s) not saved: the file host refused or failed",
-      "1 item(s) not saved: the picture's link points outside Replika's picture storage",
+      "1 item not saved: the file is over 50 MB",
+      "2 items not saved: the file host refused or failed",
+      "1 item not saved: the picture's link points outside Replika's picture storage",
       "Fields Leket didn't save (diary list): diary_entry_id, image_count, read",
       "Fields Leket didn't save (diary): entries[].diary_id, entries[].read, entries[].image_count"]),
       `replika: the problems list names the oversized picture, the refused voice clip and moved picture, the stray picture, then the unsaved-field lines (${JSON.stringify(end.fails)})`);

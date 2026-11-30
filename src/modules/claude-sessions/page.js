@@ -11,6 +11,7 @@ import { checkPrefix, findHits, confirmHits, deleteAll } from "./delete.js";
 import { parseKnown, parseResume, exportSessions, runKey } from "./export.js";
 import { createSaves, savePartOrStop } from "./save.js";
 import { resumeLine, stopMessage, finalLine, lateNote, renameDoneLine, deleteDoneLine } from "./narration.js";
+import { plural } from "../../lib/plural.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -145,7 +146,7 @@ $("export-run").addEventListener("click", () => busy($("export-run"), async () =
       onProgress: (d, t, evs, failed) => {
         failedCount = failed;
         exportPanel.progress(d, t);
-        exportPanel.say(`Session ${d} of ${t} — ${evs} events, ${failed} failed so far… keep this tab open.`);
+        exportPanel.say(`Session ${d} of ${t} — ${plural(evs, "event")}, ${failed} failed so far… keep this tab open.`);
       },
     });
     exportPanel.failures(result.failed);
@@ -173,7 +174,7 @@ $("rename-run").addEventListener("click", () => busy($("rename-run"), async () =
       return;
     }
     renamePanel.progress(0, ordered.length);
-    renamePanel.say(`Renaming ${ordered.length} session(s)… keep this tab open.`);
+    renamePanel.say(`Renaming ${plural(ordered.length, "session")}… keep this tab open.`);
     const done = await renameAll(ordered, {
       onProgress: (d, t) => { renamePanel.progress(d, t); renamePanel.say(`Renamed ${d} of ${t}…`); },
     });
@@ -195,7 +196,7 @@ const dryRun = async () => {
   const sessions = await listSessions();
   const hits = findHits(sessions, prefix);
   const examples = hits.slice(0, 5).map((s) => s.title);
-  deletePanel.say(`${sessions.size} sessions listed; ${hits.length} titled with this prefix.`
+  deletePanel.say(`${plural(sessions.size, "session")} listed; ${hits.length} titled with this prefix.`
     + (examples.length ? ` Examples: ${examples.join(" · ")}` : " (no examples)")
     + (hits.length ? ` To delete, type ${hits.length} in the confirm box, then click Delete.` : " Nothing to delete."));
   return { prefix, ids: hits.map((s) => s.id) };
@@ -227,7 +228,7 @@ $("delete-run").addEventListener("click", () => busy([$("dry-run"), $("delete-ru
     const hits = findHits(await listSessions(), prefix);
     confirmHits(dry, prefix, hits, typed);
     deletePanel.progress(0, hits.length);
-    deletePanel.say(`Deleting ${hits.length} session(s) — the first is read back before the rest… keep this tab open.`);
+    deletePanel.say(`Deleting ${plural(hits.length, "session")} — the first is read back before the rest… keep this tab open.`);
     const done = await deleteAll(hits, {
       onProgress: (d, t) => { deletePanel.progress(d, t); deletePanel.say(`Deleted ${d} of ${t}…`); },
     });

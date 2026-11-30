@@ -127,7 +127,7 @@ test("refusals: saves of two conversations, a save with no messages list, no mes
   // a non-save after a save is named as one, not as another channel; a null save doesn't crash
   assert.throws(() => mergeSaves([d, {}]), /save 2 has no messages list/);
   assert.throws(() => mergeSaves([null]), /save 1 has no messages list/);
-  assert.throws(() => render(mergeSaves([{ ...d, messages: [] }]), { base: "x", timeZone: "UTC" }), /hold no messages/);
+  assert.throws(() => render(mergeSaves([{ ...d, messages: [] }]), { base: "x", timeZone: "UTC" }), /the save holds no messages/);
 });
 
 test("a message whose time can't be read is named in the refusal", () => {
@@ -160,7 +160,7 @@ test("CLI: converts JSON saves into --out and prints each path", () => {
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(r.stdout.trim().split("\n"), [join(out, "dm-2024.md"), join(out, "dm-2025.md")]);
   for (const f of readdirSync(out)) assert.equal(readFileSync(join(out, f), "utf8"), golden(f), f);
-  assert.match(r.stderr, /14 messages from 2 save\(s\), from its start; times in America\/New_York/);
+  assert.match(r.stderr, /14 messages from 2 saves, from its start; times in America\/New_York/);
 });
 
 test("CLI: reads the save out of Leket's own zip, named after the save", async () => {

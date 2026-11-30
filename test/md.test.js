@@ -63,7 +63,7 @@ test("comments nest as blockquotes at the CLI's depth-2 shape, an empty body sti
     + "> **u/charlie** · 0 points · 2023-11-03 08:26 UTC\n"
     + ">\n"
     + ">\n\n"
-    + "> **u/bob** · 1 points · 2023-11-03 08:26 UTC\n"
+    + "> **u/bob** · 1 point · 2023-11-03 08:26 UTC\n"
     + ">\n"
     + "> leaf\n");
 });

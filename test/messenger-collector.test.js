@@ -360,6 +360,12 @@ test("14b. generic tab title: the tab title read again wins once it names the co
   assert.equal(oneWriter.file, "messenger-Book_Club-789012345.json");
 });
 
+test("15b. one: a one-row conversation's status says 1 message, not 1 messages (TASK-64)", async () => {
+  const page = await runPage("one");
+  assert.equal(page.statusAfterSweep, "Done: 1 message from the start of the conversation. Press Save.");
+  assert.equal(page.export.count, 1);
+});
+
 test("15. short: 5 rows with no overflow and header mounted ends as Done with 5 messages", async () => {
   const page = await runPage("short");
   assert.equal(page.statusAfterSweep, "Done: 5 messages from the start of the conversation. Press Save.");

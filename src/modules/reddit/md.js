@@ -42,6 +42,7 @@
 //   trailing spaces, where python's rstrip drops a hard line break.
 
 import { escapeHeading } from "../../lib/html-md.js";
+import { plural } from "../../lib/plural.js";
 
 const MIME_EXT = { "image/png": ".png", "image/jpg": ".jpg", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp" };
 const IMAGE_EXT = [".jpg", ".jpeg", ".png", ".gif", ".webp"];
@@ -695,7 +696,7 @@ export function comments(children, depth, permalink, out) {
     }
     if (kind !== "t1") continue;
     const aFlair = flairText(d.author_flair_text, d.author_flair_richtext);
-    const head = `**u/${plain(d.author ?? "[deleted]")}**${aFlair ? ` (${aFlair})` : ""} · ${plain(d.score ?? "?")} points · ${when(d.created_utc)}`;
+    const head = `**u/${plain(d.author ?? "[deleted]")}**${aFlair ? ` (${aFlair})` : ""} · ${plural(plain(d.score ?? "?"), "point")} · ${when(d.created_utc)}`;
     out.push(quote(head, depth));
     out.push(quote("", depth));
     out.push(quoteBody(d.body, depth));
@@ -726,7 +727,7 @@ export function render(data, saved = {}, folderRel = "", nf = notFetched(data)) 
   const out = [
     `# ${p.title == null ? "(untitled)" : escapeHeading(String(p.title).replace(/\s+/g, " "))}`,
     "",
-    `r/${plain(p.subreddit ?? "?")} · u/${plain(p.author ?? "[deleted]")}${aFlair ? ` (${aFlair})` : ""}${lFlair ? ` · post flair: ${lFlair}` : ""} · ${plain(p.score ?? "?")} points · ${plain(p.num_comments ?? "?")} comments · ${when(p.created_utc)}`,
+    `r/${plain(p.subreddit ?? "?")} · u/${plain(p.author ?? "[deleted]")}${aFlair ? ` (${aFlair})` : ""}${lFlair ? ` · post flair: ${lFlair}` : ""} · ${plural(plain(p.score ?? "?"), "point")} · ${plural(plain(p.num_comments ?? "?"), "comment")} · ${when(p.created_utc)}`,
     `Source: ${plain(link)}`,
   ];
   const imgs = images(p);

@@ -6,6 +6,7 @@ import { PART_LIMIT } from "../../lib/zip.js";
 import { createPartDownload } from "../../lib/part.js";
 import { esc } from "../../lib/render.js";
 import { summarize } from "../../lib/summary.js";
+import { plural } from "../../lib/plural.js";
 
 const $ = (id) => document.getElementById(id);
 const say = (text, cls = "") => { $("status").textContent = text; $("status").className = cls; };
@@ -196,7 +197,7 @@ const humanSize = (b) => b >= 1073741824 ? `${(b / 1073741824).toFixed(1)} GB`
       if (lost.length) {
         const p = document.createElement("p");
         p.className = "warn";
-        p.textContent = `${lost.length} attachment(s) could not be saved. Links Discord gives out expire after about a day: reload the Discord tab and save again to retry them.`;
+        p.textContent = `${plural(lost.length, "attachment")} could not be saved. Links Discord gives out expire after about a day: reload the Discord tab and save again to retry them.`;
         const ul = document.createElement("ul");
         ul.innerHTML = lost.slice(0, 200).map((r) => `<li>${esc(r.filename)}: ${esc(r.error)}</li>`).join("") +
           (lost.length > 200 ? `<li>… and ${lost.length - 200} more (all listed in discord-attachments.json)</li>` : "");

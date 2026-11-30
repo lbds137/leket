@@ -16,6 +16,7 @@
 // Pure: no file access. bin/leket.js reads the saves and writes what render() returns.
 import { escapeHeading } from "../../lib/html-md.js";
 import { shown } from "../../lib/shown.js";
+import { plural } from "../../lib/plural.js";
 
 // a snowflake id is past 2^53: compared as BigInt, never as a Number
 const byId = (a, b) => {
@@ -138,7 +139,7 @@ export function render(conv, { base, by = conv.isDm ? "none" : "month", title = 
   timeZone, names = {}, embeds = false, voice = {} }) {
   title = escapeHeading(title);
   const msgs = conv.messages;
-  if (!msgs.length) throw new Error("the save(s) hold no messages");
+  if (!msgs.length) throw new Error(`${conv.saves === 1 ? "the save holds" : "the saves hold"} no messages`);
   const local = clock(timeZone);
   const unreadable = msgs.find((m) => !Number.isFinite(Date.parse(m.datetime)));
   if (unreadable) throw new Error(`message ${shown(unreadable.id)} has no readable time (datetime ${shown(JSON.stringify(unreadable.datetime) ?? "missing")})`);
@@ -151,7 +152,7 @@ export function render(conv, { base, by = conv.isDm ? "none" : "month", title = 
   const start = conv.reachedStart ? `the collector reached the start of the ${what}`
     : conv.reachedSince ? `the save began at ${conv.reachedSince}, as asked, so messages before that day were not collected`
       : `PARTIAL: the start of the ${what} was not reached, so older messages are missing`;
-  const source = `${conv.saves} save(s) of channel ${conv.channel}${conv.isDm ? "" : ` in ${conv.guild || "the server"}`}`
+  const source = `${plural(conv.saves, "save")} of channel ${conv.channel}${conv.isDm ? "" : ` in ${conv.guild || "the server"}`}`
     + (ex.length ? `, exported ${ex[0]}${ex[ex.length - 1] !== ex[0] ? ` to ${ex[ex.length - 1]}` : ""}` : "")
     + `; ${start}`
     + conv.gaps.map((g) => gapEnds(g)).map(([from, to]) => `; GAP: no save covers ${from} to ${to}, so messages from then may be missing`).join("");
@@ -193,10 +194,10 @@ export function render(conv, { base, by = conv.isDm ? "none" : "month", title = 
   const page = (part, heading) => {
     const L = [`# ${heading}`, "", `Source: ${source}.`,
       conv.isDm
-        ? `${part.length} messages in this file, ${span(part)}`
-          + (part.length !== msgs.length ? ` (whole DM so far: ${msgs.length} messages, ${span(msgs)})` : "")
+        ? `${plural(part.length, "message")} in this file, ${span(part)}`
+          + (part.length !== msgs.length ? ` (whole DM so far: ${plural(msgs.length, "message")}, ${span(msgs)})` : "")
           + `. Times are ${timeZone} (the export's own timestamps are UTC). Attachments appear as \`[attachment: filename]\`; the files are fetched separately.`
-        : `${part.length} messages in this file. Times are ${timeZone}. Names are each account's display name at the save `
+        : `${plural(part.length, "message")} in this file. Times are ${timeZone}. Names are each account's display name at the save `
           + "(server nicknames and roles are in the participants file); every deleted account shows as \"Deleted User\". "
           + "Attachments appear as `[attachment: filename]`; the files are fetched separately.",
       ""];
@@ -237,7 +238,7 @@ export function render(conv, { base, by = conv.isDm ? "none" : "month", title = 
   const rows = [...count.values()].sort((a, b) => b.mine.length - a.mine.length);
   const hid = [...conv.hidden].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   const P = [`# ${title}: participants`, "", `Source: ${source}.`,
-    `${rows.length} author names (${new Set(rows.map((r) => r.aid)).size} ids). Nickname and roles are as Discord held them at the save, not when the messages were sent. `
+    `${plural(rows.length, "author name")} (${plural(new Set(rows.map((r) => r.aid)).size, "id")}). Nickname and roles are as Discord held them at the save, not when the messages were sent. `
     + "\"Deleted User\" is one placeholder id shared by every deleted account, so its count is many people. "
     + (hid.length ? `The saver had some authors blocked or ignored; the collector opened their hidden messages (${hid.map(([k, h]) => `${h.count}${h.uncounted ? "+" : ""} ${k}`).join(", ")}). ` : "")
     + "A proxy bot (webhook) posts many names under one id; each name is its own row, its roles column says webhook.", "",
@@ -252,7 +253,7 @@ export function render(conv, { base, by = conv.isDm ? "none" : "month", title = 
   }
   files.push({ name: `${base}-participants.md`, text: `${P.join("\n")}\n` });
   const R = [`# ${title}`, "", `Source: ${source}.`, "",
-    `${msgs.length} messages, ${span(msgs)}, ${files.length - 1 === 1 ? "in one file" : `one file per ${by}`}; `
+    `${plural(msgs.length, "message")}, ${span(msgs)}, ${files.length - 1 === 1 ? "in one file" : `one file per ${by}`}; `
     + `\`${base}-participants.md\` lists every author. Rebuild with \`leket convert discord\`.`, "",
     `| ${by === "none" ? "file" : by} | messages |`, "|---|---|",
     // the --by none row's label is the title: free text, so a |, ] or line break in it can't

@@ -162,8 +162,8 @@ test("CLI: two Takeout folders, the older first", () => {
   assert.deepEqual(readdirSync(join(out, "gemini")).sort(), ["canvases", "other-activity.md"]);
   assert.match(readFileSync(join(out, "unsorted", "2025-03-01 Plan a trip to Lisbon 3 days, cheap.md"), "utf8"), /^# Lisbon trip\n/);
   assert.equal(r.stdout.trim().split("\n").length, 7);
-  assert.match(r.stderr, /4 chats \(6 prompts, 6 replies\), 3 rows outside chats, 2 canvases, from 10 rows in 2 export\(s\); times in UTC\./);
-  assert.match(r.stderr, /Replies Takeout removed text from: 1, in 1 chats\./);
+  assert.match(r.stderr, /4 chats \(6 prompts, 6 replies\), 3 rows outside chats, 2 canvases, from 10 rows in 2 exports; times in UTC\./);
+  assert.match(r.stderr, /Replies Takeout removed text from: 1, in 1 chat\./);
   assert.match(r.stderr, /Rows of other Google products passed over: 1\./);
 });
 
@@ -231,7 +231,7 @@ test("CLI: no activity, a bad file, usage errors", () => {
   assert.match(r.stderr, /holds no Takeout activity JSON.*nothing written/);
   writeFileSync(join(dir, "maps.json"), JSON.stringify([{ header: "Maps", title: "Viewed", time: "2025-01-01T00:00:00Z" }]));
   r = leket(["convert", "gemini", join(dir, "maps.json"), "--out", out]);
-  assert.match(r.stderr, /no Gemini rows in 1 export\(s\) \(1 rows of other Google products\); nothing written/);
+  assert.match(r.stderr, /no Gemini rows in 1 export \(1 row of other Google products\); nothing written/);
   assert.ok(!readdirSync(dir).includes("out"));
   for (const [args, msg] of [
     [["convert", "gemini"], /usage: leket convert/],
@@ -430,8 +430,8 @@ test("CLI: --site, --full-exports and --files", () => {
   assert.match(lisbon, /`map-1a2b\.jpeg`, in Takeout as `map-1a2b\.jpg`/);
   assert.ok(readdirSync(out).includes("2025-03-01 Plan a trip to Lisbon 3 days, cheap (fff666).md"));
   assert.match(r.stderr, /5 chats \(9 prompts, 6 replies\)/);
-  assert.match(r.stderr, /Replies Takeout removed text from: 1, in 1 chats, 0 of them with no full export\./);
-  assert.match(r.stderr, /Turns read from 3 site copies that Takeout left out: 3, 1 chats Takeout has none of\./);
+  assert.match(r.stderr, /Replies Takeout removed text from: 1, in 1 chat, 0 of them with no full export\./);
+  assert.match(r.stderr, /Turns read from 3 site copies that Takeout left out: 3, 1 chat Takeout has none of\./);
   assert.match(r.stderr, /Chats linked to a full export: 1\./);
   // a listed full export that isn't there; a .txt not named for a chat; nothing is written
   const out2 = join(dir, "out2");

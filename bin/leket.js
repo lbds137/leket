@@ -44,7 +44,7 @@ import {
 } from "../src/modules/youtube/extract.js";
 import { mergeSaves, render as renderDiscord } from "../src/modules/discord/convert.js";
 import { collect as collectChatgpt, plan as planChatgpt } from "../src/convert/chatgpt.js";
-import { NOT_A_FOLDER, RESERVED_STEM, UNSAFE, badFolder, safeTitle, word } from "../src/convert/common.js";
+import { NOT_A_FOLDER, RESERVED_STEM, UNSAFE, badFolder, safeTitle, were, word } from "../src/convert/common.js";
 import { collect as collectGemini, fileNames, plan as planGemini } from "../src/convert/gemini.js";
 import { collect as collectCharacterChat, plan as planCharacterChat } from "../src/convert/character-chat.js";
 import { turns as claudeCodeTurns, plan as planClaudeCode, planSegments as planClaudeCodeSegments } from "../src/convert/claude-code.js";
@@ -524,7 +524,7 @@ export async function extractFromInfo(info, { lang = "en", log = "", ytDlpExit =
     notes.push(`yt-dlp ${how} after writing the video info, so the comments may be incomplete.`);
   }
   if (!Array.isArray(info.comments)) notes.push("yt-dlp returned no comment list (comments may be off for this video).");
-  if (droppedReplies) notes.push(`${droppedReplies} replies whose thread wasn't fetched were left out.`);
+  if (droppedReplies) notes.push(`${word(droppedReplies, "reply", "replies")} whose thread wasn't fetched ${were(droppedReplies)} left out.`);
   const extract = buildExtract({
     extractedAt,
     metadata: {
@@ -648,7 +648,7 @@ async function saveInto(dir, url, { lang, maxComments }) {
     const m = extract.metadata;
     const replies = extract.comments.reduce((n, c) => n + c.replies.length, 0);
     process.stdout.write(saved === "both" ? `${base}.json\n${base}.md\n` : `${base}.json\n`);
-    process.stderr.write(`leket: ${m.transcript_segment_count} transcript segments, ${m.comments_captured} comments + ${replies} replies${m.total_comments_reported ? ` (YouTube reports ${m.total_comments_reported})` : ""}.\n`);
+    process.stderr.write(`leket: ${word(m.transcript_segment_count, "transcript segment")}, ${word(m.comments_captured, "comment")} + ${word(replies, "reply", "replies")}${m.total_comments_reported ? ` (YouTube reports ${m.total_comments_reported})` : ""}.\n`);
     if (m.transcript_note) process.stderr.write(`leket: transcript: ${m.transcript_note}\n`);
     if (m.comments_note) process.stderr.write(`leket: comments: ${m.comments_note}\n`);
     return partial || saved !== "both" ? 3 : 0;
@@ -719,12 +719,12 @@ export async function convertDiscord(paths, { out = ".", by, base, title, tz, na
       written++;
     }
   } catch (e) {
-    process.stderr.write(`leket: couldn't write ${join(out, files[written].name)} (${e.message}); ${written} of ${files.length} files written.\n`);
+    process.stderr.write(`leket: couldn't write ${join(out, files[written].name)} (${e.message}); ${written} of ${word(files.length, "file")} written.\n`);
     return 1;
   }
   const start = conv.reachedStart ? "from its start" : conv.reachedSince ? `from ${conv.reachedSince}, as asked` : "PARTIAL: the start was not reached";
-  const gaps = conv.gaps.length ? `; GAPS: ${conv.gaps.length} stretch(es) no save covers (the Source line names them)` : "";
-  process.stderr.write(`leket: ${conv.messages.length} messages from ${conv.saves} save(s), ${start}${gaps}; times in ${timeZone}.\n`);
+  const gaps = conv.gaps.length ? `; GAPS: ${word(conv.gaps.length, "stretch", "stretches")} no save covers (the Source line names them)` : "";
+  process.stderr.write(`leket: ${word(conv.messages.length, "message")} from ${word(conv.saves, "save")}, ${start}${gaps}; times in ${timeZone}.\n`);
   return 0;
 }
 
@@ -908,7 +908,7 @@ export async function convertChatgpt(paths, { out = ".", user, assistant, tz = "
   const skipped = Object.create(null);
   for (const f of files) for (const [k, n] of Object.entries(f.skipped)) skipped[k] = (skipped[k] || 0) + n;
   const notShown = Object.entries(skipped).map(([k, n]) => `${shown(k)} ${n}`).join(", ");
-  process.stderr.write(`leket: ${files.length} conversations${empty ? ` (${empty} with no current message, written with none)` : ""}, ${turns} messages, from ${paths.length} export(s); times in ${tz}.${notShown ? ` Not shown (no text): ${notShown}.` : ""}\n`);
+  process.stderr.write(`leket: ${word(files.length, "conversation")}${empty ? ` (${empty} with no current message, written with none)` : ""}, ${word(turns, "message")}, from ${word(paths.length, "export")}; times in ${tz}.${notShown ? ` Not shown (no text): ${notShown}.` : ""}\n`);
   return 0;
 }
 
@@ -926,7 +926,7 @@ async function writeConverted(files, out) {
       written++;
     }
   } catch (e) {
-    process.stderr.write(`leket: couldn't write ${shown(files[written].name)} (${e.message}); ${written} of ${files.length} files written.\n`);
+    process.stderr.write(`leket: couldn't write ${shown(files[written].name)} (${e.message}); ${written} of ${word(files.length, "file")} written.\n`);
     return false;
   }
   return true;
@@ -997,7 +997,7 @@ export async function convertGemini(paths, {
     files = filesPath ? await readFileNames(filesPath) : new Map();
     const sites = sitePath ? await readSiteCopies(sitePath) : [];
     const collected = collectGemini(snapshots, sites);
-    if (!collected.rows.length) throw new Error(`no Gemini rows in ${paths.length} export(s)${collected.other ? ` (${collected.other} rows of other Google products)` : ""}`);
+    if (!collected.rows.length) throw new Error(`no Gemini rows in ${word(paths.length, "export")}${collected.other ? ` (${word(collected.other, "row")} of other Google products)` : ""}`);
     // every file is rendered before any is written, so a render error writes nothing
     planned = planGemini(collected, { folders, titles, full, files, unlisted, other, user, assistant, timeZone: tz });
     planned.siteCopies = sites.length;
@@ -1009,9 +1009,9 @@ export async function convertGemini(paths, {
   const s = planned.stats;
   const unknown = Object.entries(s.unknown).map(([k, n]) => `${shown(k)} ${n}`).join(", ");
   process.stderr.write([
-    `leket: ${s.chats} chats (${s.prompts} prompts, ${s.replies} replies), ${s.loose} rows outside chats, ${s.canvases} canvases, from ${s.rows} rows in ${paths.length} export(s); times in ${tz}.`,
-    s.cut ? `Replies Takeout removed text from: ${s.cut}, in ${s.cutChats} chats${fullPath ? `, ${s.cutNoFull} of them with no full export` : ""}.` : "",
-    sitePath ? `Turns read from ${planned.siteCopies} site copies that Takeout left out: ${s.siteTurns}${s.siteOnly ? `, ${s.siteOnly} chats Takeout has none of` : ""}.` : "",
+    `leket: ${word(s.chats, "chat")} (${word(s.prompts, "prompt")}, ${word(s.replies, "reply", "replies")}), ${word(s.loose, "row")} outside chats, ${word(s.canvases, "canvas", "canvases")}, from ${word(s.rows, "row")} in ${word(paths.length, "export")}; times in ${tz}.`,
+    s.cut ? `Replies Takeout removed text from: ${s.cut}, in ${word(s.cutChats, "chat")}${fullPath ? `, ${s.cutNoFull} of them with no full export` : ""}.` : "",
+    sitePath ? `Turns read from ${word(planned.siteCopies, "site copy", "site copies")} that Takeout left out: ${s.siteTurns}${s.siteOnly ? `, ${word(s.siteOnly, "chat")} Takeout has none of` : ""}.` : "",
     fullPath ? `Chats linked to a full export: ${s.fullLinked}.` : "",
     filesPath && files.ambiguous ? `--files names that share a stem with another (shown by their stored names): ${files.ambiguous}.` : "",
     s.short ? `Replies whose Markdown has under 98% of the HTML's letters: ${s.short}.` : "",
@@ -1047,7 +1047,7 @@ export async function convertCharacterChat(paths, { out = ".", user, site, tz = 
   if (!(await writeConverted(planned.files, out))) return 1;
   const s = planned.stats;
   process.stderr.write([
-    `leket: ${s.conversations} conversations, ${s.messages} messages, ${s.cards} cards, from ${paths.length} export(s); times in ${tz}.`,
+    `leket: ${word(s.conversations, "conversation")}, ${word(s.messages, "message")}, ${word(s.cards, "card")}, from ${word(paths.length, "export")}; times in ${tz}.`,
     s.empty ? `Conversations with no messages, left out: ${s.empty}.` : "",
     s.short ? `Conversations with fewer messages than the site counts: ${s.short}.` : "",
     s.missing ? `Characters with no card in the export (no name; left out of CARDS.md): ${s.missing}.` : "",
@@ -1134,7 +1134,7 @@ export async function convertClaudeCode(paths, { out = ".", user, assistant, tz 
     return 0;
   }
   process.stderr.write([
-    `leket: ${s.sessions} sessions, ${s.turns} messages; times in ${tz}.`,
+    `leket: ${word(s.sessions, "session")}, ${word(s.turns, "message")}; times in ${tz}.`,
     s.noPrompt ? `Sessions with no prompt typed by a person (scheduled or headless runs), left out: ${s.noPrompt}.` : "",
     s.noOrigin ? `Sessions left out because no prompt in them says who typed it (a transcript from before Claude Code recorded that, or not a session): ${s.noOrigin}.` : "",
     s.unparsed ? `Lines that aren't JSON, passed over (a session still running can end in a half-written line): ${s.unparsed}.` : "",
@@ -1202,7 +1202,7 @@ export async function convertSms(path, { out = ".", me, names = {}, tz = "UTC", 
     planned = planSms(read, { source: basename(path), number, title, base, me, names, timeZone: tz });
     if (!planned.files.length) throw new Error(`no messages matched${number ? ` the number ending ${smsDigits(number).slice(-4)}` : ""}`);
   } catch (e) {
-    const kept = saved.length ? ` (${saved.length} attachments were already saved in ${shown(media)})` : "";
+    const kept = saved.length ? ` (${word(saved.length, "attachment")} ${were(saved.length)} already saved in ${shown(media)})` : "";
     process.stderr.write(`leket: ${e.message}; no transcript written${kept}.\n`);
     return 1;
   }
@@ -1218,10 +1218,10 @@ export async function convertSms(path, { out = ".", me, names = {}, tz = "UTC", 
   if (!(await writeConverted(planned.files, out))) return 1;
   const s = planned.stats;
   process.stderr.write([
-    `leket: ${s.conversations} conversations, ${s.messages} messages (${s.mine} sent from the backup's phone); times in ${tz}.`,
+    `leket: ${word(s.conversations, "conversation")}, ${word(s.messages, "message")} (${s.mine} sent from the backup's phone); times in ${tz}.`,
     s.skippedGroups ? `Group messages left out (give --groups to keep them): ${s.skippedGroups}.` : "",
     s.undated ? `Messages with no usable date, left out: ${s.undated}.` : "",
-    media ? `${saved.length} attachments saved in ${shown(media)}, listed in attachments.tsv there.` : "",
+    media ? `${word(saved.length, "attachment")} saved in ${shown(media)}, listed in attachments.tsv there.` : "",
   ].filter(Boolean).join("\n") + "\n");
   return 0;
 }
@@ -1293,11 +1293,11 @@ export async function inputFiles(paths, ext, what) {
 const TEXT_LOGS = {
   signal: {
     plan: planSignal,
-    done: (s, tz) => `${s.conversations} conversations, ${s.messages} messages, ${s.events} Signal events; times as exported${tz ? ` (${tz})` : ""}.`,
+    done: (s, tz) => `${word(s.conversations, "conversation")}, ${word(s.messages, "message")}, ${word(s.events, "Signal event")}; times as exported${tz ? ` (${tz})` : ""}.`,
   },
   whatsapp: {
     plan: planWhatsapp,
-    done: (s, tz) => `${s.conversations} conversations, ${s.messages} messages, ${s.notices} WhatsApp notices; times as the phone showed them${tz ? ` (${tz})` : ""}.`
+    done: (s, tz) => `${word(s.conversations, "conversation")}, ${word(s.messages, "message")}, ${word(s.notices, "WhatsApp notice")}; times as the phone showed them${tz ? ` (${tz})` : ""}.`
       + `\nleket: senders: ${Object.entries(s.senders).sort((a, b) => b[1] - a[1]).map(([n, k]) => `${shown(n)} (${k})`).join(", ")}.`,
   },
 };
@@ -1379,7 +1379,7 @@ export async function convertAim(paths, { out = ".", me = "", names = {}, tz = "
   if (!(await writeConverted(planned.files, out))) return 1;
   const s = planned.stats;
   const unknown = Object.entries(s.unknown).map(([t, n]) => `<${t}> (${n})`).join(", ");
-  process.stderr.write(`leket: ${word(s.logs, "log")}, ${s.messages} messages (${word(s.autos, "auto-response")}); times as logged${tz ? ` (${tz})` : ""}.\n`
+  process.stderr.write(`leket: ${word(s.logs, "log")}, ${word(s.messages, "message")} (${word(s.autos, "auto-response")}); times as logged${tz ? ` (${tz})` : ""}.\n`
     + `leket: senders: ${Object.entries(s.senders).sort((a, b) => b[1] - a[1]).map(([n, k]) => `${shown(n)} (${k})`).join(", ")}.\n`
     + (unknown ? `leket: tags shown as their text: ${unknown}.\n` : "")
     + (s.stray ? `leket: ${word(s.stray, "log has text before its", "logs have text before their")} first message, not shown.\n` : ""));

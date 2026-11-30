@@ -625,7 +625,7 @@
     }
     const groups = [...hidden.values()];
     const shut = groups.filter((g) => !g.opened && g.tries >= 3).length;
-    status.textContent = `${seen.size} messages, oldest ${oldest}` +
+    status.textContent = `${seen.size} message${seen.size === 1 ? "" : "s"}, oldest ${oldest}` +
       (fromDom ? ` (${fromDom} from page text only)` : "") +
       (files && fileBytes >= 1048576 ? `, ≈ ${sized < files ? "at least " : ""}${humanSize(fileBytes)} in ${files} attachment file${files === 1 ? "" : "s"}` : "") +
       (groups.length ? `, ${groups.filter((g) => g.opened).length} blocked/ignored groups opened` : "") +
@@ -928,11 +928,11 @@
         ` to Downloads/${OUT}`;
     }
     savedCount = messages.length;
-    status.textContent = `${where}: ${messages.length} messages` +
+    status.textContent = `${where}: ${messages.length} message${messages.length === 1 ? "" : "s"}` +
       (newest ? ` (newest ${newest.slice(0, 16).replace("T", " ")} UTC)` : "") +
       (reachedStart ? "" : reachedSince ? ` (from ${reachedSince} on, as asked)`
         : " — the start was not reached: older messages may be missing") +
-      (afterStart ? `; ${afterStart} message(s) are dated on or after start-at ${startDay} (UTC days, as "stop at" is): that overlaps the chunk before, nothing is lost` : "") +
+      (afterStart ? `; ${afterStart} message${afterStart === 1 ? " is" : "s are"} dated on or after start-at ${startDay} (UTC days, as "stop at" is): that overlaps the chunk before, nothing is lost` : "") +
       (startGap ? `; the newest message is dated ${newestDay}, more than a day before start-at ${startDay}: if the conversation had messages between those days they are NOT in this save (jump to the newest search result and save again)` : "") +
       (hiddenGroups.length ? `; ${hiddenGroups.length - notOpened} blocked/ignored groups opened` : "") +
       (notOpened ? `, ${notOpened} WOULD NOT OPEN: their messages are missing` +

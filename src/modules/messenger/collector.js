@@ -950,7 +950,7 @@
     return parts;
   };
   const skipNote = () => {
-    const rows = unreadableRows.size > 0 ? ` (${unreadableRows.size} ${unreadableRows.size === 1 ? "row" : "rows"} could not be read)` : "";
+    const rows = unreadableRows.size > 0 ? ` (${plural(unreadableRows.size, "row")} could not be read)` : "";
     return `${rows}${unreadNote(unreadSoFar())}`;
   };
 

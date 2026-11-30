@@ -116,7 +116,7 @@ export function render(logs, { title, sources = [], me = "", names = {}, timeZon
   const from = sources.map((s) => codeSpan(s)).join(", ");
   const L = [`# ${escapeHeading(title)}`, "",
     `Source: ${word(logs.length, "AIM chat log")} saved as HTML${from ? `, from ${from}` : ""}.`,
-    `${entries.length} messages, ${local(first).date} to ${local(last).date}. `
+    `${word(entries.length, "message")}, ${local(first).date} to ${local(last).date}. `
     + `Times are as logged${zone}.`
     + (autos ? ` ${autos === 1 ? "One away-message reply is" : `${autos} away-message replies are`} marked (auto-response).` : ""), ""];
   let day = null;

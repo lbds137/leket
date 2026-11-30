@@ -1,6 +1,8 @@
 // The export tab's decisions, kept apart from the page so the tests can run them: what a
 // click on a part's link does, and the summary drawn from where the save stands.
 
+import { plural } from "./plural.js";
+
 // a click on a part's link, before Chrome is asked anything. "ignore": saved, or a click
 // is already being answered; "starting" / "downloading": a tracked download is under way
 // (its id not back yet, or back); "ask": ask Chrome about the last one first; "retry":
@@ -54,26 +56,26 @@ export function summarize({ results, failed, leftBehind = 0, records = [], messa
 
   const intro = results.length > 1 ? `The save is in ${results.length} parts: unzip them all into the same folder, then open index.html. `
     : "Unzip it and open index.html to read it. ";
-  const detail = intro + (badParts.length ? `${badParts.length} part(s) above didn't finish — click them to try again. ` : "");
+  const detail = intro + (badParts.length ? `${plural(badParts.length, "part")} above didn't finish — click ${badParts.length === 1 ? "it" : "them"} to try again. ` : "");
   // a small save's parts download after its build, so its files carry no failedPart: a
   // file in a part that isn't saved (yet) isn't saved either
   const waiting = records.filter((r) => r.part && !r.error && !savedParts.has(r.part)).length;
-  const attachText = `${attachments - lost.length - waiting} of ${attachments} attachments`;
+  const attachText = `${attachments - lost.length - waiting} of ${plural(attachments, "attachment")}`;
   // part 1 holds the messages and the readable page, in both kinds of save
   const savedText = savedParts.has(1)
-    ? `Saved ${messages} messages${attachments ? ` and ${attachText}` : ""}.`
-    : `The ${messages} messages are in ${streamed || results.length > 1 ? "part 1" : "the zip"}, which isn't saved yet${attachments ? `; saved ${attachText}` : ""}.`;
+    ? `Saved ${plural(messages, "message")}${attachments ? ` and ${attachText}` : ""}.`
+    : `${Number(messages) === 1 ? "The 1 message is" : `The ${messages} messages are`} in ${streamed || results.length > 1 ? "part 1" : "the zip"}, which isn't saved yet${attachments ? `; saved ${attachText}` : ""}.`;
   const staleNote = !staleParts.length ? ""
     : ` discord-attachments.json was written before part ${staleParts.join(", ")} was saved, so it still lists that part's files as not downloaded: they are in the part.`;
   // a streamed save stops at its first failed part; whether anything was left out of
   // every part depends on how far it had got
   const stoppedNote = !streamed ? ""
-    : leftBehind ? ` The save stopped there — ${leftBehind} attachment(s) never got into a part (discord-attachments.json lists them as unsaved). If your disk is full, free up space first; then click the part above to try it again, and save again from the Discord tab for the rest.`
+    : leftBehind ? ` The save stopped there — ${plural(leftBehind, "attachment")} never got into a part (discord-attachments.json lists them as unsaved). If your disk is full, free up space first; then click the part above to try it again, and save again from the Discord tab for the rest.`
     : " If your disk is full, free up space first; then click the part above to try it again.";
 
   let status, warn = true, close = false;
   if (badParts.length) {
-    status = `${savedText} ${badParts.length} part(s) didn't finish — click them above to try again.${stoppedNote}${staleNote}`;
+    status = `${savedText} ${plural(badParts.length, "part")} didn't finish — click ${badParts.length === 1 ? "it" : "them"} above to try again.${stoppedNote}${staleNote}`;
   } else if (!lost.length) {
     // the tab closes on a save that just finished clean; one saved by a click stays,
     // so the click gets an answer (and so does a manifest that no longer tells the truth)
@@ -82,7 +84,7 @@ export function summarize({ results, failed, leftBehind = 0, records = [], messa
     warn = !!staleNote;
   } else {
     const stopped = leftBehind ? ` The save stopped early, so ${leftBehind} of them never got into a part: save again from the Discord tab for those.` : "";
-    status = `${savedText} This tab stays open because ${lost.length} attachment(s) could not be saved.${stopped}${staleNote}`;
+    status = `${savedText} This tab stays open because ${plural(lost.length, "attachment")} could not be saved.${stopped}${staleNote}`;
   }
   return { lost, release, close, detail, status, warn };
 }

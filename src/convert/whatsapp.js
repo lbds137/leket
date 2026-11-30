@@ -44,7 +44,7 @@
 import { clock } from "../modules/discord/convert.js";
 import { WIDE } from "../lib/shown.js";
 import { codeSpan, escapeHeading } from "../lib/html-md.js";
-import { PYSPACE, blank, escapeTag, safeTitle, span } from "./common.js";
+import { PYSPACE, blank, escapeTag, safeTitle, span, word } from "./common.js";
 
 // the bidi controls (not the line and paragraph separators WIDE also lists)
 const BIDI = String.fromCharCode(...WIDE.filter((c) => c !== 0x2028 && c !== 0x2029));
@@ -106,7 +106,7 @@ export function render({ entries, messages, notices }, { source, title, names = 
   const zone = timeZone ? `, in ${timeZone}` : " (the phone's local time, with no zone)";
   const L = [`# ${escapeHeading(title)}`, "",
     `Source: ${codeSpan(source) || "(unnamed)"}, a chat exported with WhatsApp's Export chat.`,
-    `${messages} messages, ${local(first).date} to ${local(last).date}. `
+    `${word(messages, "message")}, ${local(first).date} to ${local(last).date}. `
     + `Times are as the phone showed them${zone}. Attached files appear under the names the export gave them.`
     + (notices ? ` ${notices} of WhatsApp's own notices appear as [WhatsApp, time: notice].` : ""), ""];
   let day = null;

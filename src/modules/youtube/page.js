@@ -11,6 +11,7 @@ import { match } from "../registry.js";
 import { driveYouTube } from "./driver.js";
 import { buildExtract, renderMarkdown, baseName } from "./extract.js";
 import { trackDownload } from "../../lib/download.js";
+import { plural } from "../../lib/plural.js";
 
 const line = document.getElementById("status");
 const say = (text, cls = "") => { line.textContent = text; line.className = cls; line.hidden = false; };
@@ -138,7 +139,7 @@ const run = async () => {
       return;
     }
     const notes = [metadata.transcript_note, metadata.comments_note].filter(Boolean);
-    say(`Saved ${base}.json and ${base}.md: ${comments.length} comments, ${replies} replies, ${transcript.length} transcript lines.`
+    say(`Saved ${base}.json and ${base}.md: ${plural(comments.length, "comment")}, ${plural(replies, "reply", "replies")}, ${plural(transcript.length, "transcript line")}.`
       + (notes.length ? ` ${notes.join(" ")}` : ""), "ok");
   } catch (err) {
     say(`The save failed: ${(err && err.message) || err} — keep the YouTube tab in front and press Save again.`, "warn");
