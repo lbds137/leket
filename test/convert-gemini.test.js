@@ -123,6 +123,18 @@ test("small parts: the chat id, the gutted test, the row filter", () => {
   // a row of no chat shows its title as written, inside the *…*
   const fb = plan(collect([{ rows: [{ header: "Gemini Apps", title: " Gave feedback: *bad* [x] ", time: "2025-01-01T00:00:00Z" }] }]));
   assert.match(byName(fb, "other-activity.md").text, /\n\*Gave feedback: \\\*bad\\\* \\\[x\\\] · 2025-01-01T00:00:00Z\*\n/);
+  // line breaks of any kind in one-line fields (a row's title, an attachment's name and
+  // link, a Gem's name, a chat's title) come out as one space, and the file holds no \r
+  const crlf = plan(collect([{ rows: [
+    { header: "Gemini Apps", title: "Gave\r\nfeedback\rhere", time: "2025-01-01T00:00:00Z",
+      subtitles: [{ name: "a\rb", url: "https://e.example/x\r\ny" }] },
+    { header: "Gemini Apps", title: "Prompted hi\r\nthere", time: "2025-01-01T00:00:00Z",
+      details: [{ url: "https://gemini.google.com/app/abc" }], subtitles: [{ name: "My\rGem was used in this chat" }] },
+  ] }]), { titles: { abc: "Two\r\nlines" } });
+  const loose = byName(crlf, "other-activity.md").text, chat = crlf.files.find((f) => f.id === "abc").text;
+  assert.match(loose, /\n\*Gave feedback here · 2025-01-01T00:00:00Z\*\n\n> a b <https:\/\/e\.example\/x y>\n/);
+  assert.match(chat, /^# Two lines\n[^]*\nGem: My Gem\n[^]*\nhi\nthere\n/);
+  for (const f of crlf.files) assert.doesNotMatch(f.text, /\r/, f.name);
   // a chat sent by --folders into the canvas folder never takes a canvas's file name
   const at = "2025-01-01T01:00:00Z";
   const rows = [

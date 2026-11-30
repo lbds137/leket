@@ -44,6 +44,9 @@ test("safeTitle: appends - to Windows-reserved device stems (including extension
   assert.equal(safeTitle(`NUL${".".repeat(250)}a`), "NUL-");
   assert.equal(safeTitle(`con${" ".repeat(197)}x`), "con-");
   assert.equal(safeTitle(`nul${" ".repeat(250)}x`), "nul-");
+  // a $ stem too: the cut bares "conin$", which the re-run marks
+  assert.equal(safeTitle(`conin$${" ".repeat(195)}x`), "conin$-");
+  assert.equal(safeTitle(`CONOUT$${" ".repeat(250)}x`), "CONOUT$-");
   assert.equal(safeTitle(`${"a".repeat(195)}     ${"b".repeat(20)}`), "a".repeat(195));
   const longPlain = safeTitle(`CON${"a".repeat(250)}`);
   assert.equal(longPlain, `CON${"a".repeat(197)}`);
