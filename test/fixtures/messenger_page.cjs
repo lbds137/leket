@@ -282,6 +282,11 @@ const makeEl = (tag, props = {}) => {
       if (attr === "role") return this.role || null;
       return null;
     },
+    setAttribute(attr, value) {
+      if (attr === "role") this.role = String(value);
+    },
+    // the panel's focus rings; nothing in the fake fires focus or blur
+    addEventListener() {},
     querySelectorAll(sel) {
       const out = [];
       const walk = (n) => {
@@ -1230,7 +1235,9 @@ const panel = document.getElementById("leket-messenger-panel");
 const panelCount = bodyEl.querySelectorAll("*").filter((el) => el.id === "leket-messenger-panel").length;
 const getButtons = () => (panel ? panel.children.filter((c) => c.tag === "button") : []);
 const findButton = (label) => getButtons().find((b) => b.textContent === label) || null;
-const getPanelDivs = () => (panel ? panel.children.filter((c) => c.tag === "div") : []);
+// the panel's visible lines; the Close ask's screen-reader region (role status) is apart
+const getPanelDivs = () => (panel ? panel.children.filter((c) => c.tag === "div" && c.role !== "status") : []);
+const getSpokenAsk = () => (panel ? panel.children.find((c) => c.tag === "div" && c.role === "status") : null);
 
 const getStatusText = () => {
   const divs = getPanelDivs();
@@ -1444,8 +1451,10 @@ const isSweepTerminal = (s) =>
     await waitUntil(() => getStatusText().startsWith("Stopped:"));
     const controlsStopped = controls();
     const collected = getCountsText();
+    const spokenBefore = getSpokenAsk() ? getSpokenAsk().textContent : null;
     closeBtn.click();
-    const asking = { ...controls(), mounted: Boolean(document.getElementById("leket-messenger-panel")), background: closeBtn.style.background };
+    const asking = { ...controls(), mounted: Boolean(document.getElementById("leket-messenger-panel")), background: closeBtn.style.background,
+      spokenBefore, spoken: getSpokenAsk() ? getSpokenAsk().textContent : null };
     closeBtn.click();
     process.stdout.write(JSON.stringify({
       controlsAtLaunch,
