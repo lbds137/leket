@@ -170,6 +170,7 @@
   const setStatus = (text, withGroup = true) => {
     const warn = withGroup && isGroup() && !text.includes(GROUP_WARN_TEXT) ? ` ${GROUP_WARN_TEXT}` : "";
     statusLine.textContent = `${text}${warn}`;
+    syncButtons();
   };
 
   const oldestDay = () => {
@@ -190,6 +191,7 @@
     const mb = (totalBytes / 1048576).toFixed(1);
     const large = totalBytes > LARGE_BYTES ? LARGE_NOTE : "";
     countsLine.textContent = `${seen.size} messages, oldest ${oldestDay()}, photos ${totalPhotos}${totalPreviewPhotos ? ` (${totalPreviewPhotos} at preview size)` : ""}, videos ${totalVideos}, ${mb} MB${large}`;
+    syncButtons();
   };
 
   const ROW_SEL = 'div[data-message-id][data-scope="messages_table"]';
@@ -1084,14 +1086,16 @@
       throw err;
     } finally {
       sweeping = false;
+      syncButtons();
     }
   };
 
-  btn("Start", () => {
+  const startBtn = btn("Start", () => {
     if (sweeping || closed) return;
     sweeping = true;
     stopRequested = false;
     moved = false;
+    syncButtons();
     const p = runSweep();
     p.catch(() => {}).finally(() => {
       if (sweepPromise === p) sweepPromise = null;
@@ -1099,7 +1103,7 @@
     sweepPromise = p;
   }, true);
 
-  btn("Stop", () => {
+  const stopBtn = btn("Stop", () => {
     if (!sweeping) return;
     stopRequested = true;
     if (cancelSleep) cancelSleep();
@@ -1140,9 +1144,14 @@
   });
 
   let saving = false;
-  btn("Save", async () => {
+  // messages in the last successful Save (handed to the export tab, or downloaded): the
+  // rest of what is collected is unsaved, and Close asks before discarding it
+  let savedCount = 0;
+  const unsaved = () => Math.max(0, seen.size - savedCount);
+  const saveBtn = btn("Save", async () => {
     if (saving || closed) return;
     saving = true;
+    syncButtons();
     try {
       // Guard (thread pin): a tab that has moved to another conversation saves nothing
       if (checkMoved()) return;
@@ -1246,6 +1255,7 @@
         // Guard (thread pin, after the handoff): a refused or unanswered handoff on a tab that has since moved neither downloads nor reports
         if (!ack.ok && checkMoved()) return;
         if (ack.ok) {
+          savedCount = messages.length;
           const big = totalBytes > LARGE_BYTES
             ? ` This is a large save (${(totalBytes / 1073741824).toFixed(1)} GB): keep this tab and the export tab open until the export tab finishes.`
             : "";
@@ -1286,6 +1296,7 @@
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(objUrl), 1000);
+      savedCount = messages.length;
 
       if (hasBridge) {
         setStatus(`The extension didn't answer (reload this tab and click Leket's button again for photos and videos); saved ${messages.length} messages to Downloads/${file}.${unreadNote(textNotRead.length)}`);
@@ -1294,16 +1305,44 @@
       }
     } finally {
       saving = false;
+      syncButtons();
     }
   }, true);
 
-  btn("Close", () => {
+  // Close with unsaved messages turns red and asks in place; a second press discards them
+  let closeArmed = false;
+  const closeBtn = btn("Close", () => {
+    if (!closeArmed && unsaved() > 0) {
+      closeArmed = true;
+      syncButtons();
+      return;
+    }
     closed = true;
     stopRequested = true;
     if (cancelSleep) cancelSleep();
     if (cancelHandOver) cancelHandOver();
     panel.remove();
   });
+
+  // The buttons carry the run state: Start is off during a run, Stop off when idle, Save off
+  // until something is collected (and during a save). Native disabled carries it to assistive
+  // tech; the dimmed look is set inline, as the panel has no stylesheet.
+  const CLOSE_IDLE = { background: "#3f4147", color: "#dbdee1", borderColor: "#9499a3", fontWeight: "" };
+  // #1e1f22 on #f28b82: 6.9:1; the wording carries the ask as well as the colour
+  const CLOSE_ASKING = { background: "#f28b82", color: "#1e1f22", borderColor: "#f28b82", fontWeight: "600" };
+  function syncButtons() {
+    startBtn.disabled = sweeping || saving;
+    stopBtn.disabled = !sweeping;
+    saveBtn.disabled = saving || seen.size === 0;
+    for (const b of [startBtn, stopBtn, saveBtn]) {
+      b.style.opacity = b.disabled ? "0.5" : "";
+      b.style.cursor = b.disabled ? "default" : "pointer";
+    }
+    const n = unsaved();
+    if (n === 0) closeArmed = false;
+    closeBtn.textContent = closeArmed ? `Close and discard ${n} ${n === 1 ? "message" : "messages"}?` : "Close";
+    Object.assign(closeBtn.style, closeArmed ? CLOSE_ASKING : CLOSE_IDLE);
+  }
 
   renderCounts();
   setStatus("Press Start to collect this conversation.", false);

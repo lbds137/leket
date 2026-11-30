@@ -632,6 +632,7 @@
       (shut ? `, ${shut} WOULD NOT OPEN${whereShut(groups.filter((g) => !g.opened && g.tries >= 3))}` : "") +
       (expandError ? `, ERROR opening blocked/ignored messages: ${expandError}` : "") +
       (Date.now() < restUntil ? " — resting for up to a minute so the history loads at a person's pace" : "");
+    syncButtons();
   }
 
   // where each bar that wouldn't open sits, by the message above it, so it can be scrolled
@@ -817,17 +818,18 @@
   });
 
   let saving = false;
-  btn("Save", async () => {
-    // a second press while bars are opening would save twice
-    if (saving) return;
+  // messages in the last Save (handed to the export tab, or downloaded): the rest of what is
+  // collected is unsaved, and Close asks before discarding it. The page is harvested
+  // whether or not Auto-scroll runs, so anything scrolled into view counts.
+  let savedCount = 0;
+  const unsaved = () => Math.max(0, seen.size - savedCount);
+  async function saveNow() {
     // bars clicked now, or not yet seen open (one clicked moments ago is not clicked
     // again), get a second to render their rows, then are read again unclicked
-    saving = true;
     if (expandSafely({ final: true }) || [...hidden.values()].some((g) => !g.opened)) {
       status.textContent = "Opening blocked/ignored messages…";
       await new Promise((r) => setTimeout(r, 1000));
     }
-    saving = false;
     expandSafely({ final: true, click: false });
     harvest();
     const hiddenGroups = [...hidden.values()].map(({ kind, count, after_message_id, opened }) => ({ kind, count, after_message_id, opened }));
@@ -925,6 +927,7 @@
         ? "The extension didn't answer (reload this tab and click its button again for attachments); messages saved" : "Saved") +
         ` to Downloads/${OUT}`;
     }
+    savedCount = messages.length;
     status.textContent = `${where}: ${messages.length} messages` +
       (newest ? ` (newest ${newest.slice(0, 16).replace("T", " ")} UTC)` : "") +
       (reachedStart ? "" : reachedSince ? ` (from ${reachedSince} on, as asked)`
@@ -935,13 +938,47 @@
       (notOpened ? `, ${notOpened} WOULD NOT OPEN: their messages are missing` +
         whereShut([...hidden.values()].filter((g) => !g.opened)) : "") +
       (expandError ? `; ERROR opening blocked/ignored messages: ${expandError}` : "");
+  }
+  // one Save at a time, held until its handoff or download is done: a second press would
+  // save twice, and an earlier Save finishing last would undercount what is saved
+  const saveBtn = btn("Save", async () => {
+    if (saving) return;
+    saving = true;
+    syncButtons();
+    try {
+      await saveNow();
+    } finally {
+      saving = false;
+      syncButtons();
+    }
   }, true);
-  btn("Close", () => {
+  // Close with unsaved messages turns red and asks in place; a second press discards them
+  let closeArmed = false;
+  const closeBtn = btn("Close", () => {
+    if (!closeArmed && unsaved() > 0) {
+      closeArmed = true;
+      syncButtons();
+      return;
+    }
     stopAuto();
     clearTimeout(observer.t);
     observer.disconnect();
     panel.remove();
   });
+  // Save is off until a message is collected, and during a save: native disabled carries it to assistive tech,
+  // the dimmed look is set inline like the rest of the panel's styles
+  const CLOSE_IDLE = { background: "#3f4147", color: "#dbdee1", borderColor: "#9499a3", fontWeight: "" };
+  // #1e1f22 on #f28b82: 6.9:1; the wording carries the ask as well as the colour
+  const CLOSE_ASKING = { background: "#f28b82", color: "#1e1f22", borderColor: "#f28b82", fontWeight: "600" };
+  function syncButtons() {
+    saveBtn.disabled = saving || seen.size === 0;
+    saveBtn.style.opacity = saveBtn.disabled ? "0.5" : "";
+    saveBtn.style.cursor = saveBtn.disabled ? "default" : "pointer";
+    const n = unsaved();
+    if (n === 0) closeArmed = false;
+    closeBtn.textContent = closeArmed ? `Close and discard ${n} ${n === 1 ? "message" : "messages"}?` : "Close";
+    Object.assign(closeBtn.style, closeArmed ? CLOSE_ASKING : CLOSE_IDLE);
+  }
 
   const observer = new MutationObserver(() => {
     clearTimeout(observer.t);

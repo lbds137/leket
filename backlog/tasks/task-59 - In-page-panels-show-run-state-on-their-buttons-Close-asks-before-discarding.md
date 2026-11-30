@@ -1,10 +1,10 @@
 ---
 id: TASK-59
 title: In-page panels show run state on their buttons; Close asks before discarding
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-11-29T20:34:39Z'
-updated_date: '2026-11-29T20:38:47Z'
+updated_date: '2026-11-30T07:07:00Z'
 labels: []
 dependencies: []
 priority: medium
@@ -19,8 +19,16 @@ Owner ruling (2026-11-29, 'File as described'). Today Close during a run, or bef
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Start is disabled during a run and Stop is disabled when idle
-- [ ] #2 Save is disabled until something is collected
-- [ ] #3 Close with unsaved items asks in place before discarding; with nothing unsaved it closes at once
-- [ ] #4 A test reddens if Close discards unsaved items without the confirm
+- [x] #1 Messenger: Start is disabled during a run and Stop is disabled when idle
+- [x] #2 Messenger and Discord: Save is disabled until something is collected
+- [x] #3 Messenger and Discord: Close with unsaved items turns red and reads 'Close and discard N messages?' in place; a second press discards; with nothing unsaved it closes at once
+- [x] #4 Messenger and Discord: a successful Save (handed over or downloaded) resets the unsaved count; a refused handoff does not
+- [x] #5 Messenger and Discord: a test per panel reddens if Close discards unsaved items without the ask
+- [ ] #6 Live: Lila sees the disabled and asking states on a real Messenger or Discord tab
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+0.19.8 (branch task-59-panel-controls). Discord's unsaved count is nearly always above 0 before a Save: its observer harvests whatever scrolls into view, Auto-scroll or not. Disabled buttons are dimmed inline (opacity .5) because neither panel has a stylesheet for :disabled; the armed Close is #1e1f22 on #f28b82 (6.9:1). Proven by reddening: with the ask removed, collector.test.js fails on 'must ask' and messenger test 39 on the Close label.
+<!-- SECTION:NOTES:END -->
