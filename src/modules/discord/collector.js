@@ -672,17 +672,24 @@
   // clipped: messages on or after the day only overlap the chunk before, and Save warns
   // when the newest message is more than a day older (a jump that landed too far back and
   // may have left a gap).
-  const startAt = document.createElement("input");
-  startAt.placeholder = "start at YYYY-MM-DD (optional)";
-  startAt.style.cssText = "display:block;width:210px;" + fieldStyle;
-  focusRing(startAt);
-  panel.appendChild(startAt);
+  // each date field sits inside a visible label with its name and format: a placeholder
+  // alone disappears once she types (WCAG 3.3.2)
+  const dateField = (name, words, gap) => {
+    const label = document.createElement("label");
+    label.style.cssText = "display:block" + (gap ? ";margin-top:6px" : "");
+    label.appendChild(document.createTextNode(words));
+    const input = document.createElement("input");
+    input.name = name;
+    input.placeholder = "YYYY-MM-DD";
+    input.style.cssText = "display:block;margin-top:2px;width:210px;" + fieldStyle;
+    focusRing(input);
+    label.appendChild(input);
+    panel.appendChild(label);
+    return input;
+  };
+  const startAt = dateField("start-at", "start at (YYYY-MM-DD, optional)", false);
   // "stop at": in a busy server channel, scroll back only as far as this day
-  const since = document.createElement("input");
-  since.placeholder = "stop at YYYY-MM-DD (optional)";
-  since.style.cssText = "display:block;margin-top:6px;width:210px;" + fieldStyle;
-  focusRing(since);
-  panel.appendChild(since);
+  const since = dateField("stop-at", "stop at (YYYY-MM-DD, optional)", true);
   // whether the export tab downloads the attachments into the zip too
   const withFiles = document.createElement("label");
   withFiles.style.cssText = "display:block;margin-top:6px";
