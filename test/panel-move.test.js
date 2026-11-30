@@ -105,6 +105,8 @@ test("a panel already on the page gets one Move button, first, named with its co
   assert.equal(g.getAttribute("aria-label"), "Move panel, now top right");
   assert.match(g.style.cssText, /min-width:24px/);
   assert.match(g.style.cssText, /min-height:24px/);
+  // a long panel scrolled down keeps Move in view (sticky works on a float in Chromium)
+  assert.match(g.style.cssText, /position:sticky;top:0/);
   assert.equal(corner(panel), "64px 12px auto auto");
   assert.equal(heading.style.cursor, "grab", "the heading is a drag handle");
   // a second launch re-runs the mover; the panel keeps its one button
@@ -258,6 +260,13 @@ test("a panel whose only <div> is a live region (YouTube's) has no heading handl
   assert.equal(log.style.cursor, undefined);
   grip(panel).fire("click");
   assert.equal(corner(panel), "auto 12px 12px auto");
+  // "Save again": driver.js empties the live region and attaches again; Move stays, once,
+  // first, on its corner
+  log.children.length = 0;
+  api.attach(panel);
+  assert.equal(panel.children.filter((c) => "leketMove" in c.dataset).length, 1);
+  assert.equal(panel.children[0], grip(panel));
+  assert.equal(corner(panel), "auto 12px 12px auto");
 });
 
 test("Messenger's not-a-conversation panel keeps its instruction text selectable and moves by Move alone (TASK-65)", async () => {
@@ -281,7 +290,7 @@ test("Messenger's not-a-conversation panel keeps its instruction text selectable
 test("the grabbing cursor shows on the handle being dragged, and goes back to grab after", async () => {
   const { panel, heading } = panelWithHeading();
   panel.rect = { left: 788, top: 64, width: 200, height: 100 };
-  await load({ panels: { "leket-messenger-panel": panel } });
+  const { document } = await load({ panels: { "leket-messenger-panel": panel } });
   const g = grip(panel);
   heading.fire("pointerdown", { clientX: 800, clientY: 70 });
   heading.fire("pointermove", { clientX: 100, clientY: 600 });
@@ -289,6 +298,22 @@ test("the grabbing cursor shows on the handle being dragged, and goes back to gr
   assert.equal(g.style.cursor, undefined, "Move showed grabbing for a drag by the heading");
   heading.fire("pointerup", { clientX: 100, clientY: 600 });
   assert.equal(heading.style.cursor, "grab");
+  // a drag by Move shows grabbing on Move alone
+  g.fire("pointerdown", { clientX: 20, clientY: 690 });
+  g.fire("pointermove", { clientX: 900, clientY: 690 });
+  assert.equal(g.style.cursor, "grabbing");
+  assert.equal(heading.style.cursor, "grab", "the heading showed grabbing for a drag by Move");
+  g.fire("pointerup", { clientX: 900, clientY: 690 });
+  assert.equal(g.style.cursor, "grab");
+  // a drag ended by Escape, or by the browser's cancel, gives the cursor back too
+  heading.fire("pointerdown", { clientX: 800, clientY: 70 });
+  heading.fire("pointermove", { clientX: 100, clientY: 600 });
+  document.fire("keydown", { key: "Escape" });
+  assert.equal(heading.style.cursor, "grab", "Escape left the heading grabbing");
+  g.fire("pointerdown", { clientX: 20, clientY: 690 });
+  g.fire("pointermove", { clientX: 900, clientY: 690 });
+  g.fire("pointercancel", { clientX: 900, clientY: 690 });
+  assert.equal(g.style.cursor, "grab", "a cancel left Move grabbing");
 });
 
 test("the manifest asks for storage exactly when src/ uses chrome.storage", () => {

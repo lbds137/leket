@@ -70,6 +70,7 @@ const WARM = [
   ["dm", [], { CLOSE: "ask" }],
   ["dm", [], { CLOSE: "saved" }],
   ["dm", [], { CLOSE: "saved", BRIDGE: "1" }],
+  ["dm", [], { CLOSE: "midsave", BRIDGE: "1", BRIDGE_ACK: "0" }],
   ["dm", [], { START_AT: "2021-01-04" }],
   ["dm", [], { START_AT: "2021-01-10" }],
   ["dm", [], { START_AT: "2021-01-08" }],
@@ -430,6 +431,16 @@ test("panel controls (TASK-59): Save is off until a message is collected; Close 
   assert.deepEqual(ask.asking, { close: `Close and discard ${n} messages?`, background: "#f28b82", removed: false },
     "Close with unsaved messages must ask, in words as well as colour, before discarding them");
   assert.equal(ask.removedAfterSecond, true, "the second press discards");
+  // a screen reader hears the ask from a status region, silent until Close asks
+  assert.equal(ask.spokenBefore, "");
+  assert.equal(ask.spokenAsking, `Close and discard ${n} messages? Press Close again to discard.`);
+  // src/lib/panel-move.js makes the heading a drag handle only when it starts "Leket:"
+  assert.match(ask.heading, /^Leket: /);
+
+  // a Close confirmed while Save waits on an export tab that never answers: no download
+  // follows the discard (TASK-66)
+  const mid = await runPage("dm", [], { CLOSE: "midsave", BRIDGE: "1", BRIDGE_ACK: "0" });
+  assert.deepEqual(mid, { removed: true, posts: 1, downloaded: false });
 
   // a Save, downloaded or handed to the export tab, leaves nothing unsaved; Save is pressed
   // twice and is held off until the first finishes its handoff or download

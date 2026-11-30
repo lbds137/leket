@@ -31,6 +31,23 @@
     "font:13px/1.5 system-ui,-apple-system,'Segoe UI',sans-serif;text-align:left;padding:8px 12px;border-radius:8px;" +
     "border:1px solid #9499a3;border-top:3px solid #F3C969;box-shadow:0 2px 8px rgba(0,0,0,.5)";
 
+  // the one rule inline styles can't carry, scoped to the panel: a hover look for its
+  // buttons, a brightness lift (a border colour would lose to the inline borders, and
+  // Save's border is already the accent)
+  const hoverStyle = document.createElement("style");
+  hoverStyle.textContent = "#leket-messenger-panel button:hover:not(:disabled){filter:brightness(1.15)}";
+  panel.appendChild(hoverStyle);
+
+  // inline styles can't express :focus-visible, so the focus ring is set by hand
+  const focusRing = (el) => {
+    el.addEventListener("focus", () => {
+      if (typeof el.matches === "function" && el.matches(":focus-visible")) {
+        el.style.outline = "2px solid #b6beff";
+        el.style.outlineOffset = "2px";
+      }
+    });
+    el.addEventListener("blur", () => { el.style.outline = ""; el.style.outlineOffset = ""; });
+  };
   const btn = (label, fn, primary = false) => {
     const b = document.createElement("button");
     b.textContent = label;
@@ -38,14 +55,7 @@
       + "font:inherit;border-radius:6px;"
       + (primary ? "background:#b6beff;color:#1e1f22;border:1px solid #b6beff;font-weight:600"
         : "background:#3f4147;color:#dbdee1;border:1px solid #9499a3");
-    // inline styles can't express :focus-visible, so the focus ring is set by hand
-    b.onfocus = () => {
-      if (typeof b.matches === "function" && b.matches(":focus-visible")) {
-        b.style.outline = "2px solid #b6beff";
-        b.style.outlineOffset = "2px";
-      }
-    };
-    b.onblur = () => { b.style.outline = ""; b.style.outlineOffset = ""; };
+    focusRing(b);
     b.onclick = fn;
     panel.appendChild(b);
     return b;
@@ -1152,7 +1162,8 @@
 
   let saving = false;
   // messages in the last successful Save (handed to the export tab, or downloaded): the
-  // rest of what is collected is unsaved, and Close asks before discarding it
+  // rest of what is collected is unsaved, and Close asks before discarding it. A count, not
+  // a set of ids, is enough because seen only grows: no collected message is ever dropped
   let savedCount = 0;
   const unsaved = () => Math.max(0, seen.size - savedCount);
   const saveBtn = btn("Save", async () => {
@@ -1330,6 +1341,11 @@
     if (cancelHandOver) cancelHandOver();
     panel.remove();
   });
+  // the ask in words for a screen reader, which needn't announce a focused button's new text
+  const closeAsk = document.createElement("div");
+  closeAsk.setAttribute("role", "status");
+  closeAsk.style.cssText = "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap";
+  panel.appendChild(closeAsk);
 
   // The buttons carry the run state: Start is off during a run, Stop off when idle, Save off
   // until something is collected (and during a save). Native disabled carries it to assistive
@@ -1349,6 +1365,8 @@
     if (n === 0) closeArmed = false;
     closeBtn.textContent = closeArmed ? `Close and discard ${n} ${n === 1 ? "message" : "messages"}?` : "Close";
     Object.assign(closeBtn.style, closeArmed ? CLOSE_ASKING : CLOSE_IDLE);
+    const ask = closeArmed ? `${closeBtn.textContent} Press Close again to discard.` : "";
+    if (closeAsk.textContent !== ask) closeAsk.textContent = ask;
   }
 
   renderCounts();

@@ -892,6 +892,9 @@ test("39. panel controls (TASK-59): Start is off during a run and Stop when idle
   assert.ok(n > 0);
   assert.equal(page.asking.close, `Close and discard ${n} messages?`);
   assert.equal(page.asking.background, "#f28b82");
+  // a screen reader hears the ask from a status region, silent until Close asks
+  assert.equal(page.asking.spokenBefore, "");
+  assert.equal(page.asking.spoken, `Close and discard ${n} messages? Press Close again to discard.`);
   assert.equal(page.asking.mounted, true, "Close with unsaved messages must ask before discarding them");
   assert.equal(page.mountedAfterSecondClose, false, "the second press discards");
   assert.equal(page.posted, false);

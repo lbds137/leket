@@ -135,7 +135,15 @@ if (scenario !== "guild-guildstore-roles") modules[7] = { exports: { default: ne
 const el = (props = {}) => ({
   style: {}, children: [], textContent: "", value: "",
   appendChild(c) { this.children.push(c); return c; },
-  remove() { this.removed = true; }, click() { if (this.onClickHook) this.onClickHook(this); },
+  remove() { this.removed = true; },
+  // a disabled button ignores clicks, as a browser's does
+  click() {
+    if (this.disabled) return undefined;
+    if (this.onClickHook) this.onClickHook(this);
+    return this.onclick ? this.onclick() : undefined;
+  },
+  attrs: {}, setAttribute(k, v) { this.attrs = { ...this.attrs, [k]: String(v) }; },
+  listeners: {}, addEventListener(type, fn) { this.listeners = { ...this.listeners, [type]: [...(this.listeners[type] || []), fn] }; },
   ...props,
 });
 const created = [];
@@ -445,10 +453,26 @@ const mutated = () => { observed.forEach((cb) => cb([])); return new Promise((r)
   if (CLOSE === "ask") {
     const saveOff = save.disabled === true;
     const collected = statusLine().textContent;
-    close.onclick();
+    // the panel's own heading line, which src/lib/panel-move.js finds by its "Leket:" start
+    const heading = created.find((e) => e.tag === "div" && e.style.cssText && /font-weight:bold/.test(e.style.cssText)).textContent;
+    const spoken = created.find((e) => e.tag === "div" && e.attrs.role === "status");
+    const spokenBefore = spoken ? spoken.textContent : null;
+    close.click();
     const asking = { close: close.textContent, background: close.style.background, removed: !!panelEl.removed };
-    close.onclick();
-    return void process.stdout.write(JSON.stringify({ saveOff, collected, asking, removedAfterSecond: !!panelEl.removed }));
+    const spokenAsking = spoken ? spoken.textContent : null;
+    close.click();
+    return void process.stdout.write(JSON.stringify({ saveOff, collected, heading, spokenBefore, asking, spokenAsking,
+      removedAfterSecond: !!panelEl.removed }));
+  }
+  // CLOSE=midsave (with BRIDGE=1 BRIDGE_ACK=0): Save posts to an export tab that never
+  // answers, and Close is confirmed while Save waits for that answer
+  if (CLOSE === "midsave") {
+    const first = save.click();
+    close.click();
+    close.click();
+    await first;
+    return void process.stdout.write(JSON.stringify({ removed: !!panelEl.removed, posts: postCount,
+      downloaded: created.some((e) => e.tag === "a") }));
   }
   if (AUTO) {
     const auto = autoButton();
@@ -491,7 +515,7 @@ const mutated = () => { observed.forEach((cb) => cb([])); return new Promise((r)
   const fieldLabels = created
     .filter((e) => e.tag === "label" && e.children.some((c) => c.tag === "input" && c.type !== "checkbox"))
     .map((l) => {
-      const input = l.children.find((c) => c.tag === "input");
+      const input = l.children.find((c) => c.tag === "input" && c.type !== "checkbox");
       const words = l.children.filter((c) => !c.tag).map((c) => c.textContent).join("");
       return { words, name: input.name, placeholder: input.placeholder };
     });

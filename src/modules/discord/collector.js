@@ -579,10 +579,13 @@
     "box-sizing:border-box;max-width:min(420px,calc(100vw - 24px));max-height:calc(100vh - 76px);overflow:auto;" +
     "font:13px/1.5 system-ui,-apple-system,'Segoe UI',sans-serif;text-align:left;padding:8px 12px;border-radius:8px;" +
     "border:1px solid #9499a3;border-top:3px solid #F3C969;box-shadow:0 2px 8px rgba(0,0,0,.5)";
-  // the one rule inline styles can't carry: the inputs' placeholder text, at AA on their
-  // #2b2d31 field (#bec5cd, 7.9:1) instead of Chrome's grey (about 3:1); scoped to the panel
+  // the rules inline styles can't carry, scoped to the panel: the inputs' placeholder text,
+  // at AA on their #2b2d31 field (#bec5cd, 7.9:1) instead of Chrome's grey (about 3:1); and
+  // a hover look for the buttons, a brightness lift (a border colour would lose to the
+  // inline borders, and Save's border is already the accent)
   const placeholderStyle = document.createElement("style");
-  placeholderStyle.textContent = "#leket-panel input::placeholder{color:#bec5cd;opacity:1}";
+  placeholderStyle.textContent = "#leket-panel input::placeholder{color:#bec5cd;opacity:1}"
+    + "#leket-panel button:hover:not(:disabled){filter:brightness(1.15)}";
   panel.appendChild(placeholderStyle);
   const heading = document.createElement("div");
   heading.textContent = `Leket: ${NAME}`;
@@ -591,13 +594,13 @@
   const status = document.createElement("div");
   // inline styles can't express :focus-visible, so the focus ring is set by hand
   const focusRing = (el) => {
-    el.onfocus = () => {
+    el.addEventListener("focus", () => {
       if (typeof el.matches === "function" && el.matches(":focus-visible")) {
         el.style.outline = "2px solid #b6beff";
         el.style.outlineOffset = "2px";
       }
-    };
-    el.onblur = () => { el.style.outline = ""; el.style.outlineOffset = ""; };
+    });
+    el.addEventListener("blur", () => { el.style.outline = ""; el.style.outlineOffset = ""; });
   };
   const fieldStyle = "box-sizing:border-box;min-height:28px;padding:4px 10px;font:inherit;border-radius:6px;"
     + "background:#2b2d31;color:#dbdee1;border:1px solid #9499a3";
@@ -624,11 +627,12 @@
       for (const f of m.forwarded || []) for (const a of f.attachments || []) { files++; if (a.size) { sized++; fileBytes += a.size; } }
     }
     const groups = [...hidden.values()];
+    const opened = groups.filter((g) => g.opened).length;
     const shut = groups.filter((g) => !g.opened && g.tries >= 3).length;
     status.textContent = `${seen.size} message${seen.size === 1 ? "" : "s"}, oldest ${oldest}` +
       (fromDom ? ` (${fromDom} from page text only)` : "") +
       (files && fileBytes >= 1048576 ? `, ≈ ${sized < files ? "at least " : ""}${humanSize(fileBytes)} in ${files} attachment file${files === 1 ? "" : "s"}` : "") +
-      (groups.length ? `, ${groups.filter((g) => g.opened).length} blocked/ignored group${groups.filter((g) => g.opened).length === 1 ? "" : "s"} opened` : "") +
+      (groups.length ? `, ${opened} blocked/ignored group${opened === 1 ? "" : "s"} opened` : "") +
       (shut ? `, ${shut} WOULD NOT OPEN${whereShut(groups.filter((g) => !g.opened && g.tries >= 3))}` : "") +
       (expandError ? `, ERROR opening blocked/ignored messages: ${expandError}` : "") +
       (Date.now() < restUntil ? " — resting for up to a minute so the history loads at a person's pace" : "");
@@ -688,7 +692,7 @@
     panel.appendChild(label);
     return input;
   };
-  const startAt = dateField("start-at", "start at (YYYY-MM-DD, optional)", false);
+  const startAt = dateField("start-at", "start at (YYYY-MM-DD, optional)", true);
   // "stop at": in a busy server channel, scroll back only as far as this day
   const since = dateField("stop-at", "stop at (YYYY-MM-DD, optional)", true);
   // whether the export tab downloads the attachments into the zip too
@@ -821,14 +825,19 @@
   // messages in the last Save (handed to the export tab, or downloaded): the rest of what is
   // collected is unsaved, and Close asks before discarding it. The page is harvested
   // whether or not Auto-scroll runs, so anything scrolled into view counts.
+  // A count, not a set of ids, is enough because seen only grows: a harvested message is
+  // never dropped, so every message in the last Save is still in seen
   let savedCount = 0;
   const unsaved = () => Math.max(0, seen.size - savedCount);
+  // set by a confirmed Close: a Save still under way then neither hands over nor downloads
+  let closed = false;
   async function saveNow() {
     // bars clicked now, or not yet seen open (one clicked moments ago is not clicked
     // again), get a second to render their rows, then are read again unclicked
     if (expandSafely({ final: true }) || [...hidden.values()].some((g) => !g.opened)) {
       status.textContent = "Opening blocked/ignored messages…";
       await new Promise((r) => setTimeout(r, 1000));
+      if (closed) return;
     }
     expandSafely({ final: true, click: false });
     harvest();
@@ -913,6 +922,9 @@
     // with no answer (the extension reloaded since the button was clicked), Save downloads
     // the JSON alone, so no collected messages are lost.
     const handedOver = await handOver(json);
+    // closed while the export tab was being asked: a tab that answered is already opening,
+    // but with no answer nothing is downloaded either, as the discard asked
+    if (closed) return;
     let where;
     if (handedOver) {
       where = "Handed to the export tab (it opens next to this one)";
@@ -960,11 +972,17 @@
       syncButtons();
       return;
     }
+    closed = true;
     stopAuto();
     clearTimeout(observer.t);
     observer.disconnect();
     panel.remove();
   });
+  // the ask in words for a screen reader, which needn't announce a focused button's new text
+  const closeAsk = document.createElement("div");
+  closeAsk.setAttribute("role", "status");
+  closeAsk.style.cssText = "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap";
+  panel.appendChild(closeAsk);
   // Save is off until a message is collected, and during a save: native disabled carries it to assistive tech,
   // the dimmed look is set inline like the rest of the panel's styles
   const CLOSE_IDLE = { background: "#3f4147", color: "#dbdee1", borderColor: "#9499a3", fontWeight: "" };
@@ -977,6 +995,8 @@
     const n = unsaved();
     if (n === 0) closeArmed = false;
     closeBtn.textContent = closeArmed ? `Close and discard ${n} ${n === 1 ? "message" : "messages"}?` : "Close";
+    const ask = closeArmed ? `${closeBtn.textContent} Press Close again to discard.` : "";
+    if (closeAsk.textContent !== ask) closeAsk.textContent = ask;
     Object.assign(closeBtn.style, closeArmed ? CLOSE_ASKING : CLOSE_IDLE);
   }
 
