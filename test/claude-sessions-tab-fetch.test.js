@@ -15,10 +15,12 @@ const { deleteAll } = await import("../src/modules/claude-sessions/delete.js");
 // a stand-in chrome.scripting: re-evaluates the func from its source, as Chrome
 // serializes it, and runs it in a fake page world (location + fetch swapped in for the
 // call, restored after). `world` is what the tab's page fetch does with each request.
-const scriptingFor = (origin, world) => {
+// `startDelayMs` holds the injection back before it runs, as a busy tab would.
+const scriptingFor = (origin, world, { startDelayMs = 0 } = {}) => {
   const injected = [];
   const executeScript = async (opts) => {
     injected.push(opts);
+    if (startDelayMs) await new Promise((r) => setTimeout(r, startDelayMs));
     const fn = (0, eval)(`(${opts.func.toString()})`);
     const saved = { location: globalThis.location, fetch: globalThis.fetch };
     globalThis.location = { origin };
@@ -55,14 +57,17 @@ test("the tab fetch injects pageFetch into the tab's MAIN world, signal dropped,
   assert.deepEqual(injected[0].target, { tabId: 42 });
   assert.equal(injected[0].world, "MAIN", "the tab's own page world, where the console script ran");
   assert.equal(injected[0].func, pageFetch);
-  const [url, init, timeoutMs, origin] = injected[0].args;
+  const [url, init, timeoutMs, origin, startBy] = injected[0].args;
   assert.equal(url, "https://claude.ai/v1/code/sessions/session_x");
   assert.deepEqual(init, { method: "PUT", headers: { "content-type": "application/json" }, body: '{"title":"t"}' }, "no signal crosses (it can't be serialized)");
   assert.equal(timeoutMs, 1234);
   assert.equal(origin, CLAUDE_ORIGIN);
-  // inside the tab: the login rides along, and the timeout is rebuilt as a signal
+  assert.ok(Number.isFinite(startBy) && startBy > Date.now() - 1000 && startBy <= Date.now() + 5000, `a start-by deadline within the grace (${startBy})`);
+  // inside the tab: the login rides along, the timeout is rebuilt as a signal, and a
+  // write refuses redirects (fetch would re-send a PUT to a 307/308 target)
   assert.equal(seen[0].init.credentials, "include");
   assert.ok(seen[0].init.signal instanceof AbortSignal);
+  assert.equal(seen[0].init.redirect, "error");
   assert.equal(r.ok, true);
   assert.equal(r.status, 200);
   assert.equal(await r.text(), '{"a":1}');
@@ -76,6 +81,24 @@ test("a tab that left claude.ai sends nothing, and the first rename says it didn
   assert.equal(fetched, 0, "no request leaves a tab that isn't on claude.ai");
   assert.equal(done.stopped, true);
   assert.equal(done.error, "Stopped: the first rename didn't take (rename 0: not sent: the tab is on https://example.com, not https://claude.ai). Nothing else was changed.");
+});
+
+test("a read follows redirects; only writes refuse them", async () => {
+  const seen = [];
+  const { scripting } = scriptingFor(CLAUDE_ORIGIN, async (url, init) => { seen.push(init.redirect); return answer(200, "{}"); });
+  const send = tabFetch(1, { scripting });
+  await send("https://claude.ai/x", {});
+  await send("https://claude.ai/x", { method: "DELETE" });
+  assert.deepEqual(seen, ["follow", "error"]);
+});
+
+test("an injection that starts after its grace sends nothing: a write can't land after the run gave up on it", async () => {
+  let fetched = 0;
+  const { scripting } = scriptingFor(CLAUDE_ORIGIN, async () => { fetched++; return answer(200, "{}"); }, { startDelayMs: 40 });
+  const r = await tabFetch(1, { scripting, timeoutMs: 1000, graceMs: 10 })("https://claude.ai/x", { method: "DELETE" });
+  assert.equal(fetched, 0, "the late injection refused before fetching");
+  assert.equal(r.ok, false);
+  assert.equal(await r.text(), "not sent: the tab was too busy to start the request in time");
 });
 
 test("a fetch that fails inside the tab is unanswered: the first rename says it may have taken", async () => {
