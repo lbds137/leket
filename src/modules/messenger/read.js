@@ -236,7 +236,7 @@
     const meta = [
       exp && exp.host ? exp.host : "messenger",
       exp && exp.thread_id != null ? `thread ${exp.thread_id}` : null,
-      `${count} messages`,
+      plural(count, "message"),
       `${firstDate} – ${lastDate}`,
       exp && exp.saved_at ? `saved ${exp.saved_at}` : null,
     ].filter(Boolean).map(oneLine).join(" · ");
@@ -305,21 +305,29 @@
 
   // What stayed encrypted, by part: a message's own text, or the quote of the message it
   // replies to (TASK-50). The collector always writes a part; any entry without "reply"
-  // counts as a text, as every entry did before.
+  // counts as a text, as every entry did before. A null or non-object entry is no message
+  // and isn't counted.
   function unreadParts(list) {
     let texts = 0;
     let quotes = 0;
     for (const x of Array.isArray(list) ? list : []) {
-      if (x && x.part === "reply") quotes++;
+      if (!x || typeof x !== "object") continue;
+      if (x.part === "reply") quotes++;
       else texts++;
     }
     return { texts, quotes };
   }
-  // "7 texts and 1 quoted message", "" for none; `verb` adds "was"/"were" for the total
-  function unreadPhrase({ texts = 0, quotes = 0 } = {}, verb = false) {
+  // "1 photo", "3 photos": a count with its noun in the right number (TASK-63)
+  function plural(n, one, many = `${one}s`) {
+    return `${n} ${n === 1 ? one : many}`;
+  }
+  // "7 texts and 1 quoted message", "" for none; `verb` adds "was"/"were" for the total.
+  // null reads as no counts, like undefined.
+  function unreadPhrase(counts, verb = false) {
+    const { texts = 0, quotes = 0 } = counts || {};
     const parts = [];
-    if (texts) parts.push(`${texts} ${texts === 1 ? "text" : "texts"}`);
-    if (quotes) parts.push(`${quotes} ${quotes === 1 ? "quoted message" : "quoted messages"}`);
+    if (texts) parts.push(plural(texts, "text"));
+    if (quotes) parts.push(plural(quotes, "quoted message"));
     if (!parts.length) return "";
     return verb ? `${parts.join(" and ")} ${texts + quotes === 1 ? "was" : "were"}` : parts.join(" and ");
   }
@@ -330,7 +338,7 @@
     return phrase ? `, ${phrase} still encrypted (marked "could not be read")` : "";
   }
 
-  const api = { i64, toIso, contentKinds, isCipherText, unreadParts, unreadPhrase, unreadCountText, normalize, renderMarkdown, safePart, mediaName, validMediaName, validSaveName };
+  const api = { i64, toIso, contentKinds, isCipherText, unreadParts, plural, unreadPhrase, unreadCountText, normalize, renderMarkdown, safePart, mediaName, validMediaName, validSaveName };
   globalThis.LeketMessengerRead = api;
   if (typeof module === "object" && module) module.exports = api;
 })();

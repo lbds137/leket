@@ -552,7 +552,7 @@ test("28. large media: past 1 GiB the counts line and Save's status say to keep 
   const page = await runPage("large");
   const NOTE = " — large save: keep this tab and the export tab open until it finishes";
   assert.ok(page.countsAfterSweep.endsWith(NOTE), page.countsAfterSweep);
-  assert.match(page.statusAfterSave, /^Handed to the export tab .*, 4 photos, 1 videos\. This is a large save \(1\.2 GB\): keep this tab and the export tab open until the export tab finishes\.$/);
+  assert.match(page.statusAfterSave, /^Handed to the export tab .*, 4 photos, 1 video\. This is a large save \(1\.2 GB\): keep this tab and the export tab open until the export tab finishes\.$/);
   const m = page.export.messages.find((x) => x.id === "msg-029");
   assert.equal(m.media.length, 1);
   assert.equal(m.media[0].bytes, Math.round(1.2 * 1024 * 1024 * 1024));

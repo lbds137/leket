@@ -408,7 +408,13 @@ test("normalize: ciphertext text takes the rendered text, else null; quotes pref
   assert.equal(R.unreadCountText({ text_not_read: [{ part: "text" }, { part: "reply" }, { part: "text" }] }),
     ', 2 texts and 1 quoted message still encrypted (marked "could not be read")');
   assert.equal(R.unreadCountText({ text_not_read: [{ part: "reply" }, { part: "reply" }] }), ', 2 quoted messages still encrypted (marked "could not be read")');
-  assert.deepEqual({ ...R.unreadParts([{ part: "reply" }, { part: "text" }, null]) }, { texts: 2, quotes: 1 });
+  assert.deepEqual({ ...R.unreadParts([{ part: "reply" }, { part: "text" }, {}]) }, { texts: 2, quotes: 1 }, "an entry with no part is a text");
+  assert.deepEqual({ ...R.unreadParts([{ part: "reply" }, null, "x", 3]) }, { texts: 0, quotes: 1 }, "a null or non-object entry isn't counted");
+  assert.equal(R.unreadPhrase(null, true), "", "null reads as no counts");
+  assert.equal(R.plural(1, "photo"), "1 photo");
+  assert.equal(R.plural(0, "photo"), "0 photos");
+  assert.equal(R.plural(3, "media item"), "3 media items");
+  assert.equal(R.plural(2, "child", "children"), "2 children");
   assert.equal(R.unreadPhrase({ texts: 1, quotes: 0 }, true), "1 text was");
   assert.equal(R.unreadPhrase({ texts: 0, quotes: 1 }, true), "1 quoted message was");
   assert.equal(R.unreadPhrase({ texts: 1, quotes: 1 }, true), "1 text and 1 quoted message were");

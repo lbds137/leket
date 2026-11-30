@@ -60,7 +60,7 @@
     return;
   }
 
-  const { normalize, isCipherText, mediaName, validMediaName, unreadParts, unreadPhrase } = globalThis.LeketMessengerRead;
+  const { normalize, isCipherText, mediaName, validMediaName, unreadParts, unreadPhrase, plural } = globalThis.LeketMessengerRead;
 
   const cleanTitle = (raw) => {
     let t = String(raw ?? "").replace(/^\(\d+\)\s*/, "");
@@ -190,7 +190,7 @@
     heading.textContent = `Leket: ${nameOf(threadTitle())}`;
     const mb = (totalBytes / 1048576).toFixed(1);
     const large = totalBytes > LARGE_BYTES ? LARGE_NOTE : "";
-    countsLine.textContent = `${seen.size} messages, oldest ${oldestDay()}, photos ${totalPhotos}${totalPreviewPhotos ? ` (${totalPreviewPhotos} at preview size)` : ""}, videos ${totalVideos}, ${mb} MB${large}`;
+    countsLine.textContent = `${plural(seen.size, "message")}, oldest ${oldestDay()}, photos ${totalPhotos}${totalPreviewPhotos ? ` (${totalPreviewPhotos} at preview size)` : ""}, videos ${totalVideos}, ${mb} MB${large}`;
     syncButtons();
   };
 
@@ -988,9 +988,9 @@
         if (stopRequested) return finishStopped();
         const root = document.querySelector('[role="main"]') || document.body;
         if (hasHeaderImg(root)) {
-          setStatus(`Done: ${seen.size} messages from the start of the conversation. Press Save.${skipNote()}`);
+          setStatus(`Done: ${plural(seen.size, "message")} from the start of the conversation. Press Save.${skipNote()}`);
         } else {
-          setStatus(`STALLED, not at the start: ${seen.size} messages collected. Press Save to keep them, or Start to try again.${skipNote()}`);
+          setStatus(`STALLED, not at the start: ${plural(seen.size, "message")} collected. Press Save to keep them, or Start to try again.${skipNote()}`);
         }
         return;
       }
@@ -1000,7 +1000,7 @@
       if (stopRequested) return finishStopped();
       await harvest();
       if (stopRequested) return finishStopped();
-      setStatus(`Going up: ${seen.size} messages…`);
+      setStatus(`Going up: ${plural(seen.size, "message")}…`);
 
       let stillSteps = 0;
       let noHeaderSteps = 0;
@@ -1018,7 +1018,7 @@
         const sc = findScroller() || s0;
         await harvest();
         if (stopRequested) return finishStopped();
-        setStatus(`Going up: ${seen.size} messages…`);
+        setStatus(`Going up: ${plural(seen.size, "message")}…`);
 
         const unmoved = sc.scrollTop === prevTop;
         upUnchangedSteps = unmoved ? upUnchangedSteps + 1 : 0;
@@ -1065,7 +1065,7 @@
         const sc = findScroller() || s0;
         await harvest();
         if (stopRequested) return finishStopped();
-        setStatus(`Going down: ${seen.size} messages…`);
+        setStatus(`Going down: ${plural(seen.size, "message")}…`);
         if (atBottom(sc)) break;
         if (sc.scrollTop === prevTop) {
           downStillSteps++;
@@ -1081,9 +1081,9 @@
       if (stopRequested) return finishStopped();
 
       if (stalled) {
-        setStatus(`STALLED, not at the start: ${seen.size} messages collected. Press Save to keep them, or Start to try again.${skipNote()}`);
+        setStatus(`STALLED, not at the start: ${plural(seen.size, "message")} collected. Press Save to keep them, or Start to try again.${skipNote()}`);
       } else {
-        setStatus(`Done: ${seen.size} messages from the start of the conversation. Press Save.${skipNote()}`);
+        setStatus(`Done: ${plural(seen.size, "message")} from the start of the conversation. Press Save.${skipNote()}`);
       }
     } catch (err) {
       if (!closed) {
@@ -1266,7 +1266,7 @@
           const big = totalBytes > LARGE_BYTES
             ? ` This is a large save (${(totalBytes / 1073741824).toFixed(1)} GB): keep this tab and the export tab open until the export tab finishes.`
             : "";
-          setStatus(`Handed to the export tab (it opens next to this one): ${messages.length} messages, ${totalPhotos} photos, ${totalVideos} videos.${unreadNote(unreadParts(textNotRead))}${big}`);
+          setStatus(`Handed to the export tab (it opens next to this one): ${plural(messages.length, "message")}, ${plural(totalPhotos, "photo")}, ${plural(totalVideos, "video")}.${unreadNote(unreadParts(textNotRead))}${big}`);
           return;
         }
         // Guard (handoff not-a-thread): the worker refused because this tab left the conversation's page; do not download
@@ -1306,9 +1306,9 @@
       savedCount = messages.length;
 
       if (hasBridge) {
-        setStatus(`The extension didn't answer (reload this tab and click Leket's button again for photos and videos); saved ${messages.length} messages to Downloads/${file}.${unreadNote(unreadParts(textNotRead))}`);
+        setStatus(`The extension didn't answer (reload this tab and click Leket's button again for photos and videos); saved ${plural(messages.length, "message")} to Downloads/${file}.${unreadNote(unreadParts(textNotRead))}`);
       } else {
-        setStatus(`Saved ${messages.length} messages to Downloads/${file}.${unreadNote(unreadParts(textNotRead))}`);
+        setStatus(`Saved ${plural(messages.length, "message")} to Downloads/${file}.${unreadNote(unreadParts(textNotRead))}`);
       }
     } finally {
       saving = false;
