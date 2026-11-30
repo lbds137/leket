@@ -115,7 +115,9 @@ Message = { id, time (ISO|null), sender_id (string|null), sender (string|null),
   outgoing (bool|null), text (string|null), unsent (bool), edited (bool),
   reply_to: { text (string|null) } | null,   // text null = an encrypted quote, listed in text_not_read
   kinds: [string],   // per contentKinds, plus "video" when seen
-  link: string|null, media: [Media] }
+  link: string|null, media: [Media],
+  raw_fields?: [string] }   // only on a row with an unknown kind, no kind or no time: the
+                            // sorted NAMES (never values) of its non-null store fields (TASK-78)
 Media = { file, kind: "photo"|"video", mime, width, height, bytes, duration_s }      // file = name inside messenger-media/
   // a photo also carries full_size (true | false | null: a data: or blob: photo, no size
   // variants), full_size_missing (string|null: why a CDN photo is at preview size) and
@@ -160,7 +162,12 @@ A classic script, with no `import` or `export`. It is injected into the page bef
   bracketed note: `[photo, not captured]` / `[video, not captured]` (one per
   `media_not_captured` entry for that message, by its `kind`, or one when a media row has
   nothing saved and no entry), `[sticker]`, `[link preview](<href>)` (only for an `http:` or `https:` link, spaces and `<>`
-  percent-encoded) and `[unsent]`; an unsent message gets no media, sticker or link notes. A save
+  percent-encoded) and `[unsent]`; an unsent message gets no media, sticker or link notes. A
+  message that would otherwise show only its name and time (no quote, unread marker or note,
+  text null or `""`, not unsent) gets `[link, not captured]` when `kinds` has `link` and no
+  link was kept, `[link, not shown]` when a kept link isn't `http(s)`, and otherwise
+  `[an item Leket can't show yet (kind N, …)]`, listing its `other:` bits (no suffix when
+  there are none). A whitespace-only text counts as text and gets no placeholder. A save
   from anywhere is untrusted: `messages` that is not an array renders as none, and an entry
   that is not an object is skipped.
   Text renders literally: in text, quotes, names and the title, `` \ ` * _ [ ] < > ~ | & ``
@@ -185,7 +192,9 @@ word (`[1, -1]` → 2^33 − 1), and on a real-shaped ms pair built from `Date.U
 round trip; `contentKinds` for 1, 2, 1024, 16384 and 1|4096; `safePart`/`mediaName` on an id
 holding `/`, `$`, `=`, `..` and a leading dot; `normalize` on an e2ee-shaped
 and a plain-shaped object; `renderMarkdown` day split across midnight in a non-UTC zone,
-the photo link, the placeholders, and line-start escaping.
+the photo link, the placeholders (including TASK-78's for a message with nothing else to
+show), and line-start escaping; `normalize` keeps `raw_fields` names, never values, for each
+of its three triggers and omits the key otherwise.
 
 ### B. Wiring
 
@@ -343,7 +352,8 @@ the photo link, the placeholders, and line-start escaping.
      (search to depth 80, and stop at the first hit of each).
   2. Store `normalize(...)` in a Map keyed by `messageId`. Merging a re-read row: fields
      that are `null` take the new value; `kinds` is the union; `link` keeps the first
-     non-null. `senders` maps `sender_id → name` from the first contact name found for that
+     non-null; `raw_fields` is the sorted union over every read that produced one (a read
+     history, so a row later read whole keeps it). `senders` maps `sender_id → name` from the first contact name found for that
      sender, and `sender` on each message comes from that map at Save time.
   3. When `kinds` includes `media`: what counts as seen media outside any `a[href^="http"]`
      is:
