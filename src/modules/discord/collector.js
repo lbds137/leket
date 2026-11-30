@@ -698,20 +698,24 @@
   const DAY = /^\d{4}-\d{2}-\d{2}$/;
   const unreadable = (input) => (input.validity ? !input.validity.valid : false)
     || (input.value.trim() !== "" && !DAY.test(input.value.trim()));
-  // the reason the first unreadable field gives, or "" when both read (an empty field is
-  // fine: both are optional); each field is marked for assistive tech as it goes
-  const dateProblem = () => {
-    let problem = "";
+  // the reason naming every unreadable field, or "" when both read (an empty field is
+  // fine: both are optional); each field is marked for assistive tech as it goes, and the
+  // first bad one is returned too, for focus
+  const dateCheck = () => {
+    const bad = [];
     for (const [input, name] of [[startAt, "start at"], [since, "stop at"]]) {
-      const bad = unreadable(input);
-      input.setAttribute("aria-invalid", bad ? "true" : "false");
-      if (bad) input.setAttribute("aria-describedby", dateError.id);
+      const isBad = unreadable(input);
+      input.setAttribute("aria-invalid", isBad ? "true" : "false");
+      if (isBad) { input.setAttribute("aria-describedby", dateError.id); bad.push([input, name]); }
       else input.removeAttribute("aria-describedby");
-      if (bad && !problem) problem = `The "${name}" date can't be read: pick a whole day from its calendar (2015 or later), or clear it.`;
     }
+    const problem = !bad.length ? ""
+      : `The ${bad.map(([, n]) => `"${n}"`).join(" and ")} date${bad.length > 1 ? "s" : ""} can't be read: `
+        + `type a whole day (2015 or later) or pick one from the calendar, or clear ${bad.length > 1 ? "them" : "it"}.`;
     if (dateError.textContent !== problem) dateError.textContent = problem;
-    return problem;
+    return { problem, first: bad.length ? bad[0][0] : null, stopAtBad: bad.some(([i]) => i === since) };
   };
+  const dateProblem = () => dateCheck().problem;
   // fixed is cleared at once; a new problem shows when Auto-scroll or Save meets it
   for (const input of [startAt, since]) input.addEventListener("input", () => { if (dateError.textContent) dateProblem(); });
   // whether the export tab downloads the attachments into the zip too
@@ -765,11 +769,12 @@
       if (seen.size === before && Date.now() - started < 5000) return (timer = setTimeout(wait, 250));
       idle = seen.size === before ? idle + 1 : 0;
       const now = scroller(), day = sinceDay(), oldest = oldestDay();
-      // "stop at" made unreadable mid-climb would otherwise climb on to the very start
-      const problem = dateProblem();
-      if (problem) {
+      // "stop at" made unreadable mid-climb would otherwise climb on to the very start;
+      // a bad "start at" only matters at Save, so it doesn't stop a climb under way
+      const check = dateCheck();
+      if (check.stopAtBad) {
         stopAuto();
-        status.textContent += ` — stopped: ${problem}`;
+        status.textContent += ` — stopped: ${check.problem}`;
       } else if (now && atStart(now) && idle >= 2) {
         reachedStart = true;
         stopAuto();
@@ -810,8 +815,10 @@
   const autoBtn = btn("Auto-scroll", () => {
     if (timer) return stopAuto();
     if (!scroller()) return alert("Open the conversation first, then press Auto-scroll again.");
-    // the reason shows under the fields; nothing scrolls until both read
-    if (dateProblem()) return;
+    // the reason shows under the fields, and focus goes to the first bad one; nothing
+    // scrolls until both read (a bad "start at" is caught now, not after a long climb)
+    const check = dateCheck();
+    if (check.first) return void check.first.focus();
     idle = 0;
     autoBtn.textContent = "Stop";
     const left = Math.max(0, nextStepAt - Date.now());

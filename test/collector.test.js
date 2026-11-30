@@ -82,6 +82,8 @@ const WARM = [
   ["auto", [], { DATE_BAD: "start-at" }],
   ["auto", [], { STOP_AT: "2021-01-01" }],
   ["auto", [], { DATE_BAD_AT_STEP: "3" }],
+  ["auto", [], { DATE_BAD_AT_STEP: "3:start-at" }],
+  ["auto", [], { DATE_BAD: "start-at,stop-at" }],
   ["auto", [], { AUTO_QUOTE: "1" }],
   ["auto", [], { AUTO_QUOTE: "short" }],
   ["auto", [], { AUTO_QUOTE: "nested" }],
@@ -322,13 +324,21 @@ test("a half-typed stop-at date blocks Auto-scroll and says why, instead of clim
   const page = await runPage("auto", [], { DATE_BAD: "stop-at" });
   assert.equal(page.loads, 0, "nothing scrolled");
   assert.deepEqual(page.paces, []);
-  assert.equal(page.dateError, `The "stop at" date can't be read: pick a whole day from its calendar (2015 or later), or clear it.`);
+  assert.equal(page.dateError, `The "stop at" date can't be read: type a whole day (2015 or later) or pick one from the calendar, or clear it.`);
   assert.deepEqual(page.invalid, ["false", "true"]);
-  // the same for start-at, whose reason names it
+  assert.deepEqual(page.focused, ["stop-at"]);
+  // the same for start-at, whose reason names it: caught before the climb, not at Save
   const start = await runPage("auto", [], { DATE_BAD: "start-at" });
   assert.equal(start.loads, 0);
   assert.match(start.dateError, /^The "start at" date can't be read/);
   assert.deepEqual(start.invalid, ["true", "false"]);
+  assert.deepEqual(start.focused, ["start-at"]);
+  // both bad: the reason names both, focus goes to the first
+  const both = await runPage("auto", [], { DATE_BAD: "start-at,stop-at" });
+  assert.equal(both.loads, 0);
+  assert.equal(both.dateError, `The "start at" and "stop at" dates can't be read: type a whole day (2015 or later) or pick one from the calendar, or clear them.`);
+  assert.deepEqual(both.invalid, ["true", "true"]);
+  assert.deepEqual(both.focused, ["start-at"]);
 });
 
 test("a whole stop-at date stops the climb at that day", async () => {
@@ -343,6 +353,10 @@ test("a stop-at date made unreadable mid-climb stops the climb, not runs it to t
   assert.ok(page.loads < 25, `stopped before the start (${page.loads} loads)`);
   assert.match(page.status, / — stopped: The "stop at" date can't be read/);
   assert.ok(!/reached the start/.test(page.status));
+  // a start-at broken mid-climb only matters at Save: the climb goes on to the start
+  const start = await runPage("auto", [], { DATE_BAD_AT_STEP: "3:start-at" });
+  assert.equal(start.loads, 25);
+  assert.match(start.status, /reached the start/);
 });
 
 test("Save still saves with a half-typed start-at, and says it recorded none", async () => {
