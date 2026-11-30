@@ -1259,6 +1259,14 @@ async function scenarios(cdp, downloads) {
       return g && [g.getAttribute("aria-label"), getComputedStyle(g).pointerEvents].join(", "); })()`),
     "the overlay's Move button", 15000).catch(soft((e) => e.message));
     check(grip === "Move panel, now top right, auto", `youtube: the overlay has its Move button, taking clicks (${grip})`);
+    // keyboard focus on Move shows the ring; this panel has no button rule of its own, so the
+    // ring can only come from the one panel-move.js adds (a lone Shift press moves nothing)
+    await evalIn(video.sessionId, `document.querySelector("#leket-youtube-panel [data-leket-move]").focus(), true`);
+    await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Shift", code: "ShiftLeft", windowsVirtualKeyCode: 16 }, video.sessionId);
+    await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Shift", code: "ShiftLeft", windowsVirtualKeyCode: 16 }, video.sessionId);
+    const ytRing = await evalIn(video.sessionId, `(() => { const g = document.querySelector("#leket-youtube-panel [data-leket-move]");
+      const c = g && getComputedStyle(g); const r = c && [c.outlineStyle, c.outlineWidth, c.outlineColor, c.outlineOffset].join(" "); g?.blur(); return r; })()`);
+    check(ytRing === "solid 2px rgb(182, 190, 255) 2px", `youtube: keyboard focus on Move shows the focus ring (${ytRing})`);
     // the page starts its run on its own; the driver's own overlay narrates on the video tab
     const end = await waitFor(() => evalIn(yp, `(() => { const p = document.getElementById("status");
       return !p.hidden && (p.textContent.startsWith("Saved ") || p.className === "warn") && p.textContent; })()`),
