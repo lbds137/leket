@@ -540,28 +540,27 @@ const check = (ok, what) => {
 // never a dead browser's (fatal) error, which ends the run with its own message
 const soft = (answer) => (e) => { if (e && e.fatal) throw e; return answer(e); };
 const NO_ANSWER = Symbol("no answer");
-// a poll still out at the deadline gets this long more: one that lands just late (under
-// load) still counts, as it did before the deadline was raced
+// no poll starts past the deadline, but one still out there gets until this long after
+// it: one that lands just late (under load) still counts, as it did before the deadline
+// was raced. The cutoff is fixed, so a late timer doesn't stretch it
 const LATE_GRACE_MS = 500;
 const told = (v) => (v instanceof Error ? `error: ${v.message}` : `answer: ${JSON.stringify(v)}`);
 async function waitFor(fn, what, ms = 15000) {
   const end = Date.now() + ms;
   let last;
   while (Date.now() < end) {
-    // a poll that never settles can't outlast the wait: the deadline is raced, not only
+    // a poll that never settles can't outlast the wait: the cutoff is raced, not only
     // checked between polls. A dead browser won't come back: say so now, not after the
     // wait's whole timeout
-    const timers = [];
-    const after = (t) => new Promise((r) => { timers.push(setTimeout(() => r(NO_ANSWER), Math.max(0, t))); });
+    let timer;
+    const cutoff = new Promise((r) => { timer = setTimeout(() => r(NO_ANSWER), Math.max(0, end + LATE_GRACE_MS - Date.now())); });
     try {
-      const poll = fn();
-      let got = await Promise.race([poll, after(end - Date.now())]);
-      if (got === NO_ANSWER) got = await Promise.race([poll, after(LATE_GRACE_MS)]);
+      const got = await Promise.race([fn(), cutoff]);
       // the poll before the hung one often says what the wait was looking at: keep it
       if (got === NO_ANSWER) { last = new Error(`its last poll never answered${last === undefined ? "" : ` (before that, ${told(last)})`}`); break; }
       last = got;
       if (last) return last;
-    } catch (e) { if (e && e.fatal) throw e; last = e; } finally { timers.forEach(clearTimeout); }
+    } catch (e) { if (e && e.fatal) throw e; last = e; } finally { clearTimeout(timer); }
     await sleep(40);
   }
   throw new Error(`timed out after ${ms / 1000}s waiting for ${what} (last ${told(last)})`);
@@ -760,9 +759,11 @@ async function scenarios(cdp, downloads) {
     await cdp.send("Target.closeTarget", { targetId });
     const gone = await call;
     // this Chromium sends only the detach for a call in flight; one that first answered it
-    // with a CDP error ("Target closed (-32000)") would be right too, and is let through
+    // with a closed-target CDP error ("Target closed (-32000)") would be right too, and is
+    // let through. Any other CDP error (bad params, unknown method) is not
     const detached = gone === `Runtime.evaluate of "new Promise(() => {})" in page about:blank: its session detached before answering`;
-    check(detached || /\(-?\d+\)$/.test(gone), `harness: an evaluate in a page that closes fails at once (${gone})`);
+    const closedError = /\(-32000\)$/.test(gone) && /closed|detached|not found/i.test(gone);
+    check(detached || closedError, `harness: an evaluate in a page that closes fails at once (${gone})`);
   }
 
   const open = async (url) => {
