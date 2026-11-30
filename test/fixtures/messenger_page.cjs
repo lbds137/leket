@@ -83,6 +83,12 @@ const cdnStore = new Map([
   ["https://scontent.xx.fbcdn.net/v/t1/mine.jpg", { bytes: makeJpegBytes(124), type: "image/jpeg" }],
   ["https://scontent.xx.fbcdn.net/v/t1/small.jpg?stp=dst-jpg_s480x480&oh=prev", { bytes: makeJpegBytes(126), type: "image/jpeg" }],
   ["https://scontent.xx.fbcdn.net/v/t1/small.jpg?oh=full", { bytes: makeJpegBytes(127), type: "image/jpeg" }],
+  ["https://scontent.xx.fbcdn.net/v/t1/odd.jpg?stp=dst-jpg_s480x480&oh=prev", { bytes: makeJpegBytes(128), type: "image/jpeg" }],
+  ["https://scontent.xx.fbcdn.net/v/t1/odd.jpg?oh=full", { bytes: makeJpegBytes(129), type: "image/jpeg" }],
+  ["https://scontent.xx.fbcdn.net/v/t1/same.jpg?stp=dst-jpg_s480x480&oh=prev", { bytes: makeJpegBytes(130), type: "image/jpeg" }],
+  ["https://scontent.xx.fbcdn.net/v/t1/late.jpg?stp=dst-jpg_s480x480&oh=prev", { bytes: makeJpegBytes(131), type: "image/jpeg" }],
+  ["https://scontent.xx.fbcdn.net/v/t1/nested.jpg?stp=dst-jpg_s480x480&oh=prev", { bytes: makeJpegBytes(132), type: "image/jpeg" }],
+  ["https://scontent.xx.fbcdn.net/v/t1/nested.jpg?oh=full", { bytes: makeJpegBytes(133), type: "image/jpeg" }],
   ["https://scontent.xx.fbcdn.net/v/t1/avif.jpg", { bytes: Buffer.from([0, 0, 0, 0x1c, 0x66, 0x74, 0x79, 0x70, 0x61, 0x76, 0x69, 0x66, 1, 2, 3, 4]), type: "image/avif" }],
 ]);
 
@@ -390,7 +396,7 @@ for (let i = 0; i < TOTAL_ROWS; i++) {
   } else if (i === 40) {
     bits = 3;
     text = "media row with small icons and one real photo";
-  } else if ((i >= 44 && i <= 48 && (scenario === "settled" || scenario === "cdn" || scenario === "cdn-full")) || (i === 48 && (scenario === "cdn-stall" || scenario === "cdn-mime"))) {
+  } else if ((i >= 44 && i <= 48 && (scenario === "settled" || scenario === "cdn" || scenario === "cdn-full")) || (i >= 49 && i <= 52 && scenario === "cdn-full") || (i === 48 && (scenario === "cdn-stall" || scenario === "cdn-mime"))) {
     bits = 3;
     text = `https media row ${i}`;
   } else if (i === 42 || i === 43) {
@@ -668,7 +674,7 @@ function buildRowDom(spec) {
       naturalHeight: 720,
       getBoundingClientRect: () => ({ width: 480, height: 360 }),
     }));
-  } else if (spec.index >= 44 && spec.index <= 48 && scenario === "cdn-full") {
+  } else if (spec.index >= 44 && spec.index <= 52 && scenario === "cdn-full") {
     // TASK-62: each row photo is a capped preview; its img's fiber chain carries the
     // attachment (13 fibers up, as seen live) whose playableUrl names the full-size copy
     const base = "https://scontent.xx.fbcdn.net/v/t1/";
@@ -678,6 +684,11 @@ function buildRowDom(spec) {
       46: { name: "bare", full: undefined }, // no attachment in the chain
       47: { name: "mine", full: `${base}theirs.jpg?oh=full` }, // a neighbour's attachment
       48: { name: "small", full: `${base}small.jpg?oh=full` }, // the full copy decodes shorter than the preview
+      49: { name: "odd", full: `${base}odd.jpg?oh=full` }, // the full copy's bytes don't decode
+      50: { name: "same", full: "" }, // the attachment names the preview itself
+      51: { name: "late", full: `${base}late.jpg?oe=00000001&oh=full` }, // its signed expiry is long past
+      // a nearer attachment names another path; the photo's own sits further up
+      52: { name: "nested", full: `${base}nested.jpg?oh=full`, nearer: `${base}theirs.jpg?oh=full` },
     };
     const c = cases[spec.index];
     const src = c.name === "bare" || c.name === "mine" ? `${base}${c.name}.jpg` : `${base}${c.name}.jpg?stp=dst-jpg_s480x480&oh=prev`;
@@ -689,8 +700,11 @@ function buildRowDom(spec) {
       getBoundingClientRect: () => ({ width: 480, height: 360 }),
     });
     if (c.full !== undefined) {
-      let fiber = { memoizedProps: { attachment: { playableUrl: c.full, previewUrl: src } }, return: null };
-      for (let d = 0; d < 13; d++) fiber = { memoizedProps: d === 0 ? { src } : {}, return: fiber };
+      let fiber = { memoizedProps: { attachment: { playableUrl: c.full || src, previewUrl: src } }, return: null };
+      for (let d = 0; d < 13; d++) {
+        const props = d === 0 ? { src } : d === 8 && c.nearer ? { attachment: { playableUrl: c.nearer } } : {};
+        fiber = { memoizedProps: props, return: fiber };
+      }
       img.__reactFiber$img = fiber;
     }
     row.appendChild(img);
@@ -1151,7 +1165,7 @@ const sandbox = {
   async createImageBitmap(blob) {
     const [b] = new Uint8Array(await blob.slice(4, 5).arrayBuffer());
     // 127: more pixels than its 480x360 preview, but shorter
-    const dims = { 121: [2048, 1536], 127: [2048, 300] }[(b - 4) & 0xff];
+    const dims = { 121: [2048, 1536], 127: [2048, 300], 133: [1600, 1200] }[(b - 4) & 0xff];
     if (!dims) throw new Error("undecodable");
     return { width: dims[0], height: dims[1], close() {} };
   },
