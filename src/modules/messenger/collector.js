@@ -60,7 +60,7 @@
     return;
   }
 
-  const { normalize, isCipherText, mediaName, validMediaName } = globalThis.LeketMessengerRead;
+  const { normalize, isCipherText, mediaName, validMediaName, unreadParts, unreadPhrase } = globalThis.LeketMessengerRead;
 
   const cleanTitle = (raw) => {
     let t = String(raw ?? "").replace(/^\(\d+\)\s*/, "");
@@ -936,11 +936,18 @@
   });
 
   const UNREAD_REASON = "the page held only the encrypted form";
-  const unreadNote = (n) => (n > 0 ? ` ${n} ${n === 1 ? "text was" : "texts were"} still encrypted and saved as "could not be read".` : "");
+  // counts by part, so a quote that stayed encrypted isn't called a text (TASK-50)
+  const unreadNote = (parts) => {
+    const phrase = unreadPhrase(parts, true);
+    return phrase ? ` ${phrase} still encrypted and saved as "could not be read".` : "";
+  };
   const unreadCount = () => {
-    let n = 0;
-    for (const e of seen.values()) n += (e.textUnread ? 1 : 0) + (replyStillUnread(e) ? 1 : 0);
-    return n;
+    const parts = { texts: 0, quotes: 0 };
+    for (const e of seen.values()) {
+      if (e.textUnread) parts.texts++;
+      if (replyStillUnread(e)) parts.quotes++;
+    }
+    return parts;
   };
   const skipNote = () => {
     const rows = unreadableRows.size > 0 ? ` (${unreadableRows.size} ${unreadableRows.size === 1 ? "row" : "rows"} could not be read)` : "";
@@ -1259,7 +1266,7 @@
           const big = totalBytes > LARGE_BYTES
             ? ` This is a large save (${(totalBytes / 1073741824).toFixed(1)} GB): keep this tab and the export tab open until the export tab finishes.`
             : "";
-          setStatus(`Handed to the export tab (it opens next to this one): ${messages.length} messages, ${totalPhotos} photos, ${totalVideos} videos.${unreadNote(textNotRead.length)}${big}`);
+          setStatus(`Handed to the export tab (it opens next to this one): ${messages.length} messages, ${totalPhotos} photos, ${totalVideos} videos.${unreadNote(unreadParts(textNotRead))}${big}`);
           return;
         }
         // Guard (handoff not-a-thread): the worker refused because this tab left the conversation's page; do not download
@@ -1299,9 +1306,9 @@
       savedCount = messages.length;
 
       if (hasBridge) {
-        setStatus(`The extension didn't answer (reload this tab and click Leket's button again for photos and videos); saved ${messages.length} messages to Downloads/${file}.${unreadNote(textNotRead.length)}`);
+        setStatus(`The extension didn't answer (reload this tab and click Leket's button again for photos and videos); saved ${messages.length} messages to Downloads/${file}.${unreadNote(unreadParts(textNotRead))}`);
       } else {
-        setStatus(`Saved ${messages.length} messages to Downloads/${file}.${unreadNote(textNotRead.length)}`);
+        setStatus(`Saved ${messages.length} messages to Downloads/${file}.${unreadNote(unreadParts(textNotRead))}`);
       }
     } finally {
       saving = false;
