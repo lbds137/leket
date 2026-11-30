@@ -119,6 +119,9 @@
   let totalPhotos = 0;
   // photos kept at preview size because the full-size copy was missing or failed
   let totalPreviewPhotos = 0;
+  // of those, the ones kept at preview size because a full-size decode outran its deadline
+  // (that photo's own and those skipped while it was stuck): a later save may get them
+  let totalStalledPhotos = 0;
   let totalVideos = 0;
   let totalBytes = 0;
 
@@ -190,7 +193,9 @@
     heading.textContent = `Leket: ${nameOf(threadTitle())}`;
     const mb = (totalBytes / 1048576).toFixed(1);
     const large = totalBytes > LARGE_BYTES ? LARGE_NOTE : "";
-    countsLine.textContent = `${plural(seen.size, "message")}, oldest ${oldestDay()}, photos ${totalPhotos}${totalPreviewPhotos ? ` (${totalPreviewPhotos} at preview size)` : ""}, videos ${totalVideos}, ${mb} MB${large}`;
+    const stalled = totalStalledPhotos ? `, ${totalStalledPhotos} after a slow decode: saving again may get them` : "";
+    const preview = totalPreviewPhotos ? ` (${totalPreviewPhotos} at preview size${stalled})` : "";
+    countsLine.textContent = `${plural(seen.size, "message")}, oldest ${oldestDay()}, photos ${totalPhotos}${preview}, videos ${totalVideos}, ${mb} MB${large}`;
     syncButtons();
   };
 
@@ -306,9 +311,13 @@
   // link) answers the same on every visit, so its answer is kept for the save; a remount
   // with a fresh signed link is a new source and is read
   const refusedSources = new Map();
+  // an HTTP answer's error carries its numeric status, so a caller tells refusals apart by
+  // number rather than by reading the message
+  const httpError = (status) => Object.assign(new Error(`HTTP ${status}`), { status });
+  const refusedForGood = (status) => status >= 400 && status < 500 && status !== 408 && status !== 429;
   const readCdnBlob = (src) => new Promise((resolve, reject) => {
     if (timedOutSources.has(src)) return reject(new Error("timed out"));
-    if (refusedSources.has(src)) return reject(new Error(refusedSources.get(src)));
+    if (refusedSources.has(src)) return reject(httpError(refusedSources.get(src)));
     // the abort ends the request and any unread body, so a stalled read does not keep holding
     // one of the browser's few connections to that CDN host after its deadline; the deadline
     // rejects on its own too, so a fetch that ignores the signal still cannot hold the sweep
@@ -320,12 +329,10 @@
     }, CDN_READ_MS);
     (async () => {
       const res = await fetch(src, { credentials: "omit", signal: ctl.signal });
-      if (!res || res.status !== 200) {
-        const why = `HTTP ${res ? res.status : "no answer"}`;
-        if (res && res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
-          refusedSources.set(src, why);
-        }
-        throw new Error(why);
+      if (!res) throw new Error("HTTP no answer");
+      if (res.status !== 200) {
+        if (refusedForGood(res.status)) refusedSources.set(src, res.status);
+        throw httpError(res.status);
       }
       if (res.url && !isCdnSource(String(res.url))) throw new Error("redirected off Facebook's CDN");
       const blob = await res.blob();
@@ -431,9 +438,9 @@
   // cost the full deadline). The expiry is the server's clock and the check is this
   // computer's, so only a link past it by a clear margin counts: a clock running a few
   // minutes fast still tries a valid link rather than call it expired in the export
-  // (marginMs 0 asks only whether this computer's clock has passed it: a link read inside the
-  // margin that the CDN then refuses is reported as expired, not as the bare refusal)
   const EXPIRY_MARGIN_MS = 5 * 60 * 1000;
+  // marginMs 0 asks only whether this computer's clock has passed the expiry: a link read
+  // inside the margin that the CDN then refuses is reported as expired, not as the bare refusal
   const linkExpired = (url, marginMs = EXPIRY_MARGIN_MS) => {
     try {
       const oe = new URL(url).searchParams.get("oe");
@@ -456,12 +463,20 @@
   // not hold the sweep, as a stuck read must not). A page always has createImageBitmap, so
   // its absence is a test stub, read as no decode
   const DECODE_MS = 60 * 1000;
-  // once one decode outruns its deadline, later full-size copies are neither read nor decoded
-  // in this save: each stuck decode would cost the full minute again, one photo after another
-  let decodeStalled = false;
+  // while a decode that outran its deadline is still running, later full-size copies are
+  // neither read nor decoded: each would queue behind it and cost the full minute again, one
+  // photo after another. When its bitmap (or its failure) finally arrives the decoder is
+  // free, and later photos get full size again
+  let stuckDecodes = 0;
+  const decodeStalled = () => stuckDecodes > 0;
   const decodedSize = (blob) => new Promise((resolve) => {
     if (typeof createImageBitmap !== "function") return resolve({ dims: null, late: false });
-    const timer = setTimeout(() => resolve({ dims: null, late: true }), DECODE_MS);
+    let stuck = false;
+    const timer = setTimeout(() => {
+      stuck = true;
+      stuckDecodes++;
+      resolve({ dims: null, late: true });
+    }, DECODE_MS);
     (async () => {
       let bm = null;
       try {
@@ -472,6 +487,7 @@
         resolve({ dims: null, late: false });
       } finally {
         clearTimeout(timer);
+        if (stuck) stuckDecodes--;
         // a bitmap that arrives after the deadline is closed too; a failed close changes nothing
         try {
           if (bm && typeof bm.close === "function") bm.close();
@@ -481,17 +497,19 @@
   });
   // → the photo to keep: the full-size copy when the page names one and it reads, else the
   // preview with why (fullSize null: a data: or blob: photo, which has no size variants)
-  // (full size here means the copy the media viewer shows, not a claim about the upload)
+  // (full size here means the copy the media viewer shows, not a claim about the upload;
+  // stalled: kept at preview size because of a stuck decode, so a later save may get it)
   const readPhoto = async (img, src) => {
     // the row's size is read before any await: a virtualized row can be recycled meanwhile
     const rowWidth = img.naturalWidth;
     const rowHeight = img.naturalHeight;
-    const preview = async (fullSize, why) => ({
+    const preview = async (fullSize, why, stalled = false) => ({
       ...(await readMediaSource(src)),
       width: rowWidth,
       height: rowHeight,
       fullSize,
       why,
+      stalled,
     });
     if (!isCdnSource(src)) return preview(null, null);
     const { url: fullSrc, expired } = fullSizeSource(img, src);
@@ -499,7 +517,9 @@
       return preview(false, expired ? "the full-size copy's link had expired" : "the page named no full-size copy");
     }
     if (fullSrc === src) return preview(true, null);
-    if (decodeStalled) return preview(false, "the full-size copy was skipped after an earlier one did not decode in time");
+    if (decodeStalled()) {
+      return preview(false, "the full-size copy was skipped while an earlier one was still decoding", true);
+    }
     // sampled before the read: a link that expires while its read is in flight was not read
     // because of the skew margin
     const readPastExpiry = linkExpired(fullSrc, 0);
@@ -507,19 +527,15 @@
     try {
       full = await readMediaSource(fullSrc);
     } catch (err) {
-      const message = (err && err.message) || String(err);
       // the CDN refusing a link this computer's clock had passed (read only because of the
       // skew margin) is the expiry, not some other refusal
-      if (/^HTTP 4\d\d$/.test(message) && message !== "HTTP 408" && message !== "HTTP 429" && readPastExpiry) {
+      if (err && refusedForGood(err.status) && readPastExpiry) {
         return preview(false, "the full-size copy's link had expired");
       }
-      return preview(false, `the full-size copy failed: ${message}`);
+      return preview(false, `the full-size copy failed: ${(err && err.message) || String(err)}`);
     }
     const { dims, late } = await decodedSize(full.blob);
-    if (late) {
-      decodeStalled = true;
-      return preview(false, "the full-size copy did not decode in time");
-    }
+    if (late) return preview(false, "the full-size copy did not decode in time", true);
     // bytes that don't decode can't be shown to be the bigger copy (or a photo at all). Not
     // a codec this browser lacks: the page's own media viewer shows this copy in this same
     // browser, so a failed decode is bad bytes or memory pressure, and the preview is kept
@@ -528,7 +544,7 @@
     if (dims[0] < rowWidth || dims[1] < rowHeight) {
       return preview(false, `the full-size copy was smaller (${dims[0]}x${dims[1]})`);
     }
-    return { ...full, width: dims[0], height: dims[1], fullSize: true, why: null };
+    return { ...full, width: dims[0], height: dims[1], fullSize: true, why: null, stalled: false };
   };
 
   const withCollisionSuffix = (base, k) => {
@@ -887,7 +903,7 @@
                 continue;
               }
               try {
-                const { size, head, tail, blob, mime, width, height, fullSize, why } = await readPhoto(img, src);
+                const { size, head, tail, blob, mime, width, height, fullSize, why, stalled } = await readPhoto(img, src);
                 if (closed || checkMoved()) return;
                 clearNotCaptured(entry, slot, key);
                 entry.capturedKeys.add(key);
@@ -907,8 +923,10 @@
                   duration_s: null,
                   full_size: fullSize,
                   full_size_missing: why,
+                  full_size_stalled: stalled,
                 });
                 if (fullSize === false) totalPreviewPhotos++;
+                if (stalled) totalStalledPhotos++;
                 capturedFiles.push({ name: file, blob });
                 totalBytes += size;
                 totalPhotos++;

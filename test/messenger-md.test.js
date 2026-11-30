@@ -166,6 +166,22 @@ test("notes: unsent hides media, fallback without an entry, partial capture, lin
   assert.equal(decodeURIComponent(dest), link, md);
 });
 
+test("TASK-69: the header counts photos kept at preview size after a slow decode, and says a new save may get them", () => {
+  const photo = (file, stalled) => ({ file, kind: "photo", full_size: false, full_size_missing: "x", full_size_stalled: stalled });
+  const save = (messages) => R.renderMarkdown({ title: "T", time_zone: "UTC", messages: messages.map((m, i) => ({
+    id: `m${i}`, time: "2026-11-15T10:00:00.000Z", sender: "S", text: null, kinds: ["media"], link: null, unsent: false, ...m })) });
+  const lineAfterMeta = (md) => md.split("\n\n")[2];
+  assert.equal(
+    lineAfterMeta(save([{ media: [photo("a.jpg", true), photo("b.jpg", false)] }, { media: [photo("c.jpg", true)] }])),
+    "2 photos kept at preview size after a slow decode: saving the conversation again may get them at full size.",
+  );
+  assert.equal(lineAfterMeta(save([{ media: [photo("a.jpg", true)] }])).split(" kept")[0], "1 photo");
+  // none stalled (or only on an unsent message, whose photos aren't shown): no line, the day heading follows the meta
+  for (const messages of [[{ media: [photo("a.jpg", false)] }], [{ unsent: true, media: [photo("a.jpg", true)] }], [{ media: [] }]]) {
+    assert.match(lineAfterMeta(save(messages)), /^## /);
+  }
+});
+
 test("mediaName ignores Object.prototype keys as MIME types", () => {
   for (const mime of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
     assert.equal(R.mediaName("2026-11-15", "m1", 1, mime), "2026-11-15_m1_1.bin");

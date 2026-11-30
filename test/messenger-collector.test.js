@@ -909,17 +909,35 @@ test("38d. full-size photos (TASK-62): a CDN photo is saved from its attachment'
   assert.equal(hang.full_size, false);
   assert.equal(hang.full_size_missing, "the full-size copy did not decode in time");
   assert.deepEqual([hang.width, hang.height], [480, 360]);
+  assert.equal(hang.full_size_stalled, true, "a stuck decode's photo is marked: a later save may get it");
   assert.match(page.statusAfterSweep, /^Done:/, "a stuck decode does not hold the sweep");
   // the bitmap that arrived after the deadline was closed
   assert.equal(page.lateBitmaps, 1);
   assert.equal(page.lateBitmapCloses, 1);
 
-  // after one stuck decode, later full-size copies are neither read nor decoded in this save
+  // while the stuck decode still runs, later full-size copies are neither read nor decoded
   const after = photo("msg-059");
   assert.equal(after.full_size, false);
-  assert.equal(after.full_size_missing, "the full-size copy was skipped after an earlier one did not decode in time");
+  assert.equal(after.full_size_missing, "the full-size copy was skipped while an earlier one was still decoding");
+  assert.equal(after.full_size_stalled, true);
   assert.deepEqual([after.width, after.height], [480, 360]);
   assert.ok(!page.fetchCalls.includes("https://scontent.xx.fbcdn.net/v/t1/after.jpg?oh=full"), "the skipped copy is never fetched");
+
+  // TASK-69: once the stuck decode's bitmap arrives, later photos get full size again
+  const again = photo("msg-060");
+  assert.equal(again.full_size, true, "the decoder is free again");
+  assert.equal(again.full_size_stalled, false);
+  assert.deepEqual([again.width, again.height], [1600, 1200]);
+
+  // #275 lows: expiry is sampled before the read. Its link was 30 s from expiry when its
+  // minute-long read began, so the CDN's refusal is reported as the refusal it is
+  const drift = photo("msg-037");
+  assert.equal(drift.full_size_missing, "the full-size copy failed: HTTP 403");
+  // a 429 inside the skew margin is a retryable answer, not the expiry
+  const busy = photo("msg-038");
+  assert.equal(busy.full_size_missing, "the full-size copy failed: HTTP 429");
+  assert.ok(page.fetchCalls.some((u) => u.includes("busy.jpg?oe=")), "it was read, being inside the margin");
+  for (const p of [drift, busy]) assert.equal(p.full_size_stalled, false, "no stall involved");
 
   // a link inside the skew margin that the CDN refuses had expired: said so, not "HTTP 403"
   const gone = photo("msg-057");
@@ -931,7 +949,7 @@ test("38d. full-size photos (TASK-62): a CDN photo is saved from its attachment'
   assert.ok(!page.fetchCalls.some((u) => u.includes("theirs.jpg")), "a neighbour's full-size address is never read");
   assert.deepEqual(page.export.media_not_captured, []);
   // the scenario's other rows add data: photos, which have no size variants and are not counted
-  assert.match(page.countsAfterSweep, /photos \d+ \(10 at preview size\)/);
+  assert.match(page.countsAfterSweep, /photos \d+ \(12 at preview size, 2 after a slow decode: saving again may get them\)/);
   const dataPhotos = page.export.messages.flatMap((m) => m.media).filter((m) => m.kind === "photo" && m.full_size === null);
   assert.ok(dataPhotos.length > 0 && dataPhotos.every((m) => m.full_size_missing === null), "a data: photo has no full-size verdict");
 });
