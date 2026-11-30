@@ -74,7 +74,7 @@ test("unlabelled conversations are named 'Character YYYY-MM-DD'; --user and --si
   assert.match(g, /^# Gear \\\| Smith\n\nBots conversation with \*\*Gear \\\| Smith\*\*, 2024-03-06 14:03 to 2024-03-06 14:04; 2 messages, as many as the site counts\./);
   assert.match(g, /## Me · 2024-03-06 14:03\n\nFix this\?\n/);
   assert.match(g, /## Gear \\\| Smith · 2024-03-06 14:04\n\nClank clank\.\n/);
-  assert.match(files["Ghost Lantern 2024-03-04.md"], /\*\*Ghost Lantern\*\*, .*; 1 messages saved \(the site gives no count\)\./);
+  assert.match(files["Ghost Lantern 2024-03-04.md"], /\*\*Ghost Lantern\*\*, .*; 1 message saved \(the site gives no count\)\./);
   assert.match(files["lamp TALK (2).md"],/^# lamp TALK\n\nBots conversation with \*\*Unknown character\*\*/);
 });
 
@@ -181,7 +181,7 @@ test("a blank name or field counts as missing; a missing or out-of-range time is
   const { files, stats } = plan(collect([exportOf(d)]));
   const f = byName(files);
   // no time reads "undated", in the header and in each heading
-  assert.match(f["Fallback undated.md"], /with \*\*Fallback\*\*, undated; 1 messages/);
+  assert.match(f["Fallback undated.md"], /with \*\*Fallback\*\*, undated; 1 message/);
   assert.match(f["Fallback undated.md"], /\n## Fallback · undated\n/);
   assert.equal(f["CARDS.md"], "# Character cards as Character chat served them\n");
   assert.equal(stats.cards, 0);
@@ -231,7 +231,7 @@ test("CLI: writes every file and says what it skipped", () => {
   const r = leket(["convert", "character-chat", src, "--out", out, "--tz", "America/New_York"]);
   assert.equal(r.status, 0, r.stderr);
   assert.equal(readdirSync(out).length, 8);
-  assert.match(r.stderr, /6 conversations, 9 messages, 3 cards, from 1 export\(s\); times in America\/New_York\./);
+  assert.match(r.stderr, /6 conversations, 9 messages, 3 cards, from 1 export; times in America\/New_York\./);
   assert.match(r.stderr, /no messages, left out: 1\./);
   assert.match(r.stderr, /fewer messages than the site counts: 1\./);
   assert.match(r.stderr, /no card in the export .*: 1\./);

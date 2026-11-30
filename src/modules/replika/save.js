@@ -9,6 +9,7 @@ import { ZipWriter } from "../../lib/zip.js";
 import { esc } from "../../lib/render.js";
 import { fetchFile } from "../../lib/build.js";
 import { readHistory, readDiary, readMemories, signedImageUrl, usableMediaUrl, replikaPictureUrl, SignedOut, ApiError, MEDIA_LINK_UNUSABLE, MEDIA_VOICE_LINK_UNUSABLE, MEDIA_FETCH_FAILED, MEDIA_HOST_NOT_REPLIKA, MAX_MEDIA_BYTES, MEDIA_TOO_LARGE } from "./api.js";
+import { plural } from "../../lib/plural.js";
 
 // fixed reasons for an unexpected throw: its own text never reaches an output
 export const MEDIA_SIGN_FAILED = "Replika didn't give a link for this file";
@@ -503,7 +504,7 @@ export function problems(data) {
   }
   const counts = new Map();
   for (const m of notCaptured(data)) counts.set(m.not_captured, (counts.get(m.not_captured) || 0) + 1);
-  for (const [reason, n] of counts) lines.push(`${n} item(s) not saved: ${reason}`);
+  for (const [reason, n] of counts) lines.push(`${plural(n, "item")} not saved: ${reason}`);
   // the field paths the builders never read, per kind (paths only, never values)
   const unsaved = (data && data.unsaved_fields) || {};
   const kindLabel = { diary_list: "diary list", person: "memory people" };
@@ -525,11 +526,15 @@ export function endLine({ filename, data }) {
     if (s && s !== "complete" && !reasons.includes(s)) reasons.push(s);
   }
   const missed = notCaptured(data).length;
-  const line = `Saved ${filename}: ${c.messages ?? 0} messages, ${c.diary ?? 0} diary entries, ${c.memories ?? 0} memories, ${c.media ?? 0} pictures and voice clips`;
-  const unsaved = `${missed} item(s) not saved`;
+  const line = `Saved ${filename}: ${countParts(c).join(", ")}`;
+  const unsaved = `${plural(missed, "item")} not saved`;
   if (reasons.length) return { text: `${line} (partial: ${reasons.join("; ")}${missed ? `; ${unsaved}` : ""})`, warn: true };
   return missed ? { text: `${line} (${unsaved})`, warn: true } : { text: line, warn: false };
 }
+
+// "3 messages", "1 diary entry", … for the end line and the readable page's header.
+const countParts = (c) => [plural(c.messages ?? 0, "message"), plural(c.diary ?? 0, "diary entry", "diary entries"),
+  plural(c.memories ?? 0, "memory", "memories"), plural(c.media ?? 0, "picture or voice clip", "pictures and voice clips")];
 
 // ---- the readable page ----
 
@@ -651,7 +656,7 @@ audio{margin-top:4px}.medialabel{font-size:13px;color:var(--muted)}
 ul{margin:4px 0;padding-left:20px}li{margin:2px 0}
 </style></head><body><main>
 <header><h1>${esc(you)} &amp; ${esc(replika)}</h1>
-<p>${counts.messages ?? 0} messages · ${counts.diary ?? 0} diary entries · ${counts.memories ?? 0} memories · ${counts.media ?? 0} pictures and voice clips</p>
+<p>${countParts(counts).join(" · ")}</p>
 <p>${savedLine}</p>${status.media && status.media !== "complete" ? statusWord("media") : ""}</header>
 <section id="chat"><h2>Chat</h2>${statusLine("chat", counts.messages ?? 0)}${chat}</section>
 <section id="diary"><h2>Diary</h2>${statusLine("diary", counts.diary ?? 0)}${diary}</section>

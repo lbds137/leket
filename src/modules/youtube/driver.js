@@ -354,8 +354,8 @@ export async function driveYouTube(opts) {
     const left = document.querySelectorAll("ytd-comment-replies-renderer ytd-continuation-item-renderer button").length;
     metadata.comments_note = (metadata.comments_note ? metadata.comments_note + " " : "")
       + "Leket stopped at its " + Math.round(maxMs / 60000) + "-minute limit after " + comments.length
-      + " threads" + (topContinuation() ? ", with more comments still to load" : "")
-      + (left ? ", " + left + " reply button(s) left unopened" : "") + ".";
+      + (comments.length === 1 ? " thread" : " threads") + (topContinuation() ? ", with more comments still to load" : "")
+      + (left ? ", " + left + (left === 1 ? " reply button" : " reply buttons") + " left unopened" : "") + ".";
   }
   if (comments.length === 0 && !metadata.comments_note) {
     // the driver can't tell an empty or switched-off section from one that never loaded

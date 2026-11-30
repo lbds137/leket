@@ -313,7 +313,7 @@ test("start at records a chunk's newest edge and calls the overlap harmless", as
   const d = page.export;
   assert.deepEqual([d.start_at, d.messages_after_start], ["2021-01-04", 4]);
   assert.match(page.status, /newest 2021-01-07 00:00 UTC/);
-  assert.match(page.status, /; 4 message\(s\) are dated on or after start-at 2021-01-04 \(UTC days, as "stop at" is\): that overlaps the chunk before, nothing is lost/);
+  assert.match(page.status, /; 4 messages are dated on or after start-at 2021-01-04 \(UTC days, as "stop at" is\): that overlaps the chunk before, nothing is lost/);
 });
 
 test("start at warns when the newest message is more than a day before start-at, not when it is one day before", async () => {

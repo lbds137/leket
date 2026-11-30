@@ -1,6 +1,7 @@
 // The readable page in the zip: index.html, the conversation as Discord showed it, with
 // the saved attachments inline. It opens offline; nothing on it is fetched from the web.
 import { FOLDER } from "./files.js";
+import { plural, were } from "./plural.js";
 
 export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -199,12 +200,12 @@ export function render(exp, records, { timeZone = "UTC", streamed = false } = {}
       : "The start of the conversation was not reached: older messages may be missing.");
   }
   const hg = exp.hidden_groups || {};
-  if (hg.not_opened) notes.push(`${esc(hg.not_opened)} group(s) of blocked or ignored messages would not open: their messages are missing.`);
+  if (hg.not_opened) notes.push(`${esc(plural(hg.not_opened, "group"))} of blocked or ignored messages would not open: their messages are missing.`);
   const dom = messages.filter((m) => m.from_dom).length;
-  if (dom) notes.push(`${dom} message(s) were saved from the page's text only (no author, no attachments).`);
-  if (exp.forwards_without_snapshot) notes.push(`${esc(exp.forwards_without_snapshot)} forwarded message(s) were saved without what was forwarded.`);
+  if (dom) notes.push(`${plural(dom, "message")} ${were(dom)} saved from the page's text only (no author, no attachments).`);
+  if (exp.forwards_without_snapshot) notes.push(`${esc(plural(exp.forwards_without_snapshot, "forwarded message"))} ${were(exp.forwards_without_snapshot)} saved without what was forwarded.`);
   const failed = (records || []).filter((r) => r.error).length;
-  if (failed) notes.push(`${failed} attachment(s) could not be saved.`);
+  if (failed) notes.push(`${plural(failed, "attachment")} could not be saved.`);
   // a streamed save renders before its attachments are fetched, so it cannot know which
   // failed; the manifest part is the failure list
   if (streamed) notes.push("This page was written before its attachments were fetched: files missing here are listed in discord-attachments.json, in the save's final part.");
@@ -274,7 +275,7 @@ video{max-width:min(100%,520px);margin-top:4px;display:block}
 .e-title{font-weight:600}.e-author,.e-footer,.f-label{font-size:12px;color:var(--muted)}.e-field{margin-top:4px}
 </style></head><body><main>
 <header><h1>${esc(title)}</h1>
-<p>${messages.length} messages${saved ? `, saved ${esc(stamp.format(saved))}` : ""} · times in ${esc(timeZone)}</p></header>
+<p>${plural(messages.length, "message")}${saved ? `, saved ${esc(stamp.format(saved))}` : ""} · times in ${esc(timeZone)}</p></header>
 ${notes.length ? `<div class="notes">${notes.map((n) => `<div>${n}</div>`).join("")}</div>` : ""}
 ${body}
 </main></body></html>

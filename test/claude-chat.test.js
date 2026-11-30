@@ -607,7 +607,7 @@ test("size_mismatch compares only a listed size: missing or odd sizes stay clean
   assert.equal(got["short.md"].size_mismatch, 3, "a digit-string size that disagrees still flags");
   assert.equal(got["odd.md"].size, "3 B", "the listing's raw size is kept as-is");
   const line = doneLine({ chats: 1, fileCount: 7, results: done.results, filename: "f.json" });
-  assert.equal(line.text, 'Done: 1 chats, 7 files saved to f.json. 1 file(s) arrived at a different size than listed — they carry "size_mismatch".');
+  assert.equal(line.text, 'Done: 1 chat, 7 files saved to f.json. 1 file arrived at a different size than listed — it carries "size_mismatch".');
 });
 
 test("a listed file with no string path is skipped and counted, and the chat's other files still arrive", async () => {
@@ -630,7 +630,7 @@ test("a listed file with no string path is skipped and counted, and the chat's o
 test("doneLine: a clean run is the plain green Done", () => {
   const results = [{ chat: CHAT, files: [{ path: "p" }] }];
   assert.deepEqual(doneLine({ chats: 1, fileCount: 1, results, filename: "f.json" }),
-    { text: "Done: 1 chats, 1 files saved to f.json.", warn: false });
+    { text: "Done: 1 chat, 1 file saved to f.json.", warn: false });
 });
 
 test("doneLine: size mismatches and pathless entries warn, each named", () => {
@@ -640,7 +640,7 @@ test("doneLine: size mismatches and pathless entries warn, each named", () => {
   ];
   const { text, warn } = doneLine({ chats: 2, fileCount: 3, results, filename: "f.json" });
   assert.equal(warn, true);
-  assert.equal(text, 'Done: 2 chats, 3 files saved to f.json. 1 chat(s) failed — their entries carry an "error".'
-    + ' 2 file(s) arrived at a different size than listed — they carry "size_mismatch".'
-    + ' 1 listed file(s) had no path and were skipped — counted in "no_path".');
+  assert.equal(text, 'Done: 2 chats, 3 files saved to f.json. 1 chat failed — its entry carries an "error".'
+    + ' 2 files arrived at a different size than listed — they carry "size_mismatch".'
+    + ' 1 listed file had no path and was skipped — counted in "no_path".');
 });

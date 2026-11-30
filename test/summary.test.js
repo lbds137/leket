@@ -60,8 +60,8 @@ test("a failed part: the save is held, its files are lost, the status says to cl
   assert.equal(s.release, false);
   assert.equal(s.close, false);
   assert.equal(s.lost.length, 3);
-  assert.match(s.detail, /^The save is in 3 parts: .*1 part\(s\) above didn't finish/);
-  assert.match(s.status, /^Saved 40 messages and 7 of 10 attachments\. 1 part\(s\) didn't finish/);
+  assert.match(s.detail, /^The save is in 3 parts: .*1 part above didn't finish/);
+  assert.match(s.status, /^Saved 40 messages and 7 of 10 attachments\. 1 part didn't finish/);
   assert.match(s.status, /If your disk is full/);
   assert.doesNotMatch(s.status, /discord-attachments\.json was written before/);
   assert.equal(s.warn, true);
@@ -104,17 +104,22 @@ test("files left out of every part keep the save held, whatever the parts do", (
   const s = summarize({ ...streamedFailure(), leftBehind: 4, first: false,
     results: [{ index: 1, ok: true }, { index: 2, ok: true }, { index: 3, ok: true }] });
   assert.equal(s.release, false);
-  assert.match(s.status, /This tab stays open because 1 attachment\(s\) could not be saved\. The save stopped early, so 4 of them/);
+  assert.match(s.status, /This tab stays open because 1 attachment could not be saved\. The save stopped early, so 4 of them/);
   assert.match(s.status, /discord-attachments\.json was written before part 2 was saved/);
   // while a part is still failing, the stop's own advice shows
   const failing = summarize({ ...streamedFailure(), leftBehind: 4, first: true,
     results: [{ index: 1, ok: true }, { index: 2, ok: false }, { index: 3, ok: true }] });
-  assert.match(failing.status, /The save stopped there — 4 attachment\(s\) never got into a part/);
+  assert.match(failing.status, /The save stopped there — 4 attachments never got into a part/);
 });
 
 test("a save without attachments counts only messages, and only once their zip is saved", () => {
   const s = summarize({ failed: [], messages: 3, attachments: 0, streamed: false, results: [{ index: 1, ok: false }], first: true });
-  assert.match(s.status, /^The 3 messages are in the zip, which isn't saved yet\. 1 part\(s\) didn't finish/);
+  assert.match(s.status, /^The 3 messages are in the zip, which isn't saved yet\. 1 part didn't finish — click it above/);
+  // one message takes "is", and a count of one stays singular in every clause (TASK-64)
+  const one = summarize({ failed: [], messages: 1, attachments: 0, streamed: false, results: [{ index: 1, ok: false }], first: true });
+  assert.match(one.status, /^The 1 message is in the zip, which isn't saved yet\./);
+  const oneSaved = summarize({ failed: [], messages: 1, attachments: 0, streamed: false, results: [{ index: 1, ok: true }], first: true });
+  assert.match(oneSaved.status, /^Saved 1 message\./);
   const saved = summarize({ failed: [], messages: 3, attachments: 0, streamed: false, results: [{ index: 1, ok: true }], first: true });
   assert.match(saved.status, /^Saved 3 messages\. Every part is downloaded\./);
 });
@@ -129,7 +134,7 @@ const smallSave = () => {
 test("a small save's failed part: its files aren't counted as saved until a click saves it", () => {
   const s = summarize({ ...smallSave(), first: true,
     results: [{ index: 1, ok: true }, { index: 2, ok: false }, { index: 3, ok: true }] });
-  assert.match(s.status, /^Saved 40 messages and 5 of 10 attachments\. 1 part\(s\) didn't finish/);
+  assert.match(s.status, /^Saved 40 messages and 5 of 10 attachments\. 1 part didn't finish/);
   assert.equal(s.lost.length, 1, "the part's files are waiting on a click, not lost");
   const later = summarize({ ...smallSave(), first: false,
     results: [{ index: 1, ok: true }, { index: 2, ok: true }, { index: 3, ok: true }] });
@@ -139,13 +144,13 @@ test("a small save's failed part: its files aren't counted as saved until a clic
 test("part 1 not saved: the messages aren't counted as saved, in either kind of save", () => {
   const small = summarize({ ...smallSave(), first: true,
     results: [{ index: 1, ok: false }, { index: 2, ok: true }, { index: 3, ok: true }] });
-  assert.match(small.status, /^The 40 messages are in part 1, which isn't saved yet; saved 6 of 10 attachments\. 1 part\(s\) didn't finish/);
+  assert.match(small.status, /^The 40 messages are in part 1, which isn't saved yet; saved 6 of 10 attachments\. 1 part didn't finish/);
   // a streamed save stops at its failed first part: every file is left behind, and only
   // the manifest's own part goes out after it
   const left = Array.from({ length: 10 }, (_, k) => rec(`f${k}`, { error: "not saved — the save stopped early" }));
   const streamed = summarize({ failed: left, leftBehind: 10, messages: 40, attachments: 10, streamed: true, first: true,
     results: [{ index: 1, ok: false }, { index: 2, ok: true }] });
-  assert.match(streamed.status, /^The 40 messages are in part 1, which isn't saved yet; saved 0 of 10 attachments\. 1 part\(s\) didn't finish/);
+  assert.match(streamed.status, /^The 40 messages are in part 1, which isn't saved yet; saved 0 of 10 attachments\. 1 part didn't finish/);
   // build.js's drain names every streamed part `${base}-part${index}.zip`, so even with
   // only the first handed over, "part 1" is its name
   const alone = summarize({ failed: left, leftBehind: 10, messages: 40, attachments: 10, streamed: true, first: true,

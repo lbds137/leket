@@ -20,7 +20,7 @@
 // Pure: no file access. bin/leket.js reads the exports and writes what plan() returns.
 import { shown } from "../lib/shown.js";
 import { codeSpan, escapeText, oneLineText } from "../lib/html-md.js";
-import { pyStrip, safeTitle } from "./common.js";
+import { pyStrip, safeTitle, word } from "./common.js";
 
 const str = (x) => (typeof x === "string" ? x : "");
 const obj = (x) => (x && typeof x === "object" && !Array.isArray(x) ? x : null);
@@ -90,9 +90,9 @@ export function render({ id, c, source }, characters, { user = "User", site = "C
   const creator = text(ch.creator_username);
   const first = minute(msgs[0]?.createdAt, timeZone), last = minute(msgs.at(-1)?.createdAt, timeZone);
   const span = first || last ? `${first || "undated"} to ${last || "undated"}` : "undated";
-  const gap = count === null ? `${msgs.length} messages saved (the site gives no count)` :
-    count === msgs.length ? `${msgs.length} messages, as many as the site counts` :
-      `${msgs.length} messages saved of ${count} the site counts (the gap is probably regenerated or deleted replies; not checked)`;
+  const gap = count === null ? `${word(msgs.length, "message")} saved (the site gives no count)` :
+    count === msgs.length ? `${word(msgs.length, "message")}, as many as the site counts` :
+      `${word(msgs.length, "message")} saved of ${count} the site counts (the gap is probably regenerated or deleted replies; not checked)`;
   const lines = [
     `# ${oneLineText(label || name)}`,
     "",

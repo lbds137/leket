@@ -56,7 +56,7 @@ test("finalLine says the plain done line, ok when nothing failed", () => {
     markerFailed: false, markerPending: false, failedCount: 0,
     totals: { sessions: 4, events: 90, parts: 2, mb: "12.3" }, run: "R",
   });
-  assert.equal(out.text, "Done: 4 sessions, 90 events, 2 part file(s), 12.3 MB.");
+  assert.equal(out.text, "Done: 4 sessions, 90 events, 2 part files, 12.3 MB.");
   assert.equal(out.cls, "ok");
 });
 
@@ -65,7 +65,7 @@ test("finalLine appends the failed count and warns", () => {
     markerFailed: false, markerPending: false, failedCount: 2,
     totals: { sessions: 4, events: 90, parts: 2, mb: "12.3" }, run: "R",
   });
-  assert.equal(out.text, "Done: 4 sessions, 90 events, 2 part file(s), 12.3 MB. 2 failed — listed below.");
+  assert.equal(out.text, "Done: 4 sessions, 90 events, 2 part files, 12.3 MB. 2 failed — listed below.");
   assert.equal(out.cls, "warn");
 });
 
@@ -74,7 +74,7 @@ test("finalLine says the marker-failed variant", () => {
     markerFailed: true, markerPending: false, failedCount: 0,
     totals: { sessions: 4, events: 90, parts: 2, mb: "12.3" }, run: "R",
   });
-  assert.equal(out.text, "Done: 4 sessions, 90 events, 2 part file(s), 12.3 MB. But the done marker (claude-sessions-R-done.json) didn't finish saving — bin/claude-sessions-weekly waits for it; see Chrome's downloads. The parts are on disk.");
+  assert.equal(out.text, "Done: 4 sessions, 90 events, 2 part files, 12.3 MB. But the done marker (claude-sessions-R-done.json) didn't finish saving — bin/claude-sessions-weekly waits for it; see Chrome's downloads. The parts are on disk.");
   assert.equal(out.cls, "warn");
 });
 
@@ -83,7 +83,7 @@ test("finalLine says the marker-pending variant, and it warns (a late end must b
     markerFailed: false, markerPending: true, failedCount: 0,
     totals: { sessions: 4, events: 90, parts: 2, mb: "12.3" }, run: "R",
   });
-  assert.equal(out.text, "Done: 4 sessions, 90 events, 2 part file(s), 12.3 MB. The parts are on disk, but the done marker (claude-sessions-R-done.json) is still saving — bin/claude-sessions-weekly waits for it. If it lands late, this line will say so.");
+  assert.equal(out.text, "Done: 4 sessions, 90 events, 2 part files, 12.3 MB. The parts are on disk, but the done marker (claude-sessions-R-done.json) is still saving — bin/claude-sessions-weekly waits for it. If it lands late, this line will say so.");
   assert.equal(out.cls, "warn");
 });
 
@@ -126,7 +126,7 @@ test("a late note for a different part appends only — the resume line is not r
 });
 
 test("a late marker end appends to the retained done line, ok-class when nothing failed", () => {
-  const doneLine = "Done: 4 sessions, 90 events, 2 part file(s), 12.3 MB.";
+  const doneLine = "Done: 4 sessions, 90 events, 2 part files, 12.3 MB.";
   const out = lateNote({
     marker: true, ok: true, name: "claude-sessions-R-done.json", size: 40,
     stopped: null, doneLine, savedMB: 12.3, run: "R", failedCount: 0,
@@ -136,7 +136,7 @@ test("a late marker end appends to the retained done line, ok-class when nothing
 });
 
 test("a late marker end appends to the retained done line and warns when sessions failed", () => {
-  const doneLine = "Done: 4 sessions, 90 events, 2 part file(s), 12.3 MB. 2 failed — listed below.";
+  const doneLine = "Done: 4 sessions, 90 events, 2 part files, 12.3 MB. 2 failed — listed below.";
   const out = lateNote({
     marker: true, ok: true, name: "claude-sessions-R-done.json", size: 40,
     stopped: null, doneLine, savedMB: 12.3, run: "R", failedCount: 2,
@@ -146,7 +146,7 @@ test("a late marker end appends to the retained done line and warns when session
 });
 
 test("a late marker end that didn't finish appends its warning to the retained done line", () => {
-  const doneLine = "Done: 4 sessions, 90 events, 2 part file(s), 12.3 MB.";
+  const doneLine = "Done: 4 sessions, 90 events, 2 part files, 12.3 MB.";
   const out = lateNote({
     marker: true, ok: false, name: "claude-sessions-R-done.json", size: 40,
     stopped: null, doneLine, savedMB: 12.3, run: "R", failedCount: 0,

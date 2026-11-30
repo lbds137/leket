@@ -517,7 +517,20 @@ test("the page escapes what people wrote and shows Discord's markup readably", (
   assert.ok(html.includes("(edited)"));
   assert.ok(html.includes("Friday, January 1, 2021") && html.includes("Saturday, January 2, 2021"));
   assert.match(html, /The start of the conversation was not reached/);
-  assert.match(html, /1 group\(s\) of blocked or ignored messages would not open/);
+  assert.match(html, /1 group of blocked or ignored messages would not open/);
+  assert.match(html, /1 attachment could not be saved\./);
+  // a count of one takes "was", more take "were" (TASK-64)
+  const singles = exp();
+  singles.forwards_without_snapshot = 1;
+  singles.messages[0].from_dom = true;
+  const singlesHtml = render(singles, [], { timeZone: "UTC" });
+  assert.match(singlesHtml, /1 message was saved from the page's text only/);
+  assert.match(singlesHtml, /1 forwarded message was saved without what was forwarded/);
+  singles.forwards_without_snapshot = 2;
+  singles.messages[1].from_dom = true;
+  const pluralsHtml = render(singles, [], { timeZone: "UTC" });
+  assert.match(pluralsHtml, /2 messages were saved from the page's text only/);
+  assert.match(pluralsHtml, /2 forwarded messages were saved without what was forwarded/);
   // only web addresses are links; a wiki address keeps its closing parenthesis
   const odd = exp();
   odd.messages[0].text = "see https://en.wikipedia.org/wiki/Foo_(bar), ok";
@@ -621,7 +634,7 @@ test("ordered list start numbers, backslash escapes, backtick-bounded URLs, sing
   notesExp.hidden_groups = { not_opened: "<b>1</b>" };
   notesExp.forwards_without_snapshot = "<script>2</script>";
   const notesHtml = render(notesExp, [], { timeZone: "UTC" });
-  assert.ok(notesHtml.includes("&lt;b&gt;1&lt;/b&gt; group(s)") && !notesHtml.includes("<b>1</b>"));
+  assert.ok(notesHtml.includes("&lt;b&gt;1&lt;/b&gt; groups") && !notesHtml.includes("<b>1</b>"));
   assert.ok(notesHtml.includes("&lt;script&gt;2&lt;/script&gt; forwarded") && !notesHtml.includes("<script>2</script>"));
 });
 

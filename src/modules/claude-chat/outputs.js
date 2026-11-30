@@ -9,6 +9,7 @@
 // a failure sets entry.error and keeps whatever files already arrived, so partial
 // files and the error coexist in the same entry.
 import { assignedJson } from "../../lib/paste.js";
+import { plural, were } from "../../lib/plural.js";
 
 // The paste payload in any shape Deck's generator gives her: the whole generated file
 // (the `window.CLAUDE_OUTPUT_CHATS = [...];` line, then the console outputs script),
@@ -191,10 +192,10 @@ export function doneLine({ chats, fileCount, results, filename }) {
   const failedChats = results.filter((r) => r.error).length;
   const mismatched = results.reduce((n, r) => n + r.files.filter((f) => f.size_mismatch != null).length, 0);
   const noPath = results.reduce((n, r) => n + (r.no_path || 0), 0);
-  const text = `Done: ${chats} chats, ${fileCount} files saved to ${filename}.`
-    + (failedChats ? ` ${failedChats} chat(s) failed — their entries carry an "error".` : "")
-    + (mismatched ? ` ${mismatched} file(s) arrived at a different size than listed — they carry "size_mismatch".` : "")
-    + (noPath ? ` ${noPath} listed file(s) had no path and were skipped — counted in "no_path".` : "");
+  const text = `Done: ${plural(chats, "chat")}, ${plural(fileCount, "file")} saved to ${filename}.`
+    + (failedChats ? ` ${plural(failedChats, "chat")} failed — ${failedChats === 1 ? "its entry carries" : "their entries carry"} an "error".` : "")
+    + (mismatched ? ` ${plural(mismatched, "file")} arrived at a different size than listed — ${mismatched === 1 ? "it carries" : "they carry"} "size_mismatch".` : "")
+    + (noPath ? ` ${plural(noPath, "listed file")} had no path and ${were(noPath)} skipped — counted in "no_path".` : "");
   return { text, warn: Boolean(failedChats || mismatched || noPath) };
 }
 

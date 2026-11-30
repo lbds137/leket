@@ -178,7 +178,7 @@ test("CLI: two export folders, routed by --folders, the rest --unlisted", () => 
   assert.deepEqual(readdirSync(join(out, "unsorted")).sort(), ["2024-03-05 Plans - ideas.md", "2024-03-06 Same.md", "undated untitled.md"]);
   assert.equal(readFileSync(join(out, "unsorted", "2024-03-05 Plans - ideas.md"), "utf8"), golden);
   assert.equal(r.stdout.trim().split("\n").length, 5);
-  assert.match(r.stderr, /5 conversations, 13 messages, from 2 export\(s\); times in UTC\. Not shown \(no text\): code 1\./);
+  assert.match(r.stderr, /5 conversations, 13 messages, from 2 exports; times in UTC\. Not shown \(no text\): code 1\./);
 });
 
 test("CLI: a conversations.json given directly finds its names file beside it", () => {

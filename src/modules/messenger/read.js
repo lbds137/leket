@@ -318,9 +318,10 @@
     return { texts, quotes };
   }
   // "1 photo", "3 photos": a numeric count with its noun in the right number (TASK-63).
-  // The plural is the noun plus "s"; pass `many` for any other ("child", "children").
+  // The plural is the noun plus "s"; pass `many` for any other ("child", "children"). A
+  // page script can't import, so this copies src/lib/plural.js (a test pins the two alike).
   function plural(n, one, many = `${one}s`) {
-    return `${n} ${n === 1 ? one : many}`;
+    return `${n} ${Number(n) === 1 ? one : many}`;
   }
   // "7 texts and 1 quoted message", "" for none; `verb` adds "was"/"were" for the total.
   // null reads as no counts, like undefined.

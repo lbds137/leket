@@ -324,7 +324,7 @@ function matchesSelector(el, sel) {
 }
 
 const isE2ee = ["e2ee-cipher", "e2ee-cipher-noack", "e2ee-cipher-admin-timed", "e2ee-cipher-admin-hostless", "e2ee-cipher-group"].includes(scenario);
-const TOTAL_ROWS = scenario === "short" ? 5 : scenario === "pin" ? 0 : 60;
+const TOTAL_ROWS = scenario === "short" ? 5 : scenario === "one" ? 1 : scenario === "pin" ? 0 : 60;
 const rowSpecs = [];
 
 for (let i = 0; i < TOTAL_ROWS; i++) {

@@ -108,7 +108,7 @@ test("cli: a loose log has no 'from' folder in Source and singularizes 1 log on 
   writeFileSync(loose, `${head()}stray<br/>\n${recv("23:58", "pixel42", "hi")}`);
   const r = leket(["convert", "aim", loose, "--out", out]);
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stderr, /^leket: 1 log, 1 messages \(0 auto-responses\); times as logged\.\n/);
+  assert.match(r.stderr, /^leket: 1 log, 1 message \(0 auto-responses\); times as logged\.\n/);
   assert.match(r.stderr, /leket: 1 log has text before its first message, not shown\./);
   const md = readFileSync(join(out, "aim-pixel42.md"), "utf8");
   assert.match(md, /^Source: 1 AIM chat log saved as HTML\.$/m);
@@ -116,7 +116,7 @@ test("cli: a loose log has no 'from' folder in Source and singularizes 1 log on 
 
 test("dates before 1970 parse and render; years under 1000 throw; equal start times keep input order; unsafe contact names are escaped and sanitised", () => {
   const pre70 = one(head("Sunday, July 20, 1969 at 20:17:40") + recv("20:17", "pixel42", "landed"));
-  assert.match(pre70, /1 messages, 1969-07-20 to 1969-07-20\./);
+  assert.match(pre70, /1 message, 1969-07-20 to 1969-07-20\./);
   assert.match(pre70, /## 1969-07-20 \(Sun\)\n\n> -# pixel42 — Jul 20 1969 8:17 PM\n> landed\n>/);
   assert.throws(() => parse(head("Sunday, July 20, 0999 at 20:17:40") + recv("20:17", "pixel42", "old")),
     /can't read the heading's date "July 20, 0999 at 20:17:40"/);

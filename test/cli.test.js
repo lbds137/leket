@@ -152,7 +152,7 @@ test("extractFromInfo assembles v1 with the CLI's metadata and notes", async () 
   });
   assert.deepEqual([us.extract.metadata.transcript_language, us.extract.metadata.transcript_kind], ["en-US", "manual"]);
   assert.match(m.transcript_note, /429/);
-  assert.equal(m.comments_note, "1 replies whose thread wasn't fetched were left out.");
+  assert.equal(m.comments_note, "1 reply whose thread wasn't fetched was left out.");
   assert.equal(extract.comments.length, 1);
 });
 
@@ -187,7 +187,7 @@ test("leket youtube saves the json and md and exits 0 when the video has no capt
     assert.deepEqual(x.comments.map((c) => [c.author, c.replies.length]), [["@gamma", 0], ["@alpha", 1]]);
     assert.match(x.metadata.transcript_note, /no captions in "en"/);
     assert.match(readFileSync(join(out, `${STEM}.md`), "utf8"), /Comments captured:\*\* 2 top-level \+ 1 replies/);
-    assert.match(r.stderr, /0 transcript segments, 2 comments \+ 1 replies \(YouTube reports ~5\)/);
+    assert.match(r.stderr, /0 transcript segments, 2 comments \+ 1 reply \(YouTube reports ~5\)/);
     // yt-dlp's stdout progress is shown on stderr; stdout holds only the saved paths
     assert.match(r.stderr, /\[youtube\] Downloading ~5 comments/);
     assert.doesNotMatch(r.stdout, /Downloading/);

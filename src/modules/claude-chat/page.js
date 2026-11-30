@@ -7,6 +7,7 @@
 import { match } from "../registry.js";
 import { parseChats, collectChats, readOrgPath, absolutizeOrgPath, outputsName, doneLine } from "./outputs.js";
 import { trackDownload } from "../../lib/download.js";
+import { plural } from "../../lib/plural.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -77,10 +78,10 @@ $("outputs-run").addEventListener("click", (e) => busy(e.target, async () => {
     // tab, where the script ran; these fetches go out from THIS page
     const org = absolutizeOrgPath(tab.url, orgPath);
     progress(0, chats.length);
-    say(`Reading ${chats.length} chat(s)… keep this tab open.`);
+    say(`Reading ${plural(chats.length, "chat")}… keep this tab open.`);
     const done = await collectChats(chats, {
       orgPath: org,
-      onProgress: (d, t, n) => { progress(d, t); say(`Chat ${d} of ${t} — ${n} files so far… keep this tab open.`); },
+      onProgress: (d, t, n) => { progress(d, t); say(`Chat ${d} of ${t} — ${plural(n, "file")} so far… keep this tab open.`); },
     });
     say("Saving…");
     const blobUrl = URL.createObjectURL(new Blob([JSON.stringify(done.results)], { type: "application/json" }));

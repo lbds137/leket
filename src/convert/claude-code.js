@@ -36,7 +36,7 @@
 // returns.
 import { codeSpan, oneLineText } from "../lib/html-md.js";
 import { shown } from "../lib/shown.js";
-import { NOT_A_FOLDER, PYSPACE, badFolder, pyStrip, safeTitle } from "./common.js";
+import { NOT_A_FOLDER, PYSPACE, badFolder, pyStrip, safeTitle, word } from "./common.js";
 
 const REMINDER = new RegExp(`<system-reminder>[^]*?</system-reminder>[${PYSPACE}]*`, "g");
 // a word, for --redact: letters, digits, underscores and the combining marks on them (so a
@@ -181,7 +181,7 @@ export function render(session, { user = "User", assistant = "Claude", timeZone 
   const lines = [
     `# ${oneLineText(titleOf(session))}`,
     "",
-    `Claude Code ${ids.length > 1 ? "sessions" : "session"} ${ids.map((i) => codeSpan(i) || "(no id)").join(", ")}, ${span}; ${ts.length} messages. Source: ${sources.map((x) => codeSpan(x) || "(unnamed)").join(", ")}.`,
+    `Claude Code ${ids.length > 1 ? "sessions" : "session"} ${ids.map((i) => codeSpan(i) || "(no id)").join(", ")}, ${span}; ${word(ts.length, "message")}. Source: ${sources.map((x) => codeSpan(x) || "(unnamed)").join(", ")}.`,
     "",
   ];
   for (const t of ts) lines.push(`## ${oneLineText(t.role === "user" ? user : assistant)} · ${minute(t.at, timeZone) || "undated"}`, "", t.text, "");

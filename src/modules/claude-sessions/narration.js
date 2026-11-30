@@ -8,6 +8,8 @@
 //
 // `resumeLine(state)` — the console's paste-ready line for the resume box, from a
 // `{ savedIds, partStart }` record.
+import { plural } from "../../lib/plural.js";
+
 export function resumeLine(state) {
   return `window.CLAUDE_EXPORT_SKIP = ${JSON.stringify(state.savedIds)}; window.CLAUDE_EXPORT_PART_START = ${state.partStart};`;
 }
@@ -48,7 +50,7 @@ export function stopMessage(kind, name, err) {
 // failed, warn with the failed count), the marker that failed to save, and the marker
 // still saving (a late end may later better this line — see lateNote).
 export function finalLine({ markerFailed, markerPending, failedCount, totals, run }) {
-  const done = `Done: ${totals.sessions} sessions, ${totals.events} events, ${totals.parts} part file(s), ${totals.mb} MB.`;
+  const done = `Done: ${plural(totals.sessions, "session")}, ${plural(totals.events, "event")}, ${plural(totals.parts, "part file")}, ${totals.mb} MB.`;
   if (markerFailed) {
     return {
       text: `${done} But the done marker (claude-sessions-${run}-done.json) didn't finish saving — bin/claude-sessions-weekly waits for it; see Chrome's downloads. The parts are on disk.`,

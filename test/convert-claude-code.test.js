@@ -251,7 +251,7 @@ test("CLI: a folder's top-level transcripts become one file each; the summary na
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(readdirSync(out), ["2024-03-05 Hello there.md"]);
   assert.match(readFileSync(join(out, "2024-03-05 Hello there.md"), "utf8"), /^# Hello there\n\nClaude Code session `sess-0001-aaaa`, 2024-03-05 09:00 to 2024-03-05 09:01; 2 messages\./);
-  assert.match(r.stderr, /1 sessions, 2 messages; times in America\/New_York\./);
+  assert.match(r.stderr, /1 session, 2 messages; times in America\/New_York\./);
   assert.match(r.stderr, /no prompt typed by a person.*: 1\./);
   assert.match(r.stderr, /Lines that aren't JSON.*: 1\./);
   const j = leket(["convert", "claude-code", join(src, "sess-0001-aaaa.jsonl"), "--out", out, "--json"]);
@@ -262,7 +262,7 @@ test("CLI: a folder's top-level transcripts become one file each; the summary na
   const twice = leket(["convert", "claude-code", join(src, "sess-0001-aaaa.jsonl"), src, join(d, "link.jsonl"), "--out", join(d, "twice")]);
   assert.equal(twice.status, 0, twice.stderr);
   assert.deepEqual(readdirSync(join(d, "twice")), ["2024-03-05 Hello there.md"]);
-  assert.match(twice.stderr, /1 sessions, 2 messages/);
+  assert.match(twice.stderr, /1 session, 2 messages/);
 });
 
 test("reader: lines end at \\n only, a CRLF's \\r goes, and the file name is the id when no record has one", async () => {

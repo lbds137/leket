@@ -74,4 +74,5 @@ export function span(times) {
   return [lo, hi];
 }
 
-export const word = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+// The converters' name for src/lib/plural.js's plural ("1 message", "2 messages").
+export { plural as word, were } from "../lib/plural.js";

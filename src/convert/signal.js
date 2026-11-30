@@ -46,7 +46,7 @@
 // Pure: no file access. bin/leket.js reads the files and writes what plan() returns.
 import { clock } from "../modules/discord/convert.js";
 import { codeSpan, escapeHeading } from "../lib/html-md.js";
-import { PYSPACE, escapeTag, safeTitle, span } from "./common.js";
+import { PYSPACE, escapeTag, safeTitle, span, word } from "./common.js";
 
 const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 // the date as the export writes it (strftime "%b %d, %Y %H:%M:%S" in the exporter's locale:
@@ -116,7 +116,7 @@ export function render({ entries, messages, events }, { source, title, names = {
   const [first, last] = span(dated.map((e) => e.ms));
   const L = [`# ${escapeHeading(title)}`, "",
     `Source: ${codeSpan(source) || "(unnamed)"}, a conversation exported as text by signalbackup-tools.`,
-    `${messages} messages, ${local(first).date} to ${local(last).date}. `
+    `${word(messages, "message")}, ${local(first).date} to ${local(last).date}. `
     + `Times are as exported${zone}. Reactions appear in parentheses after the message they were added to; `
     + "files as [sent file …] (the files are not exported)."
     + (events ? ` ${events} of Signal's own events (calls, safety number changes, members joining or leaving) appear from "Signal".` : ""), ""];

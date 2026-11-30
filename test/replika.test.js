@@ -1273,8 +1273,8 @@ test("problems lists each partial reason and counts the not-captured media by re
   };
   assert.deepEqual(problems(data), [
     `Diary: ${DIARY_PARTIAL}`,
-    `2 item(s) not saved: ${MEDIA_FETCH_FAILED}`,
-    `1 item(s) not saved: ${MEDIA_LINK_UNUSABLE}`,
+    `2 items not saved: ${MEDIA_FETCH_FAILED}`,
+    `1 item not saved: ${MEDIA_LINK_UNUSABLE}`,
   ]);
   assert.deepEqual(problems({ status: {}, messages: [] }), []);
 });
@@ -1282,7 +1282,7 @@ test("problems lists each partial reason and counts the not-captured media by re
 test("endLine says what was saved and appends (partial: …) with the warn flag when a status isn't complete", () => {
   const clean = { counts: { messages: 4, diary: 2, memories: 3, media: 1 }, status: { chat: "complete", diary: "complete", memories: "complete", media: "complete" } };
   assert.deepEqual(endLine({ filename: "replika-x.zip", data: clean }),
-    { text: "Saved replika-x.zip: 4 messages, 2 diary entries, 3 memories, 1 pictures and voice clips", warn: false });
+    { text: "Saved replika-x.zip: 4 messages, 2 diary entries, 3 memories, 1 picture or voice clip", warn: false });
   const partial = { ...clean, status: { ...clean.status, memories: MEMORY_V15_PARTIAL, media: MEDIA_FETCH_FAILED } };
   const end = endLine({ filename: "replika-x.zip", data: partial });
   assert.equal(end.warn, true);
@@ -1295,10 +1295,10 @@ test("endLine counts the not-captured media: a warn, inside the partial parenthe
   const ok = { counts: { messages: 4, diary: 0, memories: 0, media: 1 }, status: { chat: "complete", diary: "complete", memories: "complete", media: "complete" } };
   const alone = endLine({ filename: "x.zip", data: { ...ok, messages: [{ id: "a", not_captured: MEDIA_FETCH_FAILED }, { id: "b" }] } });
   assert.equal(alone.warn, true);
-  assert.ok(alone.text.endsWith("1 pictures and voice clips (1 item(s) not saved)"), alone.text);
+  assert.ok(alone.text.endsWith("1 picture or voice clip (1 item not saved)"), alone.text);
   const both = endLine({ filename: "x.zip", data: { ...ok, status: { ...ok.status, diary: DIARY_PARTIAL }, messages: [{ id: "a", not_captured: "r" }, { id: "b", not_captured: "r" }] } });
   assert.equal(both.warn, true);
-  assert.ok(both.text.endsWith(`(partial: ${DIARY_PARTIAL}; 2 item(s) not saved)`), both.text);
+  assert.ok(both.text.endsWith(`(partial: ${DIARY_PARTIAL}; 2 items not saved)`), both.text);
   assert.equal(endLine({ filename: "x.zip", data: { ...ok, messages: [{ id: "b" }] } }).warn, false);
 });
 
@@ -1699,8 +1699,8 @@ test("(d) a diary picture whose sign call fails gets a fixed not_captured, shown
   assert.equal(data.counts.media, 0);
   assert.ok(!JSON.stringify(data).includes(AUTH.authToken));
   assert.ok(render(data).includes("picture not saved: Replika answered HTTP 404"));
-  assert.ok(problems(data).some((l) => l.startsWith("1 item(s) not saved: Replika answered HTTP 404")), JSON.stringify(problems(data)));
-  assert.ok(endLine({ filename: "x.zip", data }).text.includes("2 item(s) not saved"));
+  assert.ok(problems(data).some((l) => l.startsWith("1 item not saved: Replika answered HTTP 404")), JSON.stringify(problems(data)));
+  assert.ok(endLine({ filename: "x.zip", data }).text.includes("2 items not saved"));
 });
 
 test("a chat that stops early keeps its messages, names the reason, and the rest still saves", async () => {

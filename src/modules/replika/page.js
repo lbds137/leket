@@ -9,6 +9,7 @@ import { match } from "../registry.js";
 import { readReplikaAuth } from "./api.js";
 import { runSave, endLine, problems, downloadParts, downloadProblem } from "./save.js";
 import { trackDownload } from "../../lib/download.js";
+import { plural } from "../../lib/plural.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -42,7 +43,7 @@ const busy = async (button, run) => {
 
 // what each step says while it runs; the counts ride the progress callback
 const STEP_TEXT = {
-  chat: (p) => `Reading the chat history… ${p.count} message(s) so far — keep this tab open.`,
+  chat: (p) => `Reading the chat history… ${plural(p.count, "message")} so far — keep this tab open.`,
   diary: () => "Reading the diary…",
   memories: () => "Reading the memories…",
   media: (p) => (p.total ? `Fetching pictures and voice clips… ${p.count} of ${p.total}…` : "Fetching pictures and voice clips…"),

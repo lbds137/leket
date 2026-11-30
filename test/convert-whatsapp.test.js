@@ -164,7 +164,7 @@ test("review lows: an escaped < stays as it is; a label's < is escaped; no sourc
 
 test("the range counts messages only; month 0 is refused; senders named like Object's properties are counted", () => {
   const md = one("1.1.2020, 10:00 - Encrypted\n1.2.2025, 10:00 - Pat: hi\n1.3.2026, 10:00 - Pat left\n");
-  assert.match(md, /^1 messages, 2025-02-01 to 2025-02-01\./m);
+  assert.match(md, /^1 message, 2025-02-01 to 2025-02-01\./m);
   assert.throws(() => parse("1.0.2025, 10:00 - Pat: x\n"), /line 1: can't read the date/);
   const { stats } = plan([{ file: "a.txt", text: "1.2.2025, 10:00 - __proto__: a\n1.2.2025, 10:01 - constructor: b\n1.2.2025, 10:02 - constructor: c\n" }]);
   assert.deepEqual({ ...stats.senders }, { ["__proto__"]: 1, constructor: 2 });

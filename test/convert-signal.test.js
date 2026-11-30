@@ -37,7 +37,7 @@ test("the fixture renders as sam.md", () => {
 test("a Signal event is its own entry, also when it comes first; lines before any header are passed over", () => {
   const md = one("stray line\n[Jan 02, 2025 10:00:00] *** Missed voice call\n[Jan 02, 2025 10:01:00] <Pat Lee> hi\n");
   assert.equal(body(md), "## 2025-01-02 (Thu)\n\n> -# Signal — Jan 2 2025 10:00 AM\n> [Missed voice call]\n>\n> -# Pat — Jan 2 2025 10:01 AM\n> hi\n>\n");
-  assert.match(md, /^1 messages, 2025-01-02 to 2025-01-02\. .* 1 of Signal's own events/m);
+  assert.match(md, /^1 message, 2025-01-02 to 2025-01-02\. .* 1 of Signal's own events/m);
 });
 
 test("lines end at \\r\\n, \\r or \\n only: a line separator stays inside the text", () => {
@@ -118,7 +118,7 @@ test("cli: a folder and a file in it (by a link too) are read once; writes signa
   const r = leket(["convert", "signal", src, join(src, "Sam Rivera (_id3).txt"), join(src, "link.txt"), "--out", out, "--name", "Alex Morgan=Alex"]);
   assert.equal(r.status, 0, r.stderr);
   assert.deepEqual(readdirSync(out), ["signal-Sam Rivera.md"]);
-  assert.match(r.stderr, /1 conversations, 9 messages, 2 Signal events; times as exported\./);
+  assert.match(r.stderr, /1 conversation, 9 messages, 2 Signal events; times as exported\./);
   assert.match(readFileSync(join(out, "signal-Sam Rivera.md"), "utf8"), /^> -# Alex — Mar 4 2024 9:15 AM$/m);
 });
 
@@ -188,7 +188,7 @@ test("cli: a folder's .TXT exports are read too", () => {
 
 test("#208 lows: the range counts messages only (events when there is none); a typed &lt; stays as typed", () => {
   const md = one("[Jan 01, 2025 09:00:00] *** Missed voice call\n[Jan 02, 2025 10:00:00] <Pat> &lt;3 &amp; \\\\<b>x\n[Jan 03, 2025 11:00:00] *** Missed voice call\n");
-  assert.match(md, /^1 messages, 2025-01-02 to 2025-01-02\./m);
+  assert.match(md, /^1 message, 2025-01-02 to 2025-01-02\./m);
   assert.match(md, /^> \\&lt;3 \\&amp; \\\\\\<b>x$/m);
   assert.match(one("[Jan 01, 2025 09:00:00] *** Missed voice call\n[Jan 03, 2025 11:00:00] *** Missed voice call\n"), /^0 messages, 2025-01-01 to 2025-01-03\./m);
 });
