@@ -3,10 +3,10 @@ id: TASK-72
 title: >-
   Panels: not-allowed cursor on greyed buttons; slide into a corner instead of
   jumping
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-11-30T18:42:00Z'
-updated_date: '2026-11-30T19:17:00Z'
+updated_date: '2026-11-30T21:40:00Z'
 labels: []
 dependencies: []
 priority: medium
@@ -22,5 +22,5 @@ Lila 11-30, during the TASK-59 panel check (which looks good so far): (1) a grey
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Also (Lila 11-30 screenshot): the counts line wraps to a second row as more messages load, so the panel grows and its buttons shift down under the pointer. Reserve the line's height (min-height for two lines) or keep it one line.
+2026-11-30: 0.20.18. Greyed panel buttons show cursor not-allowed beside the dim (Discord Save; Messenger Start/Stop/Save). A move (click, arrow key, drag let go or called off) slides 200 ms ease-out from where the panel was drawn (Web Animations, FLIP), leaving YouTube's fade transition alone; the first placement and a stored corner land without sliding; reduced motion jumps. Rode along: TASK-79, TASK-11's README note, #281's lows (README pre-2015 and mid-climb wording; tests for a range-invalid date, the input listener, exact load count; dayOf replaces the doubled DAY test).
 <!-- SECTION:NOTES:END -->

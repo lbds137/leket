@@ -3,10 +3,10 @@ id: TASK-32
 title: >-
   Epic: Leket as the one tool for pulling and converting data (retire one-off
   scripts)
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-11-25T19:44:00Z'
-updated_date: '2026-11-30T18:30:00Z'
+updated_date: '2026-11-30T21:24:00Z'
 labels:
   - epic
 dependencies: []
@@ -41,11 +41,5 @@ Constraints:
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Replika is IN via TASK-33 (owner's direct ask, 2026-11-25); the inventory doesn't need to rule on it.
-
-Lila ruled 2026-11-26: 'Wider: historical too' (recommended set plus rows K and L); children TASK-32.1-32.12 filed; deferred: O (claude.ai export converter, trigger: Lila wants that archive readable) and D's site module (trigger: console script breaks or she wants it in the toolbar).
-
-Owners of G, I and J told 2026-11-26 to retire them (Deck's TASK-395 carries it; its proof is the 11-29 claude.ai export run through Leket's Export page).
-
-2026-11-30: row R (the archive session's Discord console mirror) ruled IN by Lila: retire into Leket's existing Discord zip; the archive session redacts on ingest and trashes the raw zip. Leket's path already ships, so the archive session was told the same day (SendMessage); the redaction code stays in the archive repo. When the archive session confirms the retirement, the collector.js mirroring rule (CLAUDE.md, role Charter) ends.
+2026-11-30: closed; all three acceptance criteria met. Remaining open child TASK-32.16 (low) stands alone. Deferrals moved to their own tasks: row O -> TASK-80, row D's site module -> TASK-81. Row R's retirement (archive session confirming) still ends the collector.js mirroring rule; that rule's text in CLAUDE.md/Charter is the reminder.
 <!-- SECTION:NOTES:END -->

@@ -6,9 +6,10 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-11-30T19:03:00Z'
+updated_date: '2026-11-30T21:21:00Z'
 labels: []
 dependencies: []
-priority: low
+priority: medium
 ordinal: 91000
 ---
 
@@ -17,3 +18,9 @@ ordinal: 91000
 <!-- SECTION:DESCRIPTION:BEGIN -->
 Lila 11-30: her friend uses only the savers, so these are for Lila. Fable's ideas: Export 'Resume this run' button (page.js:132 already builds the line); Rename/Delete as a searchable list from listing.js:21 (inline title edit; delete keeps prefix-scoped selection, no global select-all, typed count, re-list at delete time, first-delete read-back); chat-outputs prefill from the open chat URL. Keep the paste boxes. The 'known' map stays pasted (an extension-remembered one could skip unarchived sessions before a delete). After TASK-71.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Lila 11-30 16:2x (after the TASK-71 live rerun: 'the UX could be a lot better'): Medium, runs right after TASK-72 (order 72 > 76 > 75 > 73). Fold in same-area sessions items where they fit (TASK-77, TASK-21).
+<!-- SECTION:NOTES:END -->
