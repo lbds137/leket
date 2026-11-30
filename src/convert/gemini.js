@@ -193,7 +193,7 @@ export function fileNames(names) {
   return m;
 }
 
-// a line break in a one-line field (a title, an attachment's name or link) would end the
+// a line break in a one-line field (a title, an attachment's or Gem's name) would end the
 // line it sits on: any run of \r and \n reads as one space
 const oneLine = (s) => s.replace(/[\r\n]+/g, " ");
 
@@ -210,7 +210,8 @@ function fileLines(e, files) {
     let text = oneLine(str(s?.name).trim());
     const url = str(s?.url);
     if (str(s?.name).includes("\n")) continue; // a Canvas document: written to canvases/
-    if (/^https?:/.test(url)) text += ` <${oneLine(url)}>`;
+    // a link holds no space (one ends a <…> autolink), so a line break in it is dropped
+    if (/^https?:/.test(url)) text += ` <${url.replace(/[\r\n]+/g, "")}>`;
     else if (url) { named.add(url); text += ` (saved as ${shownName(url)})`; }
     lines.push(`> ${text}`);
   }
@@ -235,8 +236,9 @@ const turnLine = (user, assistant) => new RegExp(`^ {0,3}### (?:${reText(user)}|
 // character, at least as long, with only spaces or tabs after it; a ``` whose info string
 // holds a ` opens nothing. Line endings are read as Python reads a text file (\r\n, \r and
 // \n each end a line) and written as \n, so a CRLF fence is seen; with oneLine on the
-// one-line fields, the file comes out with one kind of line ending. Nothing else ends a line: the fence regex's s flag lets .
-// take U+2028 and U+2029, which a JS . otherwise stops at but CommonMark reads as text.
+// one-line fields, the file comes out with one kind of line ending. Nothing else ends a
+// line: the fence regex's s flag lets . take U+2028 and U+2029, which a JS . otherwise
+// stops at but CommonMark reads as text.
 export function escapeTurns(text, turnLike) {
   const lines = text.split(/\r\n?|\n/);
   let fence = null, openedAt = -1;
