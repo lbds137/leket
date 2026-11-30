@@ -403,7 +403,16 @@ test("normalize: ciphertext text takes the rendered text, else null; quotes pref
   assert.deepEqual(quote({ replyMessageText: C, replySnippet: C }), { text: null });
   assert.deepEqual(quote({ replySnippet: C }), { text: null });
   assert.deepEqual(quote({ replyMessageText: C, replySnippet: "" }), { text: null }, "an empty plain field beside ciphertext reads nothing");
-  assert.equal(R.unreadCountText({ text_not_read: [{}, {}] }), ', 2 text(s) still encrypted (marked "could not be read")');
+  // texts and quotes are counted apart (TASK-50); an entry with no part is a text
+  assert.equal(R.unreadCountText({ text_not_read: [{}, {}] }), ', 2 texts still encrypted (marked "could not be read")');
+  assert.equal(R.unreadCountText({ text_not_read: [{ part: "text" }, { part: "reply" }, { part: "text" }] }),
+    ', 2 texts and 1 quoted message still encrypted (marked "could not be read")');
+  assert.equal(R.unreadCountText({ text_not_read: [{ part: "reply" }, { part: "reply" }] }), ', 2 quoted messages still encrypted (marked "could not be read")');
+  assert.deepEqual({ ...R.unreadParts([{ part: "reply" }, { part: "text" }, null]) }, { texts: 2, quotes: 1 });
+  assert.equal(R.unreadPhrase({ texts: 1, quotes: 0 }, true), "1 text was");
+  assert.equal(R.unreadPhrase({ texts: 0, quotes: 1 }, true), "1 quoted message was");
+  assert.equal(R.unreadPhrase({ texts: 1, quotes: 1 }, true), "1 text and 1 quoted message were");
+  assert.equal(R.unreadPhrase({ texts: 0, quotes: 0 }, true), "");
   assert.equal(R.unreadCountText({ text_not_read: [] }), "");
   assert.equal(R.unreadCountText({}), "", "an older save without the list");
   assert.deepEqual(quote({ replyMessageText: "", replySnippet: "quoted" }), { text: "quoted" }, "an empty field loses to a plain one");

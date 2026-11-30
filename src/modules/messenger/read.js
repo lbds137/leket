@@ -303,13 +303,30 @@
     return `${out.join("\n\n")}\n`;
   }
 
-  // The export page's count of texts saved as "could not be read" (an older save has no list).
-  function unreadCountText(exp) {
-    const n = exp && Array.isArray(exp.text_not_read) ? exp.text_not_read.length : 0;
-    return n ? `, ${n} text(s) still encrypted (marked "could not be read")` : "";
+  // What stayed encrypted, by part: a message's own text, or the quote of the message it
+  // replies to (TASK-50). An entry with no part (none were written so) counts as a text.
+  function unreadParts(list) {
+    let texts = 0;
+    let quotes = 0;
+    for (const x of Array.isArray(list) ? list : []) x && x.part === "reply" ? quotes++ : texts++;
+    return { texts, quotes };
+  }
+  // "7 texts and 1 quoted message", "" for none; `verb` adds "was"/"were" for the total
+  function unreadPhrase({ texts, quotes }, verb = false) {
+    const parts = [];
+    if (texts) parts.push(`${texts} ${texts === 1 ? "text" : "texts"}`);
+    if (quotes) parts.push(`${quotes} ${quotes === 1 ? "quoted message" : "quoted messages"}`);
+    if (!parts.length) return "";
+    return verb ? `${parts.join(" and ")} ${texts + quotes === 1 ? "was" : "were"}` : parts.join(" and ");
   }
 
-  const api = { i64, toIso, contentKinds, isCipherText, unreadCountText, normalize, renderMarkdown, safePart, mediaName, validMediaName, validSaveName };
+  // The export page's count of texts saved as "could not be read" (an older save has no list).
+  function unreadCountText(exp) {
+    const phrase = unreadPhrase(unreadParts(exp && exp.text_not_read));
+    return phrase ? `, ${phrase} still encrypted (marked "could not be read")` : "";
+  }
+
+  const api = { i64, toIso, contentKinds, isCipherText, unreadParts, unreadPhrase, unreadCountText, normalize, renderMarkdown, safePart, mediaName, validMediaName, validSaveName };
   globalThis.LeketMessengerRead = api;
   if (typeof module === "object" && module) module.exports = api;
 })();

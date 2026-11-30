@@ -724,14 +724,15 @@ test("36. e2ee ciphertext: texts and quotes come from the row's text component, 
     [["msg-008", "text"], ["msg-015", "reply"], ["msg-025", "text"], ["msg-027", "text"], ["msg-037", "text"], ["msg-039", "text"],
       ["msg-053", "text"], ["msg-055", "text"]],
   );
-  assert.match(page.statusAfterSweep, / 8 texts were still encrypted and saved as "could not be read"\.$/);
-  assert.match(page.statusAfterSave, / 8 texts were still encrypted/);
+  // 7 texts and msg-015's quote, counted apart (TASK-50), in the sweep's count and the save's
+  assert.match(page.statusAfterSweep, / 7 texts and 1 quoted message were still encrypted and saved as "could not be read"\.$/);
+  assert.match(page.statusAfterSave, / 7 texts and 1 quoted message were still encrypted/);
 });
 
 test("36b. the fallback download's status counts the texts that stayed encrypted", async () => {
   const page = await runPage("e2ee-cipher-noack");
   assert.equal(page.downloaded, true);
-  assert.match(page.statusAfterSave, /^The extension didn't answer .* 8 texts were still encrypted and saved as "could not be read"\.$/);
+  assert.match(page.statusAfterSave, /^The extension didn't answer .* 7 texts and 1 quoted message were still encrypted and saved as "could not be read"\.$/);
 });
 
 test("36c. an admin notice with a sender id of its own does not make a 1:1 a group, by either of its marks (TASK-60)", async () => {
