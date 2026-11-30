@@ -9,8 +9,8 @@
 // globalThis.LeketPanelMove.attach(panel) itself once its panel exists. A collector never
 // calls this file, so a console copy of a collector runs without it.
 //
-// Three ways to move a panel: drag it by its header (the panel's first <div>, its
-// "Leket: …" line) or by the Move button, and it settles on the nearest corner; click
+// Three ways to move a panel: drag it by its header (its "Leket: …" line, where it has
+// one) or by the Move button, and it settles on the nearest corner; click
 // Move (or press Enter/Space on it) for the next corner clockwise; or, with Move focused,
 // press an arrow key for the corner that way.
 (() => {
@@ -104,8 +104,13 @@
     // ---- drag, by the header line or the Move button ----
     let drag = null;
     let suppressClick = false;
-    // the heading line; YouTube's panel has none (its one <div> is its live region of phase lines)
-    const header = [...panel.children].find((c) => c.tagName === "DIV" && !c.hasAttribute("role")) || null;
+    // the "Leket: …" heading line. A panel without one moves by Move alone: YouTube's (its
+    // one <div> is its live region of phase lines) and Messenger's not-a-conversation panel,
+    // whose instruction line must stay selectable rather than become a handle (TASK-65)
+    const header = [...panel.children].find((c) => c.tagName === "DIV" && !c.hasAttribute("role")
+      && /^Leket:/.test(c.textContent || "")) || null;
+    // the cursor shows "grabbing" on whichever handle the drag started from
+    const grabbed = (el, on) => { el.style.cursor = on ? "grabbing" : "grab"; };
     const start = (e) => {
       if (e.button !== 0 || drag) return;
       // a drag that ended without its click (a cancel) leaves no suppression behind
@@ -121,7 +126,7 @@
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       if (!drag.on && Math.hypot(dx, dy) < DRAG_PX) return;
       drag.on = true;
-      grip.style.cursor = "grabbing";
+      grabbed(drag.el, true);
       const w = panel.offsetWidth, h = panel.offsetHeight;
       const left = Math.min(Math.max(drag.left + dx, 0), Math.max(innerWidth - w, 0));
       const top = Math.min(Math.max(drag.top + dy, 0), Math.max(innerHeight - h, 0));
@@ -135,7 +140,7 @@
       const was = drag;
       drag = null;
       document.removeEventListener("keydown", cancelOnEscape, true);
-      grip.style.cursor = "grab";
+      grabbed(was.el, false);
       try { was.el.releasePointerCapture(e.pointerId); } catch { /* released already */ }
       if (!was.on) return;
       // the click that follows a drag on the Move button is the drag's, not a "next corner"
@@ -152,7 +157,7 @@
       document.removeEventListener("keydown", cancelOnEscape, true);
       e.preventDefault();
       e.stopPropagation();
-      grip.style.cursor = "grab";
+      grabbed(was.el, false);
       try { was.el.releasePointerCapture(was.id); } catch { /* released already */ }
       if (was.el === grip) suppressClick = true;
       settle(corner, false);
