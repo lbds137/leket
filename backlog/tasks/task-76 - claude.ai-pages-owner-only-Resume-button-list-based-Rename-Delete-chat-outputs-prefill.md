@@ -6,7 +6,7 @@ title: >-
 status: In Progress
 assignee: []
 created_date: '2026-11-30T19:03:00Z'
-updated_date: '2026-12-01T00:10:00Z'
+updated_date: '2026-12-01T00:15:00Z'
 labels: []
 dependencies: []
 priority: medium
@@ -25,4 +25,6 @@ Lila 11-30: her friend uses only the savers, so these are for Lila. Fable's idea
 Lila 11-30 16:2x (after the TASK-71 live rerun: 'the UX could be a lot better'): Medium, runs right after TASK-72 (order 72 > 76 > 75 > 73). Fold in same-area sessions items where they fit (TASK-77, TASK-21).
 
 11-30 19:30: slice 1 (Resume this run button, 0.20.21) up as PR #285. Next slices: list-based Rename/Delete, chat-outputs prefill, TASK-77 read-back.
+
+11-30 19:45: slice 1 merged in #285 (0.20.21, 8be6007). Bot low (user-visible, filed here): Resume this run reuses the CURRENT #known box, not the stopped run's; slice 2 either keeps the stopped run's parsed known or says so in the advice text.
 <!-- SECTION:NOTES:END -->
