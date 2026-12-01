@@ -6,7 +6,7 @@ title: >-
 status: In Progress
 assignee: []
 created_date: '2026-11-30T19:03:00Z'
-updated_date: '2026-12-01T00:49:24Z'
+updated_date: '2026-12-01T00:53:21Z'
 labels: []
 dependencies: []
 priority: medium
@@ -31,4 +31,6 @@ Lila 11-30 16:2x (after the TASK-71 live rerun: 'the UX could be a lot better'):
 11-30 19:50: #286 restored #known (0.20.22). Slice 2 (list-based Rename) started on branch worktree-task-76-rename-list.
 
 11-30 20:10: Lila ruled the Delete list prefix-only (no per-row checkboxes): the list is a live view of findHits; typed count + re-list at delete time unchanged.
+
+11-30 20:25: slice 2 merged in #287 (0.20.23, e3071c7). Review lows: two user-visible filed separately; three carried on the role file to ride slice 3.
 <!-- SECTION:NOTES:END -->
