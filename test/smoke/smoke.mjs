@@ -1067,6 +1067,28 @@ async function scenarios(cdp, downloads) {
       "Export to refuse the wrong known file", 10000).catch(soft((e) => e.message));
     check(/ISO timestamp/.test(refusedBad) && landed().filter((f) => f.startsWith("claude-sessions-")).length === 0,
       `sessions: Export refuses the wrong known file and saves nothing (it said: ${refusedBad})`);
+    // Oversized file (> 10 MiB): warns via knownFileError without overwriting #known, and
+    // Export refuses instead of silently falling through to a full export.
+    await evalIn(sp, `(() => {
+      document.getElementById("known-clear").click();
+      document.getElementById("export-status").textContent = "";
+      document.getElementById("export-status").hidden = true;
+      const dt = new DataTransfer();
+      dt.items.add(new File([new Uint8Array(10 * 1024 * 1024 + 1)], "claude-sessions-part01.jsonl", { type: "text/plain" }));
+      const inp = document.getElementById("known-file");
+      inp.files = dt.files;
+      inp.dispatchEvent(new Event("change"));
+      return true;
+    })()`);
+    const bigKnown = await waitFor(() => evalIn(sp, knownState).then((s) => s.cls === "warn" && s.t.includes("is too large") && s),
+      "the oversized file to warn", 10000).catch(soft((e) => ({ t: e.message })));
+    check(bigKnown.t.startsWith("claude-sessions-part01.jsonl is too large") && bigKnown.val === "" && !bigKnown.clearDisabled,
+      `sessions: loading an oversized file warns without dumping it into #known (it said: ${bigKnown.t})`);
+    await evalIn(sp, `document.getElementById("export-run").click(), true`);
+    const refusedBig = await waitFor(() => evalIn(sp, `(() => { const p = document.getElementById("export-status"); return !p.hidden && p.className === "warn" && p.textContent; })()`),
+      "Export to refuse after an oversized file error", 10000).catch(soft((e) => e.message));
+    check(refusedBig.includes("is too large") && landed().filter((f) => f.startsWith("claude-sessions-")).length === 0,
+      `sessions: Export refuses when knownFileError is set and saves nothing (it said: ${refusedBig})`);
     await evalIn(sp, `document.getElementById("known-clear").click(); document.getElementById("export-status").textContent = ""; document.getElementById("export-status").hidden = true; true`);
     const clearedKnown = await evalIn(sp, knownState);
     check(clearedKnown.val === "" && clearedKnown.clearDisabled && clearedKnown.cls === "advice" && clearedKnown.t.startsWith("Empty — Export will fetch every session"),
