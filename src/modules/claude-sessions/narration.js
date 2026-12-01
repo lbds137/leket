@@ -38,12 +38,12 @@ export function resumeSessions(state, ids) {
 // note can update the line without touching this message.
 export function stopMessage(kind, name, err) {
   if (kind === "error") {
-    return `Part ${name} didn't finish — ${(err && err.message) || String(err)}. Nothing more is fetched and no done marker is written. To resume, paste the resume line below into the resume box.`;
+    return `Part ${name} didn't finish — ${(err && err.message) || String(err)}. Nothing more is fetched and no done marker is written. To resume, press Resume this run below (it fills the resume box with the line and runs again).`;
   }
   if (kind === "refused") {
-    return `Part ${name} didn't finish — Chrome interrupted or refused the save. Nothing more is fetched and no done marker is written. To resume, paste the resume line below into the resume box.`;
+    return `Part ${name} didn't finish — Chrome interrupted or refused the save. Nothing more is fetched and no done marker is written. To resume, press Resume this run below (it fills the resume box with the line and runs again).`;
   }
-  return `Part ${name} got no word from Chrome in 15 minutes — the run stopped, so no done marker sits over an unsettled part. If this part lands late, it will say so here. To resume, paste the resume line below into the resume box.`;
+  return `Part ${name} got no word from Chrome in 15 minutes — the run stopped, so no done marker sits over an unsettled part. If this part lands late, it will say so here. To resume, press Resume this run below (it fills the resume box with the line and runs again).`;
 }
 
 // `finalLine(...)` — the run's summary line, all three variants: plain (ok when nothing

@@ -1059,6 +1059,14 @@ async function scenarios(cdp, downloads) {
       check(Object.keys(titles._titles || {}).length === 2, "sessions: the part opens with both sessions' titles");
       check(events.length === 1 && events[0]._session === NEW_SESSION, `sessions: the part holds the new session's one event (${events.length})`);
     }
+    // TASK-76: Resume this run shows beside the rebuilt line, puts it in the box and runs again
+    const rebuilt = await evalIn(sp, resume);
+    check(await evalIn(sp, `!document.getElementById("export-resume-run").hidden`), "sessions: Resume this run shows beside the resume line");
+    await evalIn(sp, `document.getElementById("export-resume-run").click(), true`);
+    check(await evalIn(sp, `document.getElementById("resume").value`) === rebuilt, "sessions: Resume this run puts the line in the resume box");
+    const rerun = await waitFor(() => evalIn(sp, status).then((s) => !s.t.startsWith(silent.t) && s), "the resumed run to take the status line", 15000)
+      .catch(soft((e) => ({ t: e.message })));
+    check(!rerun.t.startsWith(silent.t), `sessions: Resume this run starts a new run (it said: ${rerun.t})`);
   });
 
   // ---- claude sessions writes (TASK-71): popup -> the module's page, whose rename and
