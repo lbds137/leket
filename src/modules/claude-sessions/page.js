@@ -10,10 +10,10 @@ import { listSessions } from "./listing.js";
 import { parseRenames, orderRenames, renameAll, currentTitles } from "./rename.js";
 import { listRows, filterRows, editedPairs, pruneEdits, unedited, listNote } from "./rename-list.js";
 import { checkPrefix, findHits, confirmHits, deleteAll, matchNote } from "./delete.js";
-import { parseKnown, parseResume, exportSessions, runKey } from "./export.js";
+import { parseKnown, knownNote, MAX_KNOWN_BYTES, parseResume, exportSessions, runKey } from "./export.js";
 import { createSaves, savePartOrStop } from "./save.js";
 import { resumeLine, stopMessage, finalLine, lateNote, renameDoneLine, deleteDoneLine } from "./narration.js";
-import { CLAUDE_ORIGIN, tabIdFrom, tabFetch } from "./tab-fetch.js";
+import { resolveWriterTab } from "./tab-fetch.js";
 import { plural } from "../../lib/plural.js";
 
 const $ = (id) => document.getElementById(id);
@@ -21,21 +21,7 @@ const $ = (id) => document.getElementById(id);
 // The claude.ai tab the writes go out from, checked before a run starts: a page opened
 // bare, a closed tab or one that has left claude.ai refuses here, before anything is
 // sent, with what to do. Returns the tab-backed fetch for renameAll / deleteAll.
-const writerTab = async () => {
-  const tabId = tabIdFrom(location.search);
-  const again = "open claude.ai/code in a tab, click Leket's toolbar button there, and start again from the page it opens";
-  if (tabId === null) throw new Error(`Renames and deletes go out from a claude.ai tab (claude.ai refuses them from this page), and this page wasn't opened from one: ${again}.`);
-  let tab;
-  try {
-    tab = await chrome.tabs.get(tabId);
-  } catch {
-    throw new Error(`The claude.ai tab this page was opened from is gone: ${again}.`);
-  }
-  let origin = null;
-  try { origin = new URL(tab.url).origin; } catch { /* no readable url: not claude.ai */ }
-  if (origin !== CLAUDE_ORIGIN) throw new Error(`The tab this page was opened from is no longer on claude.ai: ${again}.`);
-  return tabFetch(tabId);
-};
+const writerTab = () => resolveWriterTab(location.search);
 
 // on load, a #export, #rename or #delete hash (what the popup's commands open) lands on its own
 // section: scroll to it and flash it, then drop the flash. A malformed hash decodes to
@@ -83,11 +69,102 @@ const resumeEl = $("export-resume");
 // #known too, so an edit made after the stop doesn't change what the resume exports.
 const resumeRun = $("export-resume-run");
 let runKnownText = ""; // the #known text the latest run read, at its click
+let runKnownFileName = "";
 const showResume = (line) => {
   resumeEl.textContent = line;
   resumeEl.hidden = !line;
   resumeRun.hidden = !line;
 };
+// TASK-86: file loader + live summary for the already-archived (#known) box. One owner
+// for the Export section's button state (exportRunning). If a picked file is oversized or
+// unreadable, knownFileError holds the reason so clicking Export refuses instead of
+// silently falling through to a full export; editing, clearing or loading a valid file
+// clears it.
+let exportRunning = false;
+let knownFileName = "";
+let knownFileError = "";
+// revision counter incremented on any edit/clear/resume so a slow file.text() read never
+// overwrites text the user typed or pasted while the read was in flight
+let knownEditRev = 0;
+let knownNoteTimer = null;
+const syncExportControls = () => {
+  $("export-run").disabled = exportRunning;
+  resumeRun.disabled = exportRunning;
+  $("known-load").disabled = exportRunning;
+  $("known-clear").disabled = exportRunning || (!$("known").value && !knownFileError);
+};
+const syncKnownNote = () => {
+  clearTimeout(knownNoteTimer);
+  const note = $("known-note");
+  const said = knownFileError
+    ? { text: knownFileError, cls: "warn" }
+    : knownNote($("known").value, knownFileName);
+  if (note.textContent !== said.text) note.textContent = said.text;
+  note.className = said.cls;
+  syncExportControls();
+};
+const exportBusy = async (run) => {
+  if (exportRunning) return;
+  exportRunning = true;
+  syncExportControls();
+  try {
+    await run();
+  } finally {
+    exportRunning = false;
+    syncExportControls();
+  }
+};
+$("known").addEventListener("input", () => {
+  knownEditRev++;
+  knownFileName = "";
+  knownFileError = "";
+  syncExportControls();
+  // debounce advisory parsing while typing/pasting so a multi-MB box stays responsive
+  clearTimeout(knownNoteTimer);
+  knownNoteTimer = setTimeout(syncKnownNote, 200);
+});
+$("known-clear").addEventListener("click", () => {
+  knownEditRev++;
+  $("known").value = "";
+  knownFileName = "";
+  knownFileError = "";
+  syncKnownNote();
+});
+$("known-load").addEventListener("click", () => $("known-file").click());
+$("known-file").addEventListener("change", () => exportBusy(async () => {
+  const input = $("known-file");
+  try {
+    const file = input.files && input.files[0];
+    if (!file) return;
+    const rev = knownEditRev;
+    if (file.size > MAX_KNOWN_BYTES) {
+      knownFileName = "";
+      knownFileError = `${file.name} is too large (${(file.size / 1048576).toFixed(1)} MB) — expected a known-sessions file (like claude-sessions-known.json), not an export part file. Click Clear, edit the box, or load another file before exporting.`;
+      syncKnownNote();
+      return;
+    }
+    let text;
+    try {
+      text = await file.text();
+    } catch (err) {
+      if (knownEditRev !== rev) return;
+      knownFileName = "";
+      knownFileError = `Couldn't read ${file.name}: ${(err && err.message) || err}. Click Clear, edit the box, or load another file before exporting.`;
+      syncKnownNote();
+      return;
+    }
+    if (knownEditRev !== rev) return;
+    $("known").value = text;
+    knownFileName = file.name;
+    knownFileError = "";
+    syncKnownNote();
+  } finally {
+    // clear the input so picking an updated file with the same name fires change again
+    input.value = "";
+  }
+}));
+syncKnownNote();
+
 // an incremental box edited after the stop is replaced, and the note under the export
 // button says so (the status line is the run's, and the run rewrites it at once); any
 // other export click clears it
@@ -95,31 +172,22 @@ const exportNote = $("export-note");
 let replacedKnown = false;
 resumeRun.addEventListener("click", () => {
   if (resumeEl.hidden || !resumeEl.textContent) return;
-  replacedKnown = $("known").value !== runKnownText;
+  knownEditRev++;
+  replacedKnown = $("known").value !== runKnownText || Boolean(knownFileError);
   $("known").value = runKnownText;
+  knownFileName = runKnownFileName;
+  knownFileError = "";
+  syncKnownNote();
   $("resume").value = resumeEl.textContent;
   $("export-run").click();
 });
-
-// the Export section's buttons sleep while its run is in flight, so a double click can't
-// start a second export (Rename and Delete each have their own owner, renameBusy and
-// deleteBusy, since their lists redraw mid-run)
-const busy = async (button, run) => {
-  const buttons = Array.isArray(button) ? button : [button];
-  for (const b of buttons) b.disabled = true;
-  try {
-    await run();
-  } finally {
-    for (const b of buttons) b.disabled = false;
-  }
-};
 
 // runs are one-at-a-time in practice, but a no-word part save outlives its click: a
 // second run must not have the first run's late end overwrite its line, so every run
 // carries a sequence number (the claude-chat page's pattern)
 let runSeq = 0;
 
-$("export-run").addEventListener("click", () => busy([$("export-run"), resumeRun], async () => {
+$("export-run").addEventListener("click", () => exportBusy(async () => {
   const seq = ++runSeq;
   exportPanel.failures([]);
   showResume("");
@@ -132,7 +200,9 @@ $("export-run").addEventListener("click", () => busy([$("export-run"), resumeRun
     // every input is read once, before any await: the boxes stay editable while a run
     // is in flight, and a mid-run edit must not re-target what this run exports. A
     // parser error says what to paste and fetches nothing.
+    if (knownFileError) throw new Error(knownFileError);
     runKnownText = $("known").value;
+    runKnownFileName = knownFileName;
     const known = parseKnown(runKnownText);
     const { skip, partStart } = parseResume($("resume").value);
     const run = runKey(); // the run's key, taken at click time: it names every part file
@@ -234,17 +304,42 @@ const syncRenameControls = () => {
   listRun.disabled = renameRunning || renameStale || !n;
   for (const input of $("rename-rows").querySelectorAll("input")) input.disabled = renameRunning || renameStale;
 };
-// a note under aria-live is written only when its words change: rewriting the same
-// text on every keystroke would have a screen reader repeat it
+// visible notes update synchronously; screen-reader announcements go to a separate
+// polite live region (debounced while typing in a search box so a screen reader doesn't
+// re-read the whole note on every keystroke)
 const setNote = (el, text) => {
   if (el.textContent !== text) el.textContent = text;
   el.hidden = false;
 };
-const showListNote = () => {
-  setNote($("rename-list-note"), listNote(renameRows, renameEdits, $("rename-search").value, ROW_CAP, { stale: renameStale }));
+const liveAnnouncer = (liveId) => {
+  let timer = null;
+  const write = (text) => {
+    const el = $(liveId);
+    if (el && el.textContent !== text) el.textContent = text;
+  };
+  return (text, { debounceMs = 0 } = {}) => {
+    clearTimeout(timer);
+    if (debounceMs > 0) timer = setTimeout(() => write(text), debounceMs);
+    else write(text);
+  };
+};
+const announceRename = liveAnnouncer("rename-list-live");
+const announceDelete = liveAnnouncer("delete-list-live");
+const showListNote = ({ fromSearch = false } = {}) => {
+  const query = $("rename-search").value;
+  const full = listNote(renameRows, renameEdits, query, ROW_CAP, { stale: renameStale });
+  setNote($("rename-list-note"), full);
+  if (fromSearch) {
+    const shown = filterRows(renameRows, query);
+    const drawn = new Set(shown.slice(0, ROW_CAP).map((r) => r.id));
+    const hidden = [...renameEdits.keys()].filter((id) => !drawn.has(id)).length;
+    announceRename(`${shown.length} shown.` + (hidden ? ` ${hidden} edited ${hidden === 1 ? "one isn't" : "ones aren't"} shown.` : ""), { debounceMs: 350 });
+  } else {
+    announceRename(full);
+  }
   syncRenameControls();
 };
-const renderRows = () => {
+const renderRows = ({ fromSearch = false } = {}) => {
   const shown = filterRows(renameRows, $("rename-search").value);
   $("rename-rows").replaceChildren(...shown.slice(0, ROW_CAP).map((r, i) => {
     const li = document.createElement("li");
@@ -274,7 +369,7 @@ const renderRows = () => {
     li.append(input, mark);
     return li;
   }));
-  showListNote();
+  showListNote({ fromSearch });
 };
 // re-lists and redraws; edits that took (or whose session is gone) drop out, so a
 // failed rename keeps its edit and the next click retries only it
@@ -285,7 +380,7 @@ const loadRows = async () => {
   $("rename-search").disabled = false;
   renderRows();
 };
-$("rename-search").addEventListener("input", () => { if (renameRows.length) renderRows(); });
+$("rename-search").addEventListener("input", () => { if (renameRows.length) renderRows({ fromSearch: true }); });
 // one run at a time across the section; a click while one runs does nothing (its
 // buttons are asleep anyway). Each run starts with a clean bar.
 const renameBusy = async (run) => {
@@ -404,6 +499,8 @@ const setDryRun = (result, note = "") => {
   dryListed = result ? result.listed : 0;
   dryRows = result ? result.rows : [];
   deleteNote = note;
+  // TASK-85: clear any leftover search query so each dry run starts fully drawn
+  $("delete-search").value = "";
   renderDeleteRows();
 };
 // one owner of the section's enabled state, as in Rename: while a dry run or a delete
@@ -414,33 +511,42 @@ const syncDeleteControls = () => {
   $("delete-run").disabled = deleteRunning;
   $("delete-search").disabled = deleteRunning || !dryRows.length;
 };
-const showMatchNote = () => {
+const showMatchNote = ({ fromSearch = false } = {}) => {
   const note = $("delete-list-note");
   const dry = storedDryRun;
   if (dry) {
-    setNote(note, matchNote({
-      listed: dryListed, matches: dryRows.length, shown: filterRows(dryRows, $("delete-search").value).length,
+    const shownCount = filterRows(dryRows, $("delete-search").value).length;
+    const full = matchNote({
+      listed: dryListed, matches: dryRows.length, shown: shownCount,
       cap: ROW_CAP, prefix: dry.prefix, boxPrefix: $("prefix").value,
-    }));
+    });
+    setNote(note, full);
+    if (fromSearch) {
+      announceDelete(`${shownCount} of ${dryRows.length} shown.`, { debounceMs: 350 });
+    } else {
+      announceDelete(full);
+    }
   } else if (deleteNote) {
     setNote(note, deleteNote);
+    announceDelete(deleteNote);
   } else {
     note.hidden = true;
+    announceDelete("");
   }
   syncDeleteControls();
 };
 // textContent only: a title is the user's (or a session's) own text, never markup
-const renderDeleteRows = () => {
+const renderDeleteRows = ({ fromSearch = false } = {}) => {
   const shown = filterRows(dryRows, $("delete-search").value);
   $("delete-rows").replaceChildren(...shown.slice(0, ROW_CAP).map((r) => {
     const li = document.createElement("li");
     li.textContent = `${r.title} (${r.id})`;
     return li;
   }));
-  showMatchNote();
+  showMatchNote({ fromSearch });
 };
-$("delete-search").addEventListener("input", renderDeleteRows);
-$("prefix").addEventListener("input", showMatchNote);
+$("delete-search").addEventListener("input", () => renderDeleteRows({ fromSearch: true }));
+$("prefix").addEventListener("input", () => showMatchNote());
 const deleteBusy = async (run) => {
   if (deleteRunning) return;
   deleteRunning = true;

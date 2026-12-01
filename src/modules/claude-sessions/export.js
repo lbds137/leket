@@ -8,6 +8,11 @@
 // the marker call sits after the final flush in this function's own control flow.
 import { API_ORIGIN } from "./listing.js";
 import { assignedJson } from "../../lib/paste.js";
+import { plural } from "../../lib/plural.js";
+
+// Cap on a known-list file loaded through the page's file picker: even 100k sessions is
+// ~5 MB, whereas accidentally picking a 150 MB export part file would freeze the tab.
+export const MAX_KNOWN_BYTES = 10 * 1024 * 1024;
 
 // the run's key, YYYY-MM-DDTHHMMSS in UTC: two runs, even in one minute, never share file names, so
 // bin/claude-sessions-weekly splits each run on its own instead of merging them. A
@@ -20,25 +25,83 @@ export const runKey = (date = new Date()) => date.toISOString().slice(0, 19).rep
 const partName = (run, n) => `claude-sessions-${run}-part${String(n).padStart(2, "0")}.jsonl`;
 const markerName = (run) => `claude-sessions-${run}-done.json`;
 
-// The incremental payload in any shape Deck's generator gives her: the whole generated
-// file (claude-sessions-split --incremental-js writes the `window.CLAUDE_EXPORT_KNOWN =
-// {...};` line, then the console export script), just that line, or the bare
-// {archived id: its last event time} object — assignedJson strips the first two. Junk
-// gets an error that says what to paste; a JSON array, string, number or null container
-// is junk too (the run iterates Object.keys of a map, not an array).
+// The incremental payload in any shape Deck's archive tools give her: plain JSON
+// {archived id: last event ISO timestamp} (claude-sessions-known.json from
+// claude-sessions-split --known-json, or seen.json), just the window.CLAUDE_EXPORT_KNOWN
+// = {...}; line, or the whole legacy --incremental-js file — assignedJson strips the
+// last two. Every value must be a valid calendar ISO-8601 instant with an explicit
+// timezone (Z or ±HH:MM) so picking a wrong JSON file (like a -done.json marker or
+// titles-as-of.json) or a timezone-less/rolled-over date refuses up front instead of
+// silently skipping or fetching every session. Leading session_ prefixes are normalized.
+const ISO_INSTANT = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+const isIsoInstant = (value) => {
+  if (typeof value !== "string") return false;
+  const m = ISO_INSTANT.exec(value);
+  if (!m) return false;
+  const [, y, mo, d, h, mi, s] = m.map(Number);
+  if (mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || s > 59) return false;
+  const check = new Date(Date.UTC(y, mo - 1, d));
+  if (check.getUTCFullYear() !== y || check.getUTCMonth() !== mo - 1 || check.getUTCDate() !== d) return false;
+  return Number.isFinite(Date.parse(value));
+};
+const KNOWN_SHAPES = "Load claude-sessions-known.json, or paste a bare {archived id: ISO timestamp} JSON object, a window.CLAUDE_EXPORT_KNOWN = {...}; line, or a legacy --incremental-js file.";
+
 export function parseKnown(text) {
   if (!String(text ?? "").trim()) return {};
   const t = assignedJson(text, "CLAUDE_EXPORT_KNOWN");
-  let known;
+  let raw;
   try {
-    known = JSON.parse(t);
+    raw = JSON.parse(t);
   } catch {
-    throw new Error("Couldn't parse the known map. Paste the generated file as-is, the whole window.CLAUDE_EXPORT_KNOWN = {...}; line, or the bare {archived id: its last event time} JSON object.");
+    throw new Error("Couldn't parse the known map. " + KNOWN_SHAPES);
   }
-  if (!known || typeof known !== "object" || Array.isArray(known)) {
-    throw new Error("The known map isn't an object. Paste the generated file as-is, the whole window.CLAUDE_EXPORT_KNOWN = {...}; line, or the bare {archived id: its last event time} JSON object.");
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("The known map isn't an object. " + KNOWN_SHAPES);
+  }
+  const known = {};
+  for (const [key, value] of Object.entries(raw)) {
+    const bare = key.replace(/^session_/, "");
+    if (!bare) {
+      throw new Error("The known map has an empty session id. " + KNOWN_SHAPES);
+    }
+    if (!isIsoInstant(value)) {
+      throw new Error(`The known map's value for "${key}" isn't an ISO timestamp — this doesn't look like a known-sessions file. ` + KNOWN_SHAPES);
+    }
+    // if both bare and session_-prefixed keys appear for the same session, keep the newer stamp;
+    // defineProperty keeps even special keys like "__proto__" as own data properties
+    if (!Object.hasOwn(known, bare) || Date.parse(value) > Date.parse(known[bare])) {
+      Object.defineProperty(known, bare, { value, enumerable: true, writable: true, configurable: true });
+    }
   }
   return known;
+}
+
+// Live summary under the Export section's already-archived box: shows how many archived
+// sessions will be skipped, warns when empty (full export), or surfaces a parse error
+// before Export is clicked.
+export function knownNote(text, fileName = "") {
+  if (!String(text ?? "").trim()) {
+    return {
+      text: "Empty — Export will fetch every session (full export). Load claude-sessions-known.json for an incremental run.",
+      cls: "advice",
+    };
+  }
+  try {
+    const n = Object.keys(parseKnown(text)).length;
+    if (n === 0) {
+      return {
+        text: (fileName ? `Loaded 0 archived sessions from ${fileName}` : "0 archived sessions") + " — Export will fetch every session.",
+        cls: "advice",
+      };
+    }
+    return {
+      text: (fileName ? `Loaded ${plural(n, "archived session")} from ${fileName}` : plural(n, "archived session")) + " — Export will skip unchanged ones.",
+      cls: "ok",
+    };
+  } catch (err) {
+    const msg = (err && err.message) || String(err);
+    return { text: fileName ? `${fileName}: ${msg}` : msg, cls: "warn" };
+  }
 }
 
 // The resume payload: the console's post-failure line, either statement, either order,
@@ -109,13 +172,21 @@ export async function exportSessions(sessions, opts = {}) {
   // the list shows newer activity; one missing from the archive (new, or failed last
   // time — known lacks it) is always fetched. This mutates skip BEFORE the fetch loop.
   const skipSet = new Set(skip);
-  const activity = (s) => Date.parse(s.last_event_at || s.updated_at || "") || 0;
+  const parseTime = (v) => {
+    const t = typeof v === "string" ? Date.parse(v) : NaN;
+    return Number.isFinite(t) ? t : null;
+  };
+  const activity = (s) => parseTime(s.last_event_at || s.updated_at || "");
   let unchanged = 0, noActivityField = 0;
   for (const s of sessions.values()) {
-    const seen = Date.parse(known[s.id.replace(/^session_/, "")] || "") || 0;
-    if (!seen) continue;
-    if (!activity(s)) noActivityField++;
-    else if (activity(s) <= seen) { skipSet.add(s.id); unchanged++; }
+    const bare = s.id.replace(/^session_/, "");
+    const tBare = Object.hasOwn(known, bare) ? parseTime(known[bare]) : null;
+    const tFull = Object.hasOwn(known, s.id) ? parseTime(known[s.id]) : null;
+    const seen = tBare !== null && tFull !== null ? Math.max(tBare, tFull) : (tBare ?? tFull);
+    if (seen === null) continue;
+    const act = activity(s);
+    if (act === null) noActivityField++;
+    else if (act <= seen) { skipSet.add(s.id); unchanged++; }
   }
 
   // One record with every listed session's current title, so the archive's index

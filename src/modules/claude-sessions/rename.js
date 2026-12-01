@@ -44,8 +44,22 @@ export function parseRenames(text) {
   return list;
 }
 
+// best-effort diagnostic body read: never lets a stalled error body obscure the HTTP status or originRefused
+const diagnosticText = async (r) => {
+  try { return typeof r.text === "function" ? (await r.text()).slice(0, 200) : ""; }
+  catch { return ""; }
+};
+
 // Each entry's current title, read live like the script's first loop does — the keys are
 // the ids exactly as the list carries them, which is what orderRenames looks up.
+const readError = async (r, suffix = "") => {
+  if (r.refused || r.status === 0) {
+    const why = await diagnosticText(r);
+    return why ? `read${suffix}: ${why}` : `read 0${suffix}`;
+  }
+  return `read ${r.status}${suffix}`;
+};
+
 export async function currentTitles(list, { fetch: doFetch = fetch, timeoutMs = 60_000 } = {}) {
   const headers = { "anthropic-version": "2023-06-01" };
   const titles = new Map();
@@ -53,7 +67,7 @@ export async function currentTitles(list, { fetch: doFetch = fetch, timeoutMs = 
     const r = await doFetch(`${API_ORIGIN}/v1/code/sessions/${encodeURIComponent(sid(id))}`, {
       credentials: "include", headers, signal: AbortSignal.timeout(timeoutMs),
     });
-    if (!r.ok) throw new Error(`read ${r.status} (for ${id})`);
+    if (!r.ok) throw new Error(await readError(r, ` (for ${id})`));
     const title = (await r.json()).response_shape?.title;
     // strict, like the script's titleOf: a read this run can't verify stops everything
     // BEFORE any rename goes out — storing null here would promote the entry and PUT
@@ -89,7 +103,11 @@ export async function renameAll(list, { fetch: doFetch = fetch, timeoutMs = 60_0
     const r = await doFetch(`${API_ORIGIN}/v1/code/sessions/${encodeURIComponent(sid(id))}`, {
       credentials: "include", headers, signal: AbortSignal.timeout(timeoutMs),
     });
-    if (!r.ok) throw new Error(`read ${r.status}`);
+    if (!r.ok) {
+      const e = new Error(await readError(r));
+      if (r.originRefused) e.originRefused = true;
+      throw e;
+    }
     const title = (await r.json()).response_shape?.title;
     if (typeof title !== "string") throw new Error("read: no response_shape.title (the API shape changed)");
     return title;
@@ -109,7 +127,11 @@ export async function renameAll(list, { fetch: doFetch = fetch, timeoutMs = 60_0
       e.unanswered = true;
       throw e;
     }
-    if (!r.ok) throw new Error(`rename ${r.status}: ${(await r.text()).slice(0, 200)}`);
+    if (!r.ok) {
+      const e = new Error(`rename ${r.status}: ${await diagnosticText(r)}`);
+      if (r.originRefused) e.originRefused = true;
+      throw e;
+    }
     try {
       const now = await titleOf(id);
       if (now !== title) throw new Error(`read back "${now}"`);
@@ -144,6 +166,15 @@ export async function renameAll(list, { fetch: doFetch = fetch, timeoutMs = 60_0
             : err.unanswered
               ? `Stopped: the first rename got no answer (${err.message}) — it may have taken; check that session. Nothing else was changed.`
               : `Stopped: the first rename didn't take (${err.message}). Nothing else was changed.` };
+      }
+      // if the tab left claude.ai mid-run, stop immediately instead of probing every remaining session
+      if (err.originRefused) {
+        const remaining = list.length - i - (err.accepted ? 1 : 0);
+        const tail = remaining === 0 ? "" : remaining === 1 ? " The remaining 1 was not sent." : ` The remaining ${remaining} were not sent.`;
+        return { ok, failed, uncertain, stopped: true,
+          error: err.accepted
+            ? `Stopped after ${ok}/${list.length} renamed: the tab left claude.ai during ${id}'s read-back (${err.message}) — check that session.${tail}`
+            : `Stopped after ${ok}/${list.length} renamed: the tab left claude.ai (${err.message}).${tail}` };
       }
     }
     if (onProgress) onProgress(i + 1, list.length);

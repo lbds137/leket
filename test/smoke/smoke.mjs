@@ -135,7 +135,7 @@ const listing = (data) => JSON.stringify({ data, next_cursor: null });
 // scenario runs, so the export scenario's listing stays its two sessions
 const RENAME_SESSION = "cse_smokerename";
 const DOOMED_SESSION = "cse_smokedoomed";
-const writes = { title: "an old title", gone: false, listDoomed: false, origins: [] };
+const writes = { title: "an old title", gone: false, listDoomed: false, failList: false, origins: [] };
 // TASK-76's Delete list: a pair sharing a prefix, listed only from the point the scenario
 // turns it on, so the checks before it keep their counts. The second title carries
 // markup, which the list must show as text
@@ -423,7 +423,7 @@ const WEB = new Map([
     { id: NEW_SESSION, title: "a new session", last_event_at: "2021-01-03T00:00:00Z" },
     { id: KNOWN_SESSION, title: "an archived session", last_event_at: "2021-01-01T00:00:00Z" },
   ]) }],
-  [`${SESSIONS_API}?statuses=paused&limit=50`, () => ({ type: "application/json",
+  [`${SESSIONS_API}?statuses=paused&limit=50`, () => (writes.failList ? jsonOut(500, { error: "relist boom" }) : { type: "application/json",
     body: listing(writes.listDoomed ? [
       // the session to rename is listed too while the writes run, for the Rename list
       { id: RENAME_SESSION, title: writes.title, last_event_at: "2021-01-04T00:00:00Z" },
@@ -1042,11 +1042,42 @@ async function scenarios(cdp, downloads) {
       chrome.downloads.download = hold;
       return chrome.downloads.download === hold; })()`);
     if (!check(levers, "sessions: the smoke holds the page's download call (chrome.downloads.download is writable)")) throw new Error("no hold on the sessions page's download");
+    // TASK-86: loading a plain-JSON claude-sessions-known.json file fills #known and
+    // summarizes the count; loading a wrong JSON file (like -done.json) warns and refuses
+    // Export; Clear resets the box and note back to empty.
+    const loadFile = (name, body) => `(() => {
+      const dt = new DataTransfer();
+      dt.items.add(new File([${JSON.stringify(body)}], ${JSON.stringify(name)}, { type: "application/json" }));
+      const inp = document.getElementById("known-file");
+      inp.files = dt.files;
+      inp.dispatchEvent(new Event("change"));
+      return true;
+    })()`;
+    const knownState = `(() => { const p = document.getElementById("known-note"); return { t: p.textContent, cls: p.className, clearDisabled: document.getElementById("known-clear").disabled, val: document.getElementById("known").value }; })()`;
+    await evalIn(sp, loadFile("claude-sessions-known.json", JSON.stringify({ [KNOWN_SESSION]: "2021-01-02T00:00:00Z" })));
+    const loadedKnown = await waitFor(() => evalIn(sp, knownState).then((s) => s.cls === "ok" && s), "the known file to load", 10000).catch(soft((e) => ({ t: e.message })));
+    check(loadedKnown.t === "Loaded 1 archived session from claude-sessions-known.json — Export will skip unchanged ones." && !loadedKnown.clearDisabled,
+      `sessions: loading claude-sessions-known.json populates #known and shows the count (it said: ${loadedKnown.t})`);
+    await evalIn(sp, loadFile("claude-sessions-2026-12-01-done.json", JSON.stringify({ parts: 5, sessions: 763, events: 10000, failed: 0 })));
+    const badKnown = await waitFor(() => evalIn(sp, knownState).then((s) => s.cls === "warn" && s), "the wrong JSON file to warn", 10000).catch(soft((e) => ({ t: e.message })));
+    check(badKnown.t.startsWith("claude-sessions-2026-12-01-done.json:") && /ISO timestamp/.test(badKnown.t),
+      `sessions: loading a wrong JSON file warns immediately (it said: ${badKnown.t})`);
+    await evalIn(sp, `document.getElementById("export-run").click(), true`);
+    const refusedBad = await waitFor(() => evalIn(sp, `(() => { const p = document.getElementById("export-status"); return !p.hidden && p.className === "warn" && p.textContent; })()`),
+      "Export to refuse the wrong known file", 10000).catch(soft((e) => e.message));
+    check(/ISO timestamp/.test(refusedBad) && landed().filter((f) => f.startsWith("claude-sessions-")).length === 0,
+      `sessions: Export refuses the wrong known file and saves nothing (it said: ${refusedBad})`);
+    await evalIn(sp, `document.getElementById("known-clear").click(); document.getElementById("export-status").textContent = ""; document.getElementById("export-status").hidden = true; true`);
+    const clearedKnown = await evalIn(sp, knownState);
+    check(clearedKnown.val === "" && clearedKnown.clearDisabled && clearedKnown.cls === "advice" && clearedKnown.t.startsWith("Empty — Export will fetch every session"),
+      `sessions: Clear resets #known and its note (it said: ${clearedKnown.t})`);
+
     // the generator's whole file, script tail included: only paste.js's strip parses it.
     // And a resume line from an earlier run, so the stop's recorded state (its pasted skip
     // and part numbering) shows in both resume lines below, apart from the landed ids
     await evalIn(sp, `document.getElementById("known").value = ${JSON.stringify(
       `window.CLAUDE_EXPORT_KNOWN = ${JSON.stringify({ [KNOWN_SESSION]: "2021-01-02T00:00:00Z" })};\n(() => { console.log("the console script"); })();\n`)};
+      document.getElementById("known").dispatchEvent(new Event("input"));
       document.getElementById("resume").value = ${JSON.stringify(`window.CLAUDE_EXPORT_SKIP = ["${EARLIER_SESSION}"]; window.CLAUDE_EXPORT_PART_START = 2;`)};
       document.getElementById("export-run").click(), true`);
     const status = `(() => { const p = document.getElementById("export-status"); return { t: p.hidden ? "" : p.textContent, cls: p.className }; })()`;
@@ -1174,6 +1205,42 @@ async function scenarios(cdp, downloads) {
     check(await evalIn(sp, `[...document.querySelectorAll("#rename-rows input")].every((i) => !i.disabled) && !document.getElementById("rename-load").disabled`),
       "sessions-writes: the run's end wakes the inputs and Load sessions");
 
+    // TASK-85: a failed re-list after a rename puts the Rename list to sleep (inputs +
+    // Rename edited disabled, and forcing a click still refuses in the handler) until Load
+    // sessions succeeds again
+    writes.failList = true;
+    await evalIn(sp, `(() => {
+      const s = document.getElementById("rename-search"); s.value = ""; s.dispatchEvent(new Event("input"));
+      const i = document.querySelector('#rename-rows input[data-id=${JSON.stringify(RENAME_SESSION)}]');
+      i.value = "a stale title"; i.dispatchEvent(new Event("input"));
+      const p = document.getElementById("rename-status"); p.textContent = ""; p.className = "";
+      document.getElementById("rename-list-run").click(); return true; })()`);
+    const staleEnd = await waitFor(() => evalIn(sp, `(() => { const p = document.getElementById("rename-status");
+      return !p.hidden && p.textContent.includes("The list couldn't refresh:") && p.textContent; })()`),
+    "the rename refresh failure", 15000).catch(soft((e) => e.message));
+    check(staleEnd.includes("Done: 1/1 renamed") && staleEnd.includes("Click Load sessions again."),
+      `sessions-writes: a failed refresh appends to the rename end line (it said: ${staleEnd})`);
+    const staleUi = await evalIn(sp, `({
+      inputsDisabled: [...document.querySelectorAll("#rename-rows input")].every((i) => i.disabled),
+      runDisabled: document.getElementById("rename-list-run").disabled,
+      loadDisabled: document.getElementById("rename-load").disabled,
+      note: document.getElementById("rename-list-note").textContent,
+    })`);
+    check(staleUi.inputsDisabled && staleUi.runDisabled && !staleUi.loadDisabled && staleUi.note.includes("click Load sessions to edit again"),
+      `sessions-writes: stale Rename list sleeps its inputs and button while Load stays awake (${JSON.stringify(staleUi)})`);
+    const originsBeforeStaleClick = writes.origins.length;
+    await evalIn(sp, `(() => {
+      const p = document.getElementById("rename-status"); p.textContent = ""; p.className = "";
+      const b = document.getElementById("rename-list-run"); b.disabled = false; b.click(); return true; })()`);
+    const staleRefused = await waitFor(() => evalIn(sp, line("rename-status")), "the stale Rename handler refusal", 15000).catch(soft((e) => ({ t: e.message })));
+    check(staleRefused.t.startsWith("The list couldn't refresh after the last run") && writes.origins.length === originsBeforeStaleClick,
+      `sessions-writes: stale Rename handler refuses even if forced enabled (it said: ${staleRefused.t})`);
+    writes.failList = false;
+    await evalIn(sp, `document.getElementById("rename-load").click(), true`);
+    const woke = await waitFor(() => evalIn(sp, `document.getElementById("rename-status").textContent.startsWith("Listed.") && [...document.querySelectorAll("#rename-rows input")].every((i) => !i.disabled)`),
+      "Load sessions to wake the stale Rename list", 15000).catch(soft(() => false));
+    check(woke === true, "sessions-writes: Load sessions wakes the stale Rename list");
+
     // TASK-76: the Delete list. The dry run lists the pair; a search showing one of them
     // leaves the delete set at two, so typing the shown count refuses and sends nothing,
     // and typing the full count deletes both, from the claude.ai tab
@@ -1213,10 +1280,11 @@ async function scenarios(cdp, downloads) {
       && await evalIn(sp, `document.querySelectorAll("#delete-rows li").length`) === 0,
     `sessions-writes: a failed dry run leaves no list and nothing a Delete click can use (it said: ${unarmed.t})`);
     await evalIn(sp, clearDelete);
-    await evalIn(sp, `document.getElementById("delete-search").value = ""; document.getElementById("dry-run").click(), true`);
+    // TASK-85: leave a query in #delete-search before the new Dry run — setDryRun must clear it
+    await evalIn(sp, `document.getElementById("delete-search").value = "one"; document.getElementById("dry-run").click(), true`);
     const rearmed = await waitFor(() => evalIn(sp, `(() => { const t = ${matchText}; return t.includes('titled with "a pair"') && t; })()`), "the pair's second dry run", 15000).catch(soft((e) => e.message));
-    check(/ 2 titled with "a pair"/.test(rearmed) && await evalIn(sp, `document.getElementById("delete-confirm").value`) === "",
-      `sessions-writes: a new dry run lists the pair again with the confirm box empty (${rearmed})`);
+    check(/ 2 titled with "a pair".*2 shown\.$/.test(rearmed) && await evalIn(sp, `document.getElementById("delete-confirm").value === "" && document.getElementById("delete-search").value === ""`),
+      `sessions-writes: a new dry run clears #delete-search and lists both matches with confirm empty (${rearmed})`);
     await evalIn(sp, clearDelete);
     // the search hides one of the pair again, so the delete below runs with a row unshown
     await evalIn(sp, `(() => { const s = document.getElementById("delete-search"); s.value = "one"; s.dispatchEvent(new Event("input"));
@@ -1231,13 +1299,14 @@ async function scenarios(cdp, downloads) {
 
     // the bare page (no tab id): rename refuses before sending anything
     const before = writes.origins.length;
+    const titleBeforeBare = writes.title;
     await extEval(`chrome.tabs.create({ url: chrome.runtime.getURL("src/modules/claude-sessions/page.html#rename") }), true`);
     const bare = (await target((s) => s.type === "page" && s.url.endsWith("/src/modules/claude-sessions/page.html#rename"), "the bare sessions page")).sessionId;
     await wired(bare, "rename-run", "sessions-writes (bare)");
     await evalIn(bare, `document.getElementById("renames").value = ${JSON.stringify(JSON.stringify([[RENAME_SESSION, "another title"]]))};
       document.getElementById("rename-run").click(), true`);
     const refused = await waitFor(() => evalIn(bare, line("rename-status")), "the bare page's refusal", 15000).catch(soft((e) => ({ t: e.message })));
-    check(refused.t.startsWith("Renames and deletes go out from a claude.ai tab") && writes.origins.length === before && writes.title === "a listed title",
+    check(refused.t.startsWith("Renames and deletes go out from a claude.ai tab") && writes.origins.length === before && writes.title === titleBeforeBare,
       `sessions-writes: the bare page refuses the rename and sends nothing (it said: ${refused.t})`);
     // and its Load sessions refuses too, before listing: no list to edit that can't send
     await evalIn(bare, `(() => { const p = document.getElementById("rename-status"); p.textContent = ""; p.className = "";
@@ -1252,7 +1321,7 @@ async function scenarios(cdp, downloads) {
     check(dryRefused.t.startsWith("Renames and deletes go out from a claude.ai tab")
       && await evalIn(bare, `document.getElementById("delete-list-note").hidden && document.getElementById("delete-rows").children.length === 0`),
     `sessions-writes: the bare page refuses the dry run and lists nothing (it said: ${dryRefused.t})`);
-  }, async () => { writes.listDoomed = false; pair.listed = false; });
+  }, async () => { writes.listDoomed = false; writes.failList = false; pair.listed = false; });
 
   // ---- claude chat: popup -> the module's page, which parses a pasted whole file, then
   // runs a real list: org probe on the tab, list, download, two failed chats, the file ----

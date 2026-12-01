@@ -73,9 +73,10 @@ test("listRows orders by time, not text: an offset time sorts where it falls; a 
     s("cse_utc", "b", "2026-03-01T00:00:00Z"),
     s("cse_none", "c", undefined),
     s("cse_junk", "d", "not a time"),
+    s("cse_num", "e", 1772323200000),
   ));
   assert.deepEqual(rows.map((r) => r.id).slice(0, 2), ["cse_utc", "cse_offset"]);
-  assert.deepEqual(rows.map((r) => r.id).slice(2).sort(), ["cse_junk", "cse_none"]);
+  assert.deepEqual(rows.map((r) => r.id).slice(2).sort(), ["cse_junk", "cse_none", "cse_num"]);
 });
 
 test("listNote: counts in words, one and many; the cap is named; hidden edits are counted", () => {

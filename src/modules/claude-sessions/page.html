@@ -21,6 +21,7 @@ ul{padding-left:20px}
 #rename-rows li,#delete-rows li{margin:6px 0}
 #rename-rows input{width:100%}
 .mark{color:var(--muted);font-size:13px}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
 </style>
 </head>
 <body>
@@ -30,10 +31,12 @@ ul{padding-left:20px}
 <section id="export">
 <h2>Export sessions</h2>
 <p class="advice">Lists active + paused + archived sessions, fetches each one's events, and saves the run's part files (~150 MB each) and the done marker to Downloads. bin/claude-sessions-weekly splits them into the archive once the done marker lands.</p>
-<p class="advice">Paste the incremental payload Deck's generator emits (claude-sessions-split --incremental-js): the whole generated file as-is, just its window.CLAUDE_EXPORT_KNOWN = {...}; line, or the bare {archived id: its last event time} object. Empty box = every session, full export.</p>
-<textarea id="known" rows="6" placeholder='window.CLAUDE_EXPORT_KNOWN = {"cse_…": "2026-11-01T00:00:00Z"};'></textarea>
+<p class="advice">Already archived sessions (for an incremental export): load claude-sessions-known.json (from claude-sessions-split --known-json), or paste a bare {archived id: ISO timestamp} JSON object, a window.CLAUDE_EXPORT_KNOWN = {...}; line, or a legacy --incremental-js file. Empty box = every session, full export.</p>
+<p><button id="known-load" type="button">Load known file…</button> <button id="known-clear" type="button" disabled>Clear</button><input id="known-file" type="file" accept=".json,.js,.txt" hidden></p>
+<p id="known-note" class="advice" aria-live="polite">Empty — Export will fetch every session (full export). Load claude-sessions-known.json for an incremental run.</p>
+<textarea id="known" rows="6" aria-label="Already archived sessions (optional)" placeholder='{"01ABC…": "2026-11-30T20:15:00Z"}'></textarea>
 <p class="advice">After a failed run, paste the console's resume line (window.CLAUDE_EXPORT_SKIP = [...]; window.CLAUDE_EXPORT_PART_START = N;) or the bare skip-id array. Parts then number after N. When this page's own run stops, Resume this run (below the status) fills this box with its line, puts back the incremental box that run read, and runs again.</p>
-<textarea id="resume" rows="6" placeholder='window.CLAUDE_EXPORT_SKIP = ["cse_…"]; window.CLAUDE_EXPORT_PART_START = 3;'></textarea>
+<textarea id="resume" rows="6" aria-label="Resume line (optional)" placeholder='window.CLAUDE_EXPORT_SKIP = ["cse_…"]; window.CLAUDE_EXPORT_PART_START = 3;'></textarea>
 <button id="export-run">Export sessions</button>
 <p id="export-note" class="advice" hidden></p>
 <p id="export-status" hidden></p>
@@ -47,7 +50,8 @@ ul{padding-left:20px}
 <h2>Rename sessions</h2>
 <p class="advice">Load sessions lists every session; the search narrows the list, and you edit titles in place. Rename edited sends every edited title, shown by the search or not. Untitled sessions can't be renamed here.</p>
 <p><button id="rename-load">Load sessions</button> <label>Search <input id="rename-search" type="search" size="30" disabled></label> <button id="rename-list-run" disabled>Rename edited</button></p>
-<p id="rename-list-note" class="advice" aria-live="polite" hidden></p>
+<p id="rename-list-note" class="advice" hidden></p>
+<p id="rename-list-live" class="sr-only" aria-live="polite"></p>
 <ul id="rename-rows"></ul>
 <p class="advice">Or paste the generated rename list: the whole generated file as-is, just its window.CLAUDE_RENAMES = [...]; line, or the bare JSON array of [id, title] pairs. The first rename must be a real change, and every rename is read back.</p>
 <textarea id="renames" rows="8" placeholder='[["cse_…", "New title"], …]'></textarea>
@@ -63,7 +67,8 @@ ul{padding-left:20px}
 <p><label>Title prefix <input id="prefix" size="40" placeholder="sessions whose title starts with this"></label> <button id="dry-run">Dry run</button></p>
 <p class="advice">The dry run lists every session and shows the ones whose title starts with the prefix: Delete deletes every one of them. The search below only narrows what's shown, never what's deleted.</p>
 <p><label>Search the matches <input id="delete-search" type="search" size="30" disabled></label></p>
-<p id="delete-list-note" class="advice" aria-live="polite" hidden></p>
+<p id="delete-list-note" class="advice" hidden></p>
+<p id="delete-list-live" class="sr-only" aria-live="polite"></p>
 <ul id="delete-rows"></ul>
 <p><label>Confirm count <input id="delete-confirm" size="6" inputmode="numeric"></label> <button id="delete-run">Delete</button></p>
 <p class="advice">To delete, type the count the dry run printed — a count that no longer matches deletes nothing, and the sessions are listed again at delete time. The first delete is read back before the rest run.</p>

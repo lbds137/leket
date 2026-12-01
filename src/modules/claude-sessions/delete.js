@@ -82,6 +82,11 @@ export async function deleteAll(hits, { fetch: doFetch = fetch, timeoutMs = 60_0
     try { Promise.resolve(r.body?.cancel?.()).catch(() => {}); } catch { /* nothing to free */ }
     return r;
   };
+  // best-effort diagnostic body read: never lets a stalled error body obscure the HTTP status or originRefused
+  const diagnosticText = async (r) => {
+    try { return typeof r.text === "function" ? (await r.text()).slice(0, 200) : ""; }
+    catch { return ""; }
+  };
   // a DELETE that throws or times out got no answer: it may still have reached the
   // server, so it is never reported as a plain failure
   const del = async (s) => {
@@ -93,19 +98,26 @@ export async function deleteAll(hits, { fetch: doFetch = fetch, timeoutMs = 60_0
       e.unanswered = true;
       throw e;
     }
-    if (!r.ok) throw new Error(`delete ${r.status}: ${(await r.text()).slice(0, 200)}`);
+    if (!r.ok) {
+      const e = new Error(`delete ${r.status}: ${await diagnosticText(r)}`);
+      if (r.originRefused) e.originRefused = true;
+      throw e;
+    }
   };
   if (!hits.length) return { deleted: 0, failed: [], unanswered: 0, stopped: false };
-  let precheck;
+  let preRes;
   try {
-    precheck = (await get(hits[0])).status;
+    preRes = await get(hits[0]);
   } catch (e) {
     return { deleted: 0, failed: [], stopped: true,
       error: `The first session didn't read as present before the delete (${e.message}), so a 404 afterwards would prove nothing: stopped, nothing deleted.` };
   }
-  if (precheck !== 200) {
+  if (preRes.status !== 200) {
+    const detail = (preRes.refused || preRes.status === 0) ? await diagnosticText(preRes) : "";
     return { deleted: 0, failed: [], stopped: true,
-      error: `The first session didn't read as present before the delete (answered ${precheck}), so a 404 afterwards would prove nothing: stopped, nothing deleted.` };
+      error: detail
+        ? `The first session didn't read as present before the delete (${detail}), so a 404 afterwards would prove nothing: stopped, nothing deleted.`
+        : `The first session didn't read as present before the delete (answered ${preRes.status}), so a 404 afterwards would prove nothing: stopped, nothing deleted.` };
   }
   try {
     await del(hits[0]);
@@ -115,16 +127,19 @@ export async function deleteAll(hits, { fetch: doFetch = fetch, timeoutMs = 60_0
         ? `First delete got ${e.message}: stopped, nothing else deleted — check the session list before running again.`
         : `First delete failed (${e.message}): stopped, nothing else deleted.` };
   }
-  let readBack;
+  let readBackRes;
   try {
-    readBack = (await get(hits[0])).status;
+    readBackRes = await get(hits[0]);
   } catch (e) {
     return { deleted: 0, failed: [], stopped: true,
       error: `First delete succeeded, but the read-back failed (${e.message}): stopped, nothing else deleted — check the session list before running again.` };
   }
-  if (readBack !== 404) {
+  if (readBackRes.status !== 404) {
+    const detail = (readBackRes.refused || readBackRes.status === 0) ? await diagnosticText(readBackRes) : "";
     return { deleted: 0, failed: [], stopped: true,
-      error: `First delete returned OK but the read-back answered ${readBack}, not 404: stopped, nothing else deleted.` };
+      error: detail
+        ? `First delete returned OK but the read-back wasn't sent (${detail}): stopped, nothing else deleted — check the session list before running again.`
+        : `First delete returned OK but the read-back answered ${readBackRes.status}, not 404: stopped, nothing else deleted.` };
   }
   const failed = [];
   let deleted = 1;
@@ -139,6 +154,13 @@ export async function deleteAll(hits, { fetch: doFetch = fetch, timeoutMs = 60_0
     } catch (e) {
       if (e.unanswered) unanswered++;
       failed.push(`${hits[i].title}: ${e.message}`);
+      // if the tab left claude.ai mid-run, stop immediately instead of probing every remaining session
+      if (e.originRefused) {
+        const remaining = hits.length - i;
+        const tail = remaining === 1 ? " The remaining 1 was not sent." : ` The remaining ${remaining} were not sent.`;
+        return { deleted, failed, unanswered, stopped: true,
+          error: `Stopped after ${deleted} deleted: the tab left claude.ai (${e.message}).${tail}` };
+      }
     }
     if (onProgress) onProgress(i + 1, hits.length);
   }

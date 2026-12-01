@@ -8,8 +8,8 @@ import assert from "node:assert/strict";
 
 globalThis.fetch = async () => { throw new Error("no network in tests: inject a fetch stand-in"); };
 
-const { CLAUDE_ORIGIN, tabIdFrom, pageFetch, tabFetch } = await import("../src/modules/claude-sessions/tab-fetch.js");
-const { renameAll } = await import("../src/modules/claude-sessions/rename.js");
+const { CLAUDE_ORIGIN, tabIdFrom, pageFetch, tabFetch, resolveWriterTab } = await import("../src/modules/claude-sessions/tab-fetch.js");
+const { currentTitles, renameAll } = await import("../src/modules/claude-sessions/rename.js");
 const { deleteAll } = await import("../src/modules/claude-sessions/delete.js");
 
 // a stand-in chrome.scripting: re-evaluates the func from its source, as Chrome
@@ -147,4 +147,144 @@ test("a delete through the tab: read 200, DELETE, read 404, all from claude.ai",
   const done = await deleteAll([{ id: "cse_a", title: "doomed" }], { fetch: tabFetch(3, { scripting }) });
   assert.deepEqual(done, { deleted: 1, failed: [], unanswered: 0, stopped: false });
   assert.deepEqual(calls, ["GET", "DELETE", "GET"]);
+});
+
+test("resolveWriterTab refuses bare, gone and non-claude.ai tabs, and returns a tabFetch for a claude.ai tab", async () => {
+  await assert.rejects(resolveWriterTab("", { tabs: { get: async () => { throw new Error("should not call"); } } }),
+    /this page wasn't opened from one/);
+  await assert.rejects(resolveWriterTab("?tab=9", { tabs: { get: async () => { throw new Error("No tab with id: 9."); } } }),
+    /tab this page was opened from is gone/);
+  await assert.rejects(resolveWriterTab("?tab=9", { tabs: { get: async () => ({ url: "https://example.com/x" }) } }),
+    /no longer on claude\.ai/);
+  await assert.rejects(resolveWriterTab("?tab=9", { tabs: { get: async () => ({ url: "" }) } }),
+    /no longer on claude\.ai/);
+  const { scripting } = scriptingFor(CLAUDE_ORIGIN, async () => answer(200, '{"ok":true}'));
+  const send = await resolveWriterTab("?tab=9", { tabs: { get: async () => ({ url: "https://claude.ai/code" }) }, scripting });
+  const r = await send("https://claude.ai/v1/code/sessions/session_x", { method: "DELETE" });
+  assert.equal(r.ok, true);
+});
+
+test("stalled bodies preserve HTTP status: 200 write succeeds, 403 write reports 403, 200 GET fails read-back", async () => {
+  // 200 write with stalled body -> ok: true; rename proceeds to read-back and succeeds
+  const { scripting: okStall } = scriptingFor(CLAUDE_ORIGIN, async (url, init) => {
+    if (init.method === "PUT" || init.method === "DELETE") {
+      return { ok: true, status: 200, text: async () => { throw new Error("body stalled"); } };
+    }
+    return answer(200, '{"response_shape":{"title":"new"}}');
+  });
+  const sendOk = tabFetch(1, { scripting: okStall });
+  const r = await sendOk("https://claude.ai/v1/code/sessions/session_a", { method: "DELETE" });
+  assert.equal(r.ok, true);
+  assert.equal(r.status, 200);
+  const done = await renameAll([["cse_a", "new"]], { fetch: sendOk });
+  assert.deepEqual(done, { ok: 1, failed: [], uncertain: 0, stopped: false });
+
+  // 403 write with stalled body -> reports 403 ("didn't take"), NOT unanswered
+  const { scripting: errStall } = scriptingFor(CLAUDE_ORIGIN, async (url, init) => {
+    if (init.method === "PUT" || init.method === "DELETE") {
+      return { ok: false, status: 403, text: async () => { throw new Error("body stalled"); } };
+    }
+    return answer(200, "{}");
+  });
+  const sendErr = tabFetch(1, { scripting: errStall });
+  const rErr = await renameAll([["cse_a", "new"]], { fetch: sendErr });
+  assert.equal(rErr.stopped, true);
+  assert.match(rErr.error, /didn't take \(rename 403:/);
+  const dErr = await deleteAll([{ id: "cse_a", title: "doomed" }], { fetch: sendErr });
+  assert.equal(dErr.stopped, true);
+  assert.match(dErr.error, /First delete failed \(delete 403:/);
+
+  // 200 GET with stalled body during rename read-back -> accepted, check failed (body stalled)
+  const { scripting: getStall } = scriptingFor(CLAUDE_ORIGIN, async (url, init) => {
+    if (init.method === "PUT") return answer(200, "{}");
+    return { ok: true, status: 200, text: async () => { throw new Error("get body stalled"); } };
+  });
+  const rGet = await renameAll([["cse_a", "new"]], { fetch: tabFetch(1, { scripting: getStall }) });
+  assert.equal(rGet.stopped, true);
+  assert.match(rGet.error, /accepted, but its check failed \(get body stalled\)/);
+});
+
+test("refused reads surface the refusal text instead of bare status 0; delete read-back asks to check the session list", async () => {
+  const { scripting: offOrigin } = scriptingFor("https://example.com", async () => answer(200, "{}"));
+  const sendOff = tabFetch(1, { scripting: offOrigin });
+  await assert.rejects(currentTitles([["cse_a", "new"]], { fetch: sendOff }), /not sent: the tab is on https:\/\/example\.com/);
+
+  // delete precheck refused
+  const pre = await deleteAll([{ id: "cse_a", title: "doomed" }], { fetch: sendOff });
+  assert.equal(pre.stopped, true);
+  assert.match(pre.error, /not sent: the tab is on https:\/\/example\.com/);
+
+  // delete succeeded, then tab left claude.ai before read-back
+  let origin = CLAUDE_ORIGIN;
+  const scriptingMid = {
+    executeScript: async (opts) => {
+      const fn = (0, eval)(`(${opts.func.toString()})`);
+      const saved = { location: globalThis.location, fetch: globalThis.fetch };
+      globalThis.location = { origin };
+      globalThis.fetch = async (url, init) => {
+        if (init.method === "DELETE") { origin = "https://example.com"; return answer(204, ""); }
+        return answer(200, "{}");
+      };
+      try { return [{ result: await fn(...opts.args) }]; }
+      finally { globalThis.location = saved.location; globalThis.fetch = saved.fetch; }
+    },
+  };
+  const rb = await deleteAll([{ id: "cse_a", title: "doomed" }], { fetch: tabFetch(1, { scripting: scriptingMid }) });
+  assert.equal(rb.stopped, true);
+  assert.match(rb.error, /not sent: the tab is on https:\/\/example\.com/);
+  assert.match(rb.error, /check the session list/);
+});
+
+test("renameAll and deleteAll stop immediately at the first mid-run origin refusal", async () => {
+  // rename: first succeeds, then tab leaves claude.ai before item 2 -> item 3 is never injected
+  let origin = CLAUDE_ORIGIN;
+  let renameInjects = 0;
+  const renameScripting = {
+    executeScript: async (opts) => {
+      renameInjects++;
+      const fn = (0, eval)(`(${opts.func.toString()})`);
+      const saved = { location: globalThis.location, fetch: globalThis.fetch };
+      globalThis.location = { origin };
+      globalThis.fetch = async (url, init) => {
+        if (init.method === "PUT") return answer(200, "{}");
+        origin = "https://example.com";
+        return answer(200, '{"response_shape":{"title":"t1"}}');
+      };
+      try { return [{ result: await fn(...opts.args) }]; }
+      finally { globalThis.location = saved.location; globalThis.fetch = saved.fetch; }
+    },
+  };
+  const rDone = await renameAll([["cse_1", "t1"], ["cse_2", "t2"], ["cse_3", "t3"]], { fetch: tabFetch(1, { scripting: renameScripting }) });
+  assert.equal(rDone.stopped, true);
+  assert.equal(rDone.ok, 1);
+  assert.equal(renameInjects, 3, "PUT 1, GET 1, refused PUT 2 — never probed item 3");
+  assert.match(rDone.error, /Stopped after 1\/3 renamed: the tab left claude\.ai.*remaining 2 were not sent/);
+
+  // delete: first succeeds + read-back 404, then tab leaves before item 2 -> item 3 is never injected
+  origin = CLAUDE_ORIGIN;
+  let delInjects = 0;
+  let firstDeleted = false;
+  const delScripting = {
+    executeScript: async (opts) => {
+      delInjects++;
+      const fn = (0, eval)(`(${opts.func.toString()})`);
+      const saved = { location: globalThis.location, fetch: globalThis.fetch };
+      globalThis.location = { origin };
+      globalThis.fetch = async (url, init) => {
+        if (init.method === "DELETE") { firstDeleted = true; return answer(204, ""); }
+        if (firstDeleted) { origin = "https://example.com"; return answer(404, "{}"); }
+        return answer(200, "{}");
+      };
+      try { return [{ result: await fn(...opts.args) }]; }
+      finally { globalThis.location = saved.location; globalThis.fetch = saved.fetch; }
+    },
+  };
+  const dDone = await deleteAll(
+    [{ id: "cse_1", title: "one" }, { id: "cse_2", title: "two" }, { id: "cse_3", title: "three" }],
+    { fetch: tabFetch(1, { scripting: delScripting }) },
+  );
+  assert.equal(dDone.stopped, true);
+  assert.equal(dDone.deleted, 1);
+  assert.equal(delInjects, 4, "GET 1, DELETE 1, GET 1, refused DELETE 2 — never probed item 3");
+  assert.match(dDone.error, /Stopped after 1 deleted: the tab left claude\.ai.*remaining 2 were not sent/);
 });
