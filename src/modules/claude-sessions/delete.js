@@ -6,7 +6,7 @@
 // and the count it printed must all still match at delete time — so a list that changed
 // in between deletes nothing.
 import { API_ORIGIN } from "./listing.js";
-import { sid } from "./rename.js";
+import { sid, diagnosticText, notSentDetail, httpDetail, isAmbiguousHttpError, originStopParts } from "./rename.js";
 
 // The prefix is always the user's own typing — the Deck script's default prefix never
 // appears here — so an empty or whitespace-only one is refused, not defaulted.
@@ -74,21 +74,25 @@ export function confirmHits(stored, prefix, hits, typed) {
 export async function deleteAll(hits, { fetch: doFetch = fetch, timeoutMs = 60_000, onProgress } = {}) {
   const headers = { "anthropic-version": "2023-06-01" };
   const urlOf = (s) => `${API_ORIGIN}/v1/code/sessions/${encodeURIComponent(sid(s.id))}`;
-  // only the status matters: the body is cancelled unread, so the connection is freed
-  // instead of holding a stream nobody drains
+  // only the status matters for HTTP responses: cancel the unread body so the connection
+  // is freed instead of holding a stream nobody drains (refused/0 keeps its text for notSentDetail)
   const get = async (s) => {
     const r = await doFetch(urlOf(s), { credentials: "include", headers, signal: AbortSignal.timeout(timeoutMs) });
-    // best-effort: a stand-in body with no promise-returning cancel must not fail the read
-    try { Promise.resolve(r.body?.cancel?.()).catch(() => {}); } catch { /* nothing to free */ }
+    if (!r.refused && r.status !== 0) {
+      // best-effort: a stand-in body with no promise-returning cancel must not fail the read
+      try { Promise.resolve(r.body?.cancel?.()).catch(() => {}); } catch { /* nothing to free */ }
+    }
     return r;
   };
-  // best-effort diagnostic body read: never lets a stalled error body obscure the HTTP status or originRefused
-  const diagnosticText = async (r) => {
-    try { return typeof r.text === "function" ? (await r.text()).slice(0, 200) : ""; }
-    catch { return ""; }
-  };
-  // a DELETE that throws or times out got no answer: it may still have reached the
-  // server, so it is never reported as a plain failure
+  // Outcomes for a DELETE (TASK-77):
+  // - notSent (tab-fetch refusal, status 0): nothing left the browser;
+  // - unanswered (DELETE threw or timed out): may have reached the server;
+  // - 5xx / 408: server or gateway may have committed before erroring, so read back:
+  //   - 404 -> deleted despite the error;
+  //   - 200 -> confirmed still present (didn't take);
+  //   - anything else or throw -> errorUnverified (uncertain: check the session list);
+  // - other non-OK (e.g. 4xx): server answered with an error;
+  // - 2xx: succeeded.
   const del = async (s) => {
     let r;
     try {
@@ -96,15 +100,62 @@ export async function deleteAll(hits, { fetch: doFetch = fetch, timeoutMs = 60_0
     } catch (err) {
       const e = new Error(`no answer (${(err && err.message) || err}) — it may have been deleted`);
       e.unanswered = true;
+      e.uncertain = true;
       throw e;
     }
-    if (!r.ok) {
-      const e = new Error(`delete ${r.status}: ${await diagnosticText(r)}`);
+    if (r.refused || r.status === 0) {
+      const e = new Error(await notSentDetail(r));
+      e.notSent = true;
       if (r.originRefused) e.originRefused = true;
       throw e;
     }
+    if (!r.ok) {
+      const diag = await diagnosticText(r);
+      const label = httpDetail("delete", r.status, diag);
+      if (isAmbiguousHttpError(r.status)) {
+        let rb;
+        try {
+          rb = await get(s);
+        } catch (rbErr) {
+          const rbMsg = (rbErr && rbErr.message) || String(rbErr);
+          const e = new Error(`${label}, and the read-back failed (${rbMsg})`);
+          e.kind = "errorUnverified";
+          e.status = r.status;
+          e.diag = diag;
+          e.checkDesc = `failed (${rbMsg})`;
+          e.uncertain = true;
+          throw e;
+        }
+        if (rb.status === 404) return { tookAfterError: true, status: r.status, diag };
+        if (rb.status === 200) {
+          const e = new Error(`${label} (still present, read back 200)`);
+          e.kind = "confirmedNotTaken";
+          e.status = r.status;
+          e.diag = diag;
+          throw e;
+        }
+        const rbNotSent = Boolean(rb.refused || rb.status === 0);
+        const rbDetail = rbNotSent ? await notSentDetail(rb) : "";
+        const checkDesc = rbNotSent ? `wasn't sent (${rbDetail})` : `answered ${rb.status}`;
+        const e = new Error(`${label}, and the read-back ${checkDesc}`);
+        e.kind = "errorUnverified";
+        e.status = r.status;
+        e.diag = diag;
+        e.checkDesc = checkDesc;
+        e.checkDetail = rbDetail;
+        e.uncertain = true;
+        if (rb.originRefused) e.originRefused = true;
+        throw e;
+      }
+      const e = new Error(label);
+      e.kind = "httpError";
+      e.status = r.status;
+      e.diag = diag;
+      throw e;
+    }
+    return { tookAfterError: false };
   };
-  if (!hits.length) return { deleted: 0, failed: [], unanswered: 0, stopped: false };
+  if (!hits.length) return { deleted: 0, failed: [], uncertain: 0, stopped: false };
   let preRes;
   try {
     preRes = await get(hits[0]);
@@ -119,13 +170,36 @@ export async function deleteAll(hits, { fetch: doFetch = fetch, timeoutMs = 60_0
         ? `The first session didn't read as present before the delete (${detail}), so a 404 afterwards would prove nothing: stopped, nothing deleted.`
         : `The first session didn't read as present before the delete (answered ${preRes.status}), so a 404 afterwards would prove nothing: stopped, nothing deleted.` };
   }
+  let firstOutcome;
   try {
-    await del(hits[0]);
+    firstOutcome = await del(hits[0]);
   } catch (e) {
-    return { deleted: 0, failed: [], stopped: true,
-      error: e.unanswered
-        ? `First delete got ${e.message}: stopped, nothing else deleted — check the session list before running again.`
-        : `First delete failed (${e.message}): stopped, nothing else deleted.` };
+    if (e.unanswered) {
+      return { deleted: 0, failed: [], uncertain: 1, stopped: true,
+        error: `First delete got ${e.message}: stopped, nothing else deleted — check the session list before running again.` };
+    }
+    if (e.notSent) {
+      return { deleted: 0, failed: [], uncertain: 0, stopped: true,
+        error: `First delete wasn't sent (${e.message}): stopped, nothing deleted.` };
+    }
+    if (e.kind === "confirmedNotTaken") {
+      const detail = e.diag ? ` (${e.diag})` : "";
+      return { deleted: 0, failed: [], uncertain: 0, stopped: true,
+        error: `First delete answered ${e.status}${detail}, and the read-back still found it (200) — it didn't take: stopped, nothing deleted.` };
+    }
+    if (e.kind === "errorUnverified") {
+      const detail = e.diag ? ` (${e.diag})` : "";
+      return { deleted: 0, failed: [], uncertain: 1, stopped: true,
+        error: `First delete answered ${e.status}${detail}, and the read-back ${e.checkDesc}: stopped, nothing else deleted — it may have been deleted; check the session list before running again.` };
+    }
+    return { deleted: 0, failed: [], uncertain: 0, stopped: true,
+      error: `First delete answered with an error (${e.message}): stopped, nothing else deleted.` };
+  }
+  if (firstOutcome.tookAfterError) {
+    if (onProgress) onProgress(1, hits.length);
+    const detail = firstOutcome.diag ? ` (${firstOutcome.diag})` : "";
+    return { deleted: 1, failed: [], uncertain: 0, stopped: true,
+      error: `First delete answered ${firstOutcome.status}${detail}, but the read-back returned 404 — the first session was deleted despite the error: stopped, nothing else deleted.` };
   }
   let readBackRes;
   try {
@@ -143,31 +217,43 @@ export async function deleteAll(hits, { fetch: doFetch = fetch, timeoutMs = 60_0
   }
   const failed = [];
   let deleted = 1;
-  // of failed, the DELETEs with no answer: they may have been deleted, so the page
-  // counts them apart from the refusals
-  let unanswered = 0;
+  // of failed, the DELETEs that may have happened (no answer, or 5xx/408 whose read-back
+  // didn't confirm 200 or 404): counted apart from confirmed failures and not-sent items
+  let uncertain = 0;
+  let verifiedAfterError = 0;
   if (onProgress) onProgress(1, hits.length); // the verified first delete counts too: the bar never jumps 0 → 2
   for (let i = 1; i < hits.length; i++) {
     try {
-      await del(hits[i]);
+      const outcome = await del(hits[i]);
       deleted++;
+      if (outcome.tookAfterError) verifiedAfterError++;
     } catch (e) {
-      if (e.unanswered) unanswered++;
-      failed.push(`${hits[i].title}: ${e.message}`);
+      const isUncertain = Boolean(e.uncertain || e.unanswered);
+      if (isUncertain) uncertain++;
+      if (e.notSent) {
+        failed.push(`${hits[i].title}: not sent (${e.message})`);
+      } else if (e.kind === "errorUnverified") {
+        failed.push(`${hits[i].title}: ${e.message} — it may have been deleted; check the session list`);
+      } else {
+        failed.push(`${hits[i].title}: ${e.message}`);
+      }
       // if the tab left claude.ai mid-run, stop immediately instead of probing every remaining session
       if (e.originRefused) {
-        const earlierRefused = failed.length - 1 - unanswered;
-        const clauses = [];
-        if (earlierRefused) clauses.push(`${earlierRefused} failed`);
-        if (unanswered) clauses.push(`${unanswered} got no answer (may have been deleted — check the session list)`);
-        const summary = clauses.length ? `; ${clauses.join(", ")}` : "";
-        const notSent = hits.length - i - 1;
-        const tail = notSent === 0 ? "" : notSent === 1 ? " 1 later session was not sent." : ` ${notSent} later sessions were not sent.`;
-        return { deleted, failed, unanswered, stopped: true,
-          error: `Stopped after ${deleted} deleted${summary}: the tab left claude.ai on "${hits[i].title}" (${e.message}).${tail}` };
+        const { summary, tail } = originStopParts({
+          failedCount: failed.length,
+          uncertain,
+          currentUncertain: isUncertain,
+          remaining: hits.length - i - 1,
+          uncertainLabel: "may have been deleted (check the session list)",
+        });
+        const where = e.kind === "errorUnverified"
+          ? `during "${hits[i].title}"'s read-back after a ${e.status} answer (not sent: ${e.checkDetail}) — check the session list.`
+          : `on "${hits[i].title}" (not sent: ${e.message}).`;
+        return { deleted, failed, uncertain, ...(verifiedAfterError ? { verifiedAfterError } : {}), stopped: true,
+          error: `Stopped after ${deleted} deleted${summary}: the tab left claude.ai ${where}${tail}` };
       }
     }
     if (onProgress) onProgress(i + 1, hits.length);
   }
-  return { deleted, failed, unanswered, stopped: false };
+  return { deleted, failed, uncertain, ...(verifiedAfterError ? { verifiedAfterError } : {}), stopped: false };
 }

@@ -87,6 +87,9 @@ let knownFileError = "";
 // overwrites text the user typed or pasted while the read was in flight
 let knownEditRev = 0;
 let knownNoteTimer = null;
+// reuse the last validated map on Export click so a loaded multi-MB file isn't parsed twice
+let cachedKnownText = null;
+let cachedKnown = null;
 const syncExportControls = () => {
   $("export-run").disabled = exportRunning;
   resumeRun.disabled = exportRunning;
@@ -96,9 +99,12 @@ const syncExportControls = () => {
 const syncKnownNote = () => {
   clearTimeout(knownNoteTimer);
   const note = $("known-note");
+  const text = $("known").value;
   const said = knownFileError
-    ? { text: knownFileError, cls: "warn" }
-    : knownNote($("known").value, knownFileName);
+    ? { text: knownFileError, cls: "warn", known: null }
+    : knownNote(text, knownFileName);
+  cachedKnownText = said.known ? text : null;
+  cachedKnown = said.known || null;
   if (note.textContent !== said.text) note.textContent = said.text;
   note.className = said.cls;
   syncExportControls();
@@ -118,6 +124,8 @@ $("known").addEventListener("input", () => {
   knownEditRev++;
   knownFileName = "";
   knownFileError = "";
+  cachedKnownText = null;
+  cachedKnown = null;
   syncExportControls();
   // debounce advisory parsing while typing/pasting so a multi-MB box stays responsive
   clearTimeout(knownNoteTimer);
@@ -206,7 +214,7 @@ $("export-run").addEventListener("click", () => exportBusy(async () => {
     if (knownFileError) throw new Error(knownFileError);
     runKnownText = $("known").value;
     runKnownFileName = knownFileName;
-    const known = parseKnown(runKnownText);
+    const known = (cachedKnown && runKnownText === cachedKnownText) ? cachedKnown : parseKnown(runKnownText);
     const { skip, partStart } = parseResume($("resume").value);
     const run = runKey(); // the run's key, taken at click time: it names every part file
     exportPanel.say("Listing every session (active, paused, archived)…");

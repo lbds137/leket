@@ -73,7 +73,7 @@ export async function resolveWriterTab(search, { tabs = globalThis.chrome?.tabs,
 // a tab that never answers at all, a frozen or discarded one: by the time it fires, a
 // late injection can only refuse. What comes back:
 // - a refusal (the tab left claude.ai, or started too late): a non-OK answer with
-//   status 0 whose text says nothing was sent, so the runs report it as "didn't take",
+//   status 0 whose text says nothing was sent, so the runs report it as "not sent",
 //   never as "may have taken" (`originRefused: true` when the tab left claude.ai);
 // - a throw (the fetch failed in the tab, no answer from the tab, the tab closed): the
 //   runs treat it as unanswered, since the request may have gone out;

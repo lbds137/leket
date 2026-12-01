@@ -45,10 +45,36 @@ export function parseRenames(text) {
 }
 
 // best-effort diagnostic body read: never lets a stalled error body obscure the HTTP status or originRefused
-const diagnosticText = async (r) => {
+export const diagnosticText = async (r) => {
   try { return typeof r.text === "function" ? (await r.text()).slice(0, 200) : ""; }
   catch { return ""; }
 };
+
+// strip any leading "not sent: " prefix tabFetch already added so messages never stutter
+export const notSentDetail = async (r) => {
+  const raw = (await diagnosticText(r)).replace(/^not sent:\s*/i, "").trim();
+  return raw || "status 0";
+};
+
+// format an HTTP error status with optional diagnostic body snippet (no dangling colon when empty)
+export const httpDetail = (verb, status, diag) => (diag ? `${verb} ${status}: ${diag}` : `${verb} ${status}`);
+
+// HTTP statuses where a server or gateway may have committed the write before answering
+export const isAmbiguousHttpError = (status) => (status >= 500 && status < 600) || status === 408;
+
+// Shared mid-run origin-stop summary + tail formatting for renameAll and deleteAll.
+// `currentUncertain` is true when the current item itself was already sent (2xx or 5xx/408)
+// and the tab left claude.ai during its read-back (already counted in `uncertain`).
+export function originStopParts({ failedCount, uncertain, currentUncertain, remaining, uncertainLabel }) {
+  const earlierUncertain = currentUncertain ? uncertain - 1 : uncertain;
+  const earlierRefused = currentUncertain ? (failedCount - uncertain) : (failedCount - 1 - uncertain);
+  const clauses = [];
+  if (earlierRefused) clauses.push(`${earlierRefused} failed`);
+  if (earlierUncertain) clauses.push(`${earlierUncertain} ${uncertainLabel}`);
+  const summary = clauses.length ? `; ${clauses.join(", ")}` : "";
+  const tail = remaining === 0 ? "" : remaining === 1 ? " 1 later session was not sent." : ` ${remaining} later sessions were not sent.`;
+  return { summary, tail };
+}
 
 // Each entry's current title, read live like the script's first loop does — the keys are
 // the ids exactly as the list carries them, which is what orderRenames looks up.
@@ -94,9 +120,9 @@ export function orderRenames(list, currentTitles) {
 
 // The run: PUT {title}, then GET and require response_shape.title === target. A failure
 // at index 0 (after orderRenames) stops the whole list — nothing else was changed. A
-// later one is recorded and the run goes on; when it may still have taken (no answer, or
-// accepted but the read-back failed or differed) its line says so and it counts in
-// `uncertain`, apart from the refusals.
+// later one is recorded and the run goes on; when it may still have taken (no answer,
+// accepted but unverified, or 5xx/408 whose read-back failed) its line says so and it
+// counts in `uncertain`, apart from confirmed failures and not-sent items.
 export async function renameAll(list, { fetch: doFetch = fetch, timeoutMs = 60_000, onProgress } = {}) {
   const headers = { "anthropic-version": "2023-06-01", "content-type": "application/json" };
   const titleOf = async (id) => {
@@ -112,9 +138,15 @@ export async function renameAll(list, { fetch: doFetch = fetch, timeoutMs = 60_0
     if (typeof title !== "string") throw new Error("read: no response_shape.title (the API shape changed)");
     return title;
   };
-  // three outcomes, for the first rename's stop line and every later line: refused (a non-OK answer: it
-  // didn't take), unanswered (the PUT threw or timed out: it may have reached the
-  // server), and accepted but unverified (2xx, then the read-back failed or differed)
+  // Outcomes for a write (TASK-77):
+  // - notSent (tab-fetch refusal, status 0): nothing left the browser;
+  // - unanswered (PUT threw or timed out): may have reached the server;
+  // - 5xx / 408: server or gateway may have committed before erroring, so read back:
+  //   - read-back matches target -> took despite the error;
+  //   - read-back differs -> confirmed didn't take;
+  //   - read-back failed -> errorUnverified (uncertain: check that session);
+  // - other non-OK (e.g. 4xx): server answered with an error;
+  // - 2xx accepted: read back; failure/mismatch is acceptedUnverified (uncertain).
   const rename = async (id, title) => {
     let r;
     try {
@@ -125,11 +157,45 @@ export async function renameAll(list, { fetch: doFetch = fetch, timeoutMs = 60_0
     } catch (err) {
       const e = err instanceof Error ? err : new Error(String(err));
       e.unanswered = true;
+      e.uncertain = true;
+      throw e;
+    }
+    if (r.refused || r.status === 0) {
+      const e = new Error(await notSentDetail(r));
+      e.notSent = true;
+      if (r.originRefused) e.originRefused = true;
       throw e;
     }
     if (!r.ok) {
-      const e = new Error(`rename ${r.status}: ${await diagnosticText(r)}`);
-      if (r.originRefused) e.originRefused = true;
+      const diag = await diagnosticText(r);
+      const label = httpDetail("rename", r.status, diag);
+      if (isAmbiguousHttpError(r.status)) {
+        let now;
+        try {
+          now = await titleOf(id);
+        } catch (rbErr) {
+          const rbMsg = (rbErr && rbErr.message) || String(rbErr);
+          const e = new Error(`${label}, and its check failed (${rbMsg})`);
+          e.kind = "errorUnverified";
+          e.status = r.status;
+          e.diag = diag;
+          e.checkError = rbMsg;
+          e.uncertain = true;
+          if (rbErr?.originRefused) e.originRefused = true;
+          throw e;
+        }
+        if (now === title) return { tookAfterError: true, status: r.status, diag };
+        const e = new Error(`${label} (read back "${now}")`);
+        e.kind = "confirmedNotTaken";
+        e.status = r.status;
+        e.diag = diag;
+        e.readBack = now;
+        throw e;
+      }
+      const e = new Error(label);
+      e.kind = "httpError";
+      e.status = r.status;
+      e.diag = diag;
       throw e;
     }
     try {
@@ -138,49 +204,90 @@ export async function renameAll(list, { fetch: doFetch = fetch, timeoutMs = 60_0
     } catch (err) {
       const e = err instanceof Error ? err : new Error(String(err));
       e.accepted = true;
+      e.uncertain = true;
       throw e;
     }
+    return { tookAfterError: false };
   };
   const failed = [];
   let ok = 0;
-  // later renames that may still have taken (no answer, or accepted but unverified):
-  // their lines say so themselves, and the page counts them apart from the refusals
+  // renames that may still have taken (no answer, accepted but unverified, or 5xx/408
+  // whose read-back failed): counted apart from confirmed failures and not-sent items
   let uncertain = 0;
   for (const [i, [id, title]] of list.entries()) {
     try {
-      await rename(id, title);
+      const outcome = await rename(id, title);
       ok++;
+      if (i === 0 && outcome.tookAfterError) {
+        if (onProgress) onProgress(1, list.length);
+        const detail = outcome.diag ? ` (${outcome.diag})` : "";
+        return {
+          ok, failed, uncertain, stopped: true,
+          error: `Stopped: the first rename answered ${outcome.status}${detail}, but the read-back shows it took (title is now "${title}"). Nothing else was changed.`,
+        };
+      }
     } catch (err) {
-      if (i > 0 && (err.accepted || err.unanswered)) {
+      const isUncertain = Boolean(err.uncertain || err.accepted || err.unanswered);
+      if (i === 0) {
+        if (err.notSent) {
+          failed.push(`${id}: not sent (${err.message})`);
+          return { ok, failed, uncertain: 0, stopped: true,
+            error: `Stopped: the first rename wasn't sent (${err.message}). Nothing else was changed.` };
+        }
+        if (err.accepted) {
+          failed.push(`${id}: ${err.message}`);
+          return { ok, failed, uncertain: 1, stopped: true,
+            error: `Stopped: the first rename was accepted, but its check failed (${err.message}) — it may have taken (the server can also normalise a title); check that session. Nothing else was changed.` };
+        }
+        if (err.unanswered) {
+          failed.push(`${id}: ${err.message}`);
+          return { ok, failed, uncertain: 1, stopped: true,
+            error: `Stopped: the first rename got no answer (${err.message}) — it may have taken; check that session. Nothing else was changed.` };
+        }
+        if (err.kind === "confirmedNotTaken") {
+          const detail = err.diag ? ` (${err.diag})` : "";
+          failed.push(`${id}: ${err.message}`);
+          return { ok, failed, uncertain: 0, stopped: true,
+            error: `Stopped: the first rename answered ${err.status}${detail} and read back "${err.readBack}" — it didn't take. Nothing else was changed.` };
+        }
+        if (err.kind === "errorUnverified") {
+          const detail = err.diag ? ` (${err.diag})` : "";
+          failed.push(`${id}: ${err.message} — it may have taken; check that session`);
+          return { ok, failed, uncertain: 1, stopped: true,
+            error: `Stopped: the first rename answered ${err.status}${detail}, and its check failed (${err.checkError}) — it may have taken; check that session. Nothing else was changed.` };
+        }
+        failed.push(`${id}: ${err.message}`);
+        return { ok, failed, uncertain: 0, stopped: true,
+          error: `Stopped: the first rename answered with an error (${err.message}). Nothing else was changed.` };
+      }
+      if (isUncertain) {
         uncertain++;
         failed.push(err.accepted
           ? `${id}: accepted, but its check failed (${err.message}) — it may have taken (the server can also normalise a title); check that session`
-          : `${id}: no answer (${err.message}) — it may have taken; check that session`);
+          : err.unanswered
+            ? `${id}: no answer (${err.message}) — it may have taken; check that session`
+            : `${id}: ${err.message} — it may have taken; check that session`);
+      } else if (err.notSent) {
+        failed.push(`${id}: not sent (${err.message})`);
       } else {
         failed.push(`${id}: ${err.message}`);
       }
-      if (i === 0) {
-        return { ok, failed, stopped: true,
-          error: err.accepted
-            ? `Stopped: the first rename was accepted, but its check failed (${err.message}) — it may have taken (the server can also normalise a title); check that session. Nothing else was changed.`
-            : err.unanswered
-              ? `Stopped: the first rename got no answer (${err.message}) — it may have taken; check that session. Nothing else was changed.`
-              : `Stopped: the first rename didn't take (${err.message}). Nothing else was changed.` };
-      }
       // if the tab left claude.ai mid-run, stop immediately instead of probing every remaining session
       if (err.originRefused) {
-        const earlierUncertain = err.accepted ? uncertain - 1 : uncertain;
-        const earlierRefused = err.accepted ? (failed.length - uncertain) : (failed.length - 1 - uncertain);
-        const clauses = [];
-        if (earlierRefused) clauses.push(`${earlierRefused} failed`);
-        if (earlierUncertain) clauses.push(`${earlierUncertain} may have taken (check those sessions)`);
-        const summary = clauses.length ? `; ${clauses.join(", ")}` : "";
-        const notSent = list.length - i - 1;
-        const tail = notSent === 0 ? "" : notSent === 1 ? " 1 later session was not sent." : ` ${notSent} later sessions were not sent.`;
+        const { summary, tail } = originStopParts({
+          failedCount: failed.length,
+          uncertain,
+          currentUncertain: isUncertain,
+          remaining: list.length - i - 1,
+          uncertainLabel: "may have taken (check those sessions)",
+        });
+        const where = err.accepted
+          ? `during ${id}'s read-back (${err.message}) — check that session.`
+          : err.kind === "errorUnverified"
+            ? `during ${id}'s read-back after a ${err.status} answer (${err.checkError}) — check that session.`
+            : `on ${id} (not sent: ${err.message}).`;
         return { ok, failed, uncertain, stopped: true,
-          error: err.accepted
-            ? `Stopped after ${ok}/${list.length} renamed${summary}: the tab left claude.ai during ${id}'s read-back (${err.message}) — check that session.${tail}`
-            : `Stopped after ${ok}/${list.length} renamed${summary}: the tab left claude.ai on ${id} (${err.message}).${tail}` };
+          error: `Stopped after ${ok}/${list.length} renamed${summary}: the tab left claude.ai ${where}${tail}` };
       }
     }
     if (onProgress) onProgress(i + 1, list.length);

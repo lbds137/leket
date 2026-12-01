@@ -3,10 +3,10 @@ id: TASK-76
 title: >-
   claude.ai pages (owner-only): Resume button, list-based Rename/Delete,
   chat-outputs prefill
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-11-30T19:03:00Z'
-updated_date: '2026-12-01T21:25:15Z'
+updated_date: '2026-12-01T21:53:00Z'
 labels: []
 dependencies: []
 priority: medium
@@ -39,4 +39,6 @@ Lila 11-30 16:2x (after the TASK-71 live rerun: 'the UX could be a lot better'):
 Slice 3 (Delete list) merged in #288 (0.20.24). Next slice: chat-outputs prefill, then TASK-77.
 
 12-01 16:25: slice 4 (chat-outputs prefill, 0.20.26) ready for PR on worktree-task-76-prefill; openai/gpt-6.2-astra cross-family review folded in; smoke red-proved.
+
+12-01: all four slices shipped (#285 Resume button 0.20.21, #287 Rename list 0.20.23, #288 Delete list 0.20.24, #290 chat-outputs prefill 0.20.26); closed alongside TASK-77 (0.20.27).
 <!-- SECTION:NOTES:END -->
