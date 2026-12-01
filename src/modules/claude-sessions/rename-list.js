@@ -1,15 +1,37 @@
 // The Rename section's list (TASK-76): the listing as rows, a search over them, and the
 // edits turned into the same [id, title] pairs the paste box takes — so a list rename
 // runs through parseRenames' id checks, orderRenames' first-real-change rule and
-// renameAll's read-back exactly like a pasted one. Pure: page.js owns the DOM.
+// renameAll's read-back exactly like a pasted one. Pure: page.js owns the DOM. The
+// Delete list draws its rows with listRows and filterRows too.
+import { plural } from "../../lib/plural.js";
 
 // listing Map → rows, newest activity first. An untitled session stays in the list but
 // can't be edited: the rename run reads every target's current title first and stops
 // on one it can't read as a string (currentTitles), so its edit would stop the whole run.
+// The order compares parsed times, not strings: a time with an offset ("+05:00") sorts
+// wrong as text. A missing or unreadable time sorts last; ties keep the listing's order.
 export function listRows(sessions) {
+  const when = (s) => {
+    const t = Date.parse(s.last_event_at ?? "");
+    return Number.isNaN(t) ? -Infinity : t;
+  };
   return [...sessions.values()]
-    .map((s) => ({ id: s.id, title: typeof s.title === "string" ? s.title : null, last: String(s.last_event_at ?? "") }))
-    .sort((a, b) => (a.last < b.last ? 1 : a.last > b.last ? -1 : 0));
+    .map((s) => ({ id: s.id, title: typeof s.title === "string" ? s.title : null, at: when(s) }))
+    .sort((a, b) => (a.at === b.at ? 0 : b.at - a.at))
+    .map(({ id, title }) => ({ id, title }));
+}
+
+// the line over the Rename list: listed, shown, edited — and how many edits the search
+// (or the drawing cap) hides, since those are sent too. stale: the re-list after a run
+// failed, so the titles are from before it and the list sleeps until a Load succeeds.
+export function listNote(rows, edits, query, cap, { stale = false } = {}) {
+  const shown = filterRows(rows, query);
+  const drawn = new Set(shown.slice(0, cap).map((r) => r.id));
+  const hidden = [...edits.keys()].filter((id) => !drawn.has(id)).length;
+  const capped = shown.length > cap ? ` (the first ${cap} drawn: search to narrow)` : "";
+  return `${plural(rows.length, "session")} listed, ${shown.length} shown${capped}; ${edits.size} edited.`
+    + (hidden ? ` ${hidden} edited ${hidden === 1 ? "one isn't" : "ones aren't"} shown, and will be sent too.` : "")
+    + (stale ? " The list couldn't refresh after the run, so its titles are from before it: click Load sessions to edit again." : "");
 }
 
 // the search: every word must appear in the title or the id, case-insensitively. An

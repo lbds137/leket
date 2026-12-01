@@ -22,6 +22,20 @@ export function findHits(sessions, prefix) {
   return [...sessions.values()].filter((s) => typeof s.title === "string" && s.title.startsWith(prefix));
 }
 
+// The line over the Delete list (TASK-76). The list is the dry run's matches — the
+// prefix is the only selector — and the search only narrows what is drawn, so the line
+// says in words that Delete takes every match, shown or not, and how many that is. A
+// prefix box edited since the dry run is named: the list (and the delete) still belong
+// to the dry run's prefix until it runs again.
+export function matchNote({ listed, matches, shown, cap, prefix, boxPrefix }) {
+  const n = matches;
+  const all = n === 1 ? "it" : `all ${n}`;
+  const capped = shown > cap ? ` (the first ${cap} drawn: search to narrow)` : "";
+  return `${listed} session${listed === 1 ? "" : "s"} listed; ${n} titled with "${prefix}"`
+    + (n ? `, and Delete deletes ${all}, whether the search shows ${n === 1 ? "it" : "them"} or not. ${shown} shown${capped}.` : ": nothing to delete.")
+    + (boxPrefix !== prefix ? ` The prefix box now reads "${boxPrefix}": this list is the dry run's — click Dry run to list that prefix.` : "");
+}
+
 // The typed confirm count must equal the current hit count, exactly, and be plain
 // decimal digits (/^\d+$/): Number() would read "0x10" as 16 or "1e2" as 100, and a
 // count nobody would type must not pass. A stale count (the list changed since the dry

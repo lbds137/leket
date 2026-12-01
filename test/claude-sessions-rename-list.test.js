@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-const { listRows, filterRows, editedPairs, pruneEdits } = await import("../src/modules/claude-sessions/rename-list.js");
+const { listRows, filterRows, editedPairs, pruneEdits, listNote } = await import("../src/modules/claude-sessions/rename-list.js");
 const { parseRenames } = await import("../src/modules/claude-sessions/rename.js");
 
 const listing = (...sessions) => new Map(sessions.map((s) => [s.id, s]));
@@ -63,4 +63,36 @@ test("pruneEdits: done and gone edits drop; a failed one stays for the retry", (
   const rows = listRows(listing(s("cse_done", "new"), s("cse_failed", "still old"), s("cse_untitled", null)));
   pruneEdits(edits, rows);
   assert.deepEqual([...edits.keys()], ["cse_failed"]);
+});
+
+test("listRows orders by time, not text: an offset time sorts where it falls; a missing time sorts last", () => {
+  // as text, the +05:00 time (03:00 local) sorts after the Z time (00:00) on the same
+  // day, but it is 22:00 UTC the day before, so it is the older of the two
+  const rows = listRows(listing(
+    s("cse_offset", "a", "2026-03-01T03:00:00+05:00"),
+    s("cse_utc", "b", "2026-03-01T00:00:00Z"),
+    s("cse_none", "c", undefined),
+    s("cse_junk", "d", "not a time"),
+  ));
+  assert.deepEqual(rows.map((r) => r.id).slice(0, 2), ["cse_utc", "cse_offset"]);
+  assert.deepEqual(rows.map((r) => r.id).slice(2).sort(), ["cse_junk", "cse_none"]);
+});
+
+test("listNote: counts in words, one and many; the cap is named; hidden edits are counted", () => {
+  const one = listRows(listing(s("cse_a", "alpha")));
+  assert.equal(listNote(one, new Map(), "", 200), "1 session listed, 1 shown; 0 edited.");
+  const rows = listRows(listing(s("cse_a", "alpha"), s("cse_b", "beta"), s("cse_c", "gamma")));
+  assert.equal(listNote(rows, new Map([["cse_a", "x"]]), "beta", 200),
+    "3 sessions listed, 1 shown; 1 edited. 1 edited one isn't shown, and will be sent too.");
+  assert.equal(listNote(rows, new Map([["cse_a", "x"], ["cse_c", "y"]]), "beta", 200),
+    "3 sessions listed, 1 shown; 2 edited. 2 edited ones aren't shown, and will be sent too.");
+  // past the cap: the undrawn rows' edits count as hidden even though the search shows them
+  assert.equal(listNote(rows, new Map([["cse_c", "y"]]), "", 2),
+    "3 sessions listed, 3 shown (the first 2 drawn: search to narrow); 1 edited. 1 edited one isn't shown, and will be sent too.");
+});
+
+test("listNote: a failed refresh appends the stale line, after the counts", () => {
+  const rows = listRows(listing(s("cse_a", "alpha")));
+  const note = listNote(rows, new Map(), "", 200, { stale: true });
+  assert.match(note, /^1 session listed, 1 shown; 0 edited\. The list couldn't refresh after the run, so its titles are from before it: click Load sessions to edit again\.$/);
 });

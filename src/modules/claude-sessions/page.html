@@ -17,8 +17,8 @@ button{font:inherit;margin:4px 12px 4px 0}
 #rename-status,#delete-status,#export-status,#export-resume{font-size:15px}
 progress{width:100%;margin:8px 0}
 ul{padding-left:20px}
-#rename-rows{list-style:none;padding:0;max-height:420px;overflow:auto}
-#rename-rows li{margin:6px 0}
+#rename-rows,#delete-rows{list-style:none;padding:0;max-height:420px;overflow:auto}
+#rename-rows li,#delete-rows li{margin:6px 0}
 #rename-rows input{width:100%}
 .mark{color:var(--muted);font-size:13px}
 </style>
@@ -47,7 +47,7 @@ ul{padding-left:20px}
 <h2>Rename sessions</h2>
 <p class="advice">Load sessions lists every session; the search narrows the list, and you edit titles in place. Rename edited sends every edited title, shown by the search or not. Untitled sessions can't be renamed here.</p>
 <p><button id="rename-load">Load sessions</button> <label>Search <input id="rename-search" type="search" size="30" disabled></label> <button id="rename-list-run" disabled>Rename edited</button></p>
-<p id="rename-list-note" class="advice" hidden></p>
+<p id="rename-list-note" class="advice" aria-live="polite" hidden></p>
 <ul id="rename-rows"></ul>
 <p class="advice">Or paste the generated rename list: the whole generated file as-is, just its window.CLAUDE_RENAMES = [...]; line, or the bare JSON array of [id, title] pairs. The first rename must be a real change, and every rename is read back.</p>
 <textarea id="renames" rows="8" placeholder='[["cse_…", "New title"], …]'></textarea>
@@ -60,9 +60,13 @@ ul{padding-left:20px}
 <section id="delete">
 <h2>Delete sessions</h2>
 <p class="advice">Archive transcripts locally (sessions export + claude-sessions-split) before deleting.</p>
-<p>Title prefix <input id="prefix" size="40" placeholder="sessions whose title starts with this"> <button id="dry-run">Dry run</button></p>
-<p>Confirm count <input id="delete-confirm" size="6" inputmode="numeric"> <button id="delete-run">Delete</button></p>
-<p class="advice">The dry run lists and counts only. To delete, type the count it printed — a count that no longer matches deletes nothing. The first delete is read back before the rest run.</p>
+<p><label>Title prefix <input id="prefix" size="40" placeholder="sessions whose title starts with this"></label> <button id="dry-run">Dry run</button></p>
+<p class="advice">The dry run lists every session and shows the ones whose title starts with the prefix: Delete deletes every one of them. The search below only narrows what's shown, never what's deleted.</p>
+<p><label>Search the matches <input id="delete-search" type="search" size="30" disabled></label></p>
+<p id="delete-list-note" class="advice" aria-live="polite" hidden></p>
+<ul id="delete-rows"></ul>
+<p><label>Confirm count <input id="delete-confirm" size="6" inputmode="numeric"></label> <button id="delete-run">Delete</button></p>
+<p class="advice">To delete, type the count the dry run printed — a count that no longer matches deletes nothing, and the sessions are listed again at delete time. The first delete is read back before the rest run.</p>
 <p id="delete-status" hidden></p>
 <progress id="delete-bar" hidden></progress>
 <ul id="delete-failures"></ul>

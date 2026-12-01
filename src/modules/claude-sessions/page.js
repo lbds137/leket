@@ -8,8 +8,8 @@
 // owns the run — a popup would die on focus loss — so the buttons say to keep it open.
 import { listSessions } from "./listing.js";
 import { parseRenames, orderRenames, renameAll, currentTitles } from "./rename.js";
-import { listRows, filterRows, editedPairs, pruneEdits, unedited } from "./rename-list.js";
-import { checkPrefix, findHits, confirmHits, deleteAll } from "./delete.js";
+import { listRows, filterRows, editedPairs, pruneEdits, unedited, listNote } from "./rename-list.js";
+import { checkPrefix, findHits, confirmHits, deleteAll, matchNote } from "./delete.js";
 import { parseKnown, parseResume, exportSessions, runKey } from "./export.js";
 import { createSaves, savePartOrStop } from "./save.js";
 import { resumeLine, stopMessage, finalLine, lateNote, renameDoneLine, deleteDoneLine } from "./narration.js";
@@ -101,8 +101,9 @@ resumeRun.addEventListener("click", () => {
   $("export-run").click();
 });
 
-// a button (or pair of buttons) sleeps while its run is in flight, so a double click
-// can't double-delete and a dry run can't race a delete
+// the Export section's buttons sleep while its run is in flight, so a double click can't
+// start a second export (Rename and Delete each have their own owner, renameBusy and
+// deleteBusy, since their lists redraw mid-run)
 const busy = async (button, run) => {
   const buttons = Array.isArray(button) ? button : [button];
   for (const b of buttons) b.disabled = true;
@@ -221,30 +222,31 @@ const listRun = $("rename-list-run");
 // redraws rows, and a redraw must not wake anything before the run is over; otherwise
 // the list's button names how many it will send, and sleeps with nothing edited
 let renameRunning = false;
+// the re-list after a run failed: the rows' titles are from before the run, and edits
+// that took would still count, so the inputs and Rename edited sleep until a Load
+// succeeds (Load itself stays awake)
+let renameStale = false;
 const syncRenameControls = () => {
   const n = renameEdits.size;
   $("rename-run").disabled = renameRunning;
   $("rename-load").disabled = renameRunning;
   listRun.textContent = n ? `Rename ${plural(n, "edited session")}` : "Rename edited";
-  listRun.disabled = renameRunning || !n;
-  for (const input of $("rename-rows").querySelectorAll("input")) input.disabled = renameRunning;
+  listRun.disabled = renameRunning || renameStale || !n;
+  for (const input of $("rename-rows").querySelectorAll("input")) input.disabled = renameRunning || renameStale;
 };
-// the line over the list: listed, shown, edited — and how many edits the search hides,
-// since those are sent too
+// a note under aria-live is written only when its words change: rewriting the same
+// text on every keystroke would have a screen reader repeat it
+const setNote = (el, text) => {
+  if (el.textContent !== text) el.textContent = text;
+  el.hidden = false;
+};
 const showListNote = () => {
-  const shown = filterRows(renameRows, $("rename-search").value);
-  const drawn = new Set(shown.slice(0, ROW_CAP).map((r) => r.id));
-  const hidden = [...renameEdits.keys()].filter((id) => !drawn.has(id)).length;
-  const cap = shown.length > ROW_CAP ? ` (the first ${ROW_CAP} drawn: search to narrow)` : "";
-  const note = $("rename-list-note");
-  note.textContent = `${plural(renameRows.length, "session")} listed, ${shown.length} shown${cap}; ${renameEdits.size} edited.`
-    + (hidden ? ` ${hidden} edited ${hidden === 1 ? "one isn't" : "ones aren't"} shown, and will be sent too.` : "");
-  note.hidden = false;
+  setNote($("rename-list-note"), listNote(renameRows, renameEdits, $("rename-search").value, ROW_CAP, { stale: renameStale }));
   syncRenameControls();
 };
 const renderRows = () => {
   const shown = filterRows(renameRows, $("rename-search").value);
-  $("rename-rows").replaceChildren(...shown.slice(0, ROW_CAP).map((r) => {
+  $("rename-rows").replaceChildren(...shown.slice(0, ROW_CAP).map((r, i) => {
     const li = document.createElement("li");
     if (r.title === null) {
       li.textContent = `${r.id} — untitled; can't be renamed here`;
@@ -258,6 +260,9 @@ const renderRows = () => {
     // the edited marker is words, never colour alone: what it was, under the new text
     const mark = document.createElement("span");
     mark.className = "mark";
+    // tied to its input, so a screen reader reads "edited — was: …" with the field
+    mark.id = `rename-mark-${i}`;
+    input.setAttribute("aria-describedby", mark.id);
     const sync = () => { mark.textContent = renameEdits.has(r.id) ? `edited — was: ${r.title}` : ""; };
     input.addEventListener("input", () => {
       if (unedited(input.value, r.title)) renameEdits.delete(r.id);
@@ -275,6 +280,7 @@ const renderRows = () => {
 // failed rename keeps its edit and the next click retries only it
 const loadRows = async () => {
   renameRows = listRows(await listSessions());
+  renameStale = false;
   pruneEdits(renameEdits, renameRows);
   $("rename-search").disabled = false;
   renderRows();
@@ -340,6 +346,8 @@ const runRenames = async (list) => {
   } catch (err) {
     const line = $("rename-status");
     line.textContent += ` (The list couldn't refresh: ${(err && err.message) || err} Click Load sessions again.)`;
+    renameStale = true;
+    showListNote();
   }
 };
 
@@ -367,26 +375,90 @@ $("rename-list-run").addEventListener("click", () => renameBusy(async () => {
 
 const dryRun = async () => {
   const prefix = checkPrefix($("prefix").value);
+  // the listing is a read and works from here, but the delete it leads to needs the
+  // claude.ai tab: refuse now, before anyone reads a list that can't be deleted
+  await writerTab();
   deletePanel.say("Listing every session (active, paused, archived)…");
   const sessions = await listSessions();
   const hits = findHits(sessions, prefix);
-  const examples = hits.slice(0, 5).map((s) => s.title);
   deletePanel.say(`${plural(sessions.size, "session")} listed; ${hits.length} titled with this prefix.`
-    + (examples.length ? ` Examples: ${examples.join(" · ")}` : " (no examples)")
-    + (hits.length ? ` To delete, type ${hits.length} in the confirm box, then click Delete.` : " Nothing to delete."));
-  return { prefix, ids: hits.map((s) => s.id) };
+    + (hits.length ? ` They're listed below. To delete, type ${hits.length} in the confirm box, then click Delete.` : " Nothing to delete."));
+  return { prefix, listed: sessions.size, rows: listRows(new Map(hits.map((s) => [s.id, s]))) };
 };
 
-$("dry-run").addEventListener("click", () => busy([$("dry-run"), $("delete-run")], async () => {
+// TASK-76: the Delete section's list — the dry run's matches, drawn read-only. The dry
+// run is the one writer of both the list and storedDryRun (setDryRun), so the rows
+// drawn as "Delete deletes these" are exactly the ids confirmHits checks at delete time.
+// The search narrows only what is drawn; a prefix edited after the dry run changes
+// only the note, which says the list is still the dry run's.
+let dryListed = 0;
+let dryRows = [];
+let deleteNote = ""; // the note shown while there is no dry run (after a delete ran)
+const setDryRun = (result, note = "") => {
+  storedDryRun = result && { prefix: result.prefix, ids: result.rows.map((r) => r.id) };
+  dryListed = result ? result.listed : 0;
+  dryRows = result ? result.rows : [];
+  deleteNote = note;
+  renderDeleteRows();
+};
+// one owner of the section's enabled state, as in Rename: while a dry run or a delete
+// runs, both buttons and the search sleep, and a redraw mid-run wakes nothing
+let deleteRunning = false;
+const syncDeleteControls = () => {
+  $("dry-run").disabled = deleteRunning;
+  $("delete-run").disabled = deleteRunning;
+  $("delete-search").disabled = deleteRunning || !dryRows.length;
+};
+const showMatchNote = () => {
+  const note = $("delete-list-note");
+  const dry = storedDryRun;
+  if (dry) {
+    setNote(note, matchNote({
+      listed: dryListed, matches: dryRows.length, shown: filterRows(dryRows, $("delete-search").value).length,
+      cap: ROW_CAP, prefix: dry.prefix, boxPrefix: $("prefix").value,
+    }));
+  } else if (deleteNote) {
+    setNote(note, deleteNote);
+  } else {
+    note.hidden = true;
+  }
+  syncDeleteControls();
+};
+// textContent only: a title is the user's (or a session's) own text, never markup
+const renderDeleteRows = () => {
+  const shown = filterRows(dryRows, $("delete-search").value);
+  $("delete-rows").replaceChildren(...shown.slice(0, ROW_CAP).map((r) => {
+    const li = document.createElement("li");
+    li.textContent = `${r.title} (${r.id})`;
+    return li;
+  }));
+  showMatchNote();
+};
+$("delete-search").addEventListener("input", renderDeleteRows);
+$("prefix").addEventListener("input", showMatchNote);
+const deleteBusy = async (run) => {
+  if (deleteRunning) return;
+  deleteRunning = true;
+  syncDeleteControls();
+  deletePanel.progress(0, 0);
+  try {
+    await run();
+  } finally {
+    deleteRunning = false;
+    syncDeleteControls();
+  }
+};
+
+$("dry-run").addEventListener("click", () => deleteBusy(async () => {
   deletePanel.failures([]);
   try {
-    storedDryRun = await dryRun();
+    setDryRun(await dryRun());
   } catch (err) {
     deletePanel.say((err && err.message) || String(err), "warn");
   }
 }));
 
-$("delete-run").addEventListener("click", () => busy([$("dry-run"), $("delete-run")], async () => {
+$("delete-run").addEventListener("click", () => deleteBusy(async () => {
   deletePanel.failures([]);
   try {
     // every input is read once, before any await: the boxes stay editable while a run
@@ -410,6 +482,9 @@ $("delete-run").addEventListener("click", () => busy([$("dry-run"), $("delete-ru
       onProgress: (d, t) => { deletePanel.progress(d, t); deletePanel.say(`Deleted ${d} of ${t}…`); },
     });
     deletePanel.failures(done.failed);
+    // whatever the run did, the dry run's list is from before it: it goes, and the next
+    // delete needs a new dry run
+    setDryRun(null, "The delete ran, so its dry run's list is cleared: click Dry run to list what matches now.");
     if (!done.stopped) $("delete-confirm").value = ""; // a completed run resets the confirm
     if (done.stopped) {
       deletePanel.say(done.error, "warn");
