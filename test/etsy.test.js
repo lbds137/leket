@@ -11,7 +11,7 @@ import { readFileSync } from "node:fs";
 // is a bug
 globalThis.fetch = async () => { throw new Error("no network in tests: inject a fetch stand-in"); };
 
-const { messagesIn, parseIds, ignoredTokens, ignoredLine, collectConversations, serializePayload, outputName, finishMessage, failureLines, counted }
+const { messagesIn, parseIds, ignoredTokens, ignoredLine, prefillState, collectConversations, serializePayload, outputName, finishMessage, failureLines, counted }
   = await import("../src/modules/etsy/messages.js");
 const { match } = await import("../src/modules/registry.js");
 const { COMMANDS } = await import("../src/popup/commands.js");
@@ -524,4 +524,28 @@ test("finishMessage + failureLines: an empty answer and a capped walk warn and a
     "444: HTTP 500 at offset 0",
   ]);
   assert.deepEqual(failureLines([clean]), []);
+});
+
+test("prefillState: a conversation tab keeps More options closed; any other path opens it with guidance", () => {
+  assert.deepEqual(prefillState("/messages/12345"), {
+    ids: ["12345"],
+    openMore: false,
+    note: "Ready to save conversation 12345 from your open Etsy tab.",
+  });
+  for (const pathname of ["", "/messages", "/messages/", "/shop/example"]) {
+    const state = prefillState(pathname);
+    assert.deepEqual(state.ids, [], JSON.stringify(pathname));
+    assert.equal(state.openMore, true, JSON.stringify(pathname));
+    assert.match(state.note, /No Etsy conversation was open in that tab/, JSON.stringify(pathname));
+  }
+});
+
+test("page.html and page.js lead with the open-tab path and tuck the paste box under More options", () => {
+  const html = readFileSync(new URL("../src/modules/etsy/page.html", import.meta.url), "utf8");
+  const src = readFileSync(new URL("../src/modules/etsy/page.js", import.meta.url), "utf8");
+  assert.match(html, /<details id="etsy-more">\s*<summary>More options[^<]*<\/summary>[\s\S]*<label for="ids"[^>]*>[\s\S]*<textarea id="ids"/);
+  assert.match(html, /<p id="etsy-prefill"[^>]*role="status"><\/p>/);
+  assert.match(html, /summary:focus-visible\{outline:2px solid var\(--accent\)/);
+  assert.match(src, /prefillState\(pathname\)/);
+  assert.match(src, /await prefillDone;/);
 });

@@ -89,10 +89,11 @@ What's in the zip:
 
 ## Save Etsy conversations
 
-1. Sign in to [etsy.com](https://www.etsy.com) in Chrome and open any Etsy page — ideally the conversation you want, at `etsy.com/messages/<id>`.
-2. Click the **Leket** button in the toolbar, then **Save conversations**. Leket's Etsy page opens in a new tab.
-3. Put the conversation ids in the box, separated by commas or spaces. The Etsy notification emails carry them (the number in an `etsy.com/messages/<id>` link). If you opened Leket on a conversation, its id is already filled in, and an empty box falls back to it.
-4. Click **Save conversations** and keep the tab open. It pages through each conversation with a short pause between pages, then saves `etsy-conversations-<date>.json` to your Downloads folder (the date is UTC, so it can be a day off from yours near midnight). Saving again on the same date replaces that file.
+1. Sign in to [etsy.com](https://www.etsy.com) in Chrome and open the conversation you want (its address looks like `etsy.com/messages/<id>`).
+2. Click the **Leket** button in the toolbar, then **Save conversations**. Leket's Etsy page opens in a new tab, already set up for that conversation.
+3. Click **Save conversations** and keep the tab open. It pages through the conversation with a short pause between pages, then saves `etsy-conversations-<date>.json` to your Downloads folder (the date is UTC, so it can be a day off from yours near midnight). Saving again on the same date replaces that file.
+
+To save more than one conversation at once (or if you opened Leket from another Etsy page instead of a conversation), expand **More options** on Leket's Etsy page and paste their `etsy.com/messages/<id>` links or conversation numbers, separated by commas or spaces (Etsy notification emails carry those links). Leaving the box blank falls back to the conversation you opened Leket on.
 
 The JSON holds each conversation's messages as Etsy's own messages page receives them: both sides, the text, the time, who sent it, and links to any images (the images themselves aren't downloaded). A conversation that failed, came back empty (usually a mistyped id), or stopped at the 400-page cap is listed under the button. In the file, a failure carries an `error`, a capped one `truncated: true` and an empty one `empty: true`.
 
