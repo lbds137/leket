@@ -1201,14 +1201,32 @@ async function scenarios(cdp, downloads) {
     const shownCount = await waitFor(() => evalIn(sp, line("delete-status")), "the shown count's refusal", 15000).catch(soft((e) => ({ t: e.message })));
     check(shownCount.t.startsWith('The confirm count reads "1" but 2 sessions match now: nothing deleted.') && pair.gone.size === 0 && writes.origins.length === sentBefore,
       `sessions-writes: typing the shown count deletes nothing (it said: ${shownCount.t})`);
+    // a Dry run that fails clears the one before it: the prefix put back and the right
+    // count typed, Delete still refuses until a dry run succeeds
     await evalIn(sp, clearDelete);
-    await evalIn(sp, `document.getElementById("delete-confirm").value = "2"; document.getElementById("delete-run").click(), true`);
+    await evalIn(sp, `document.getElementById("prefix").value = ""; document.getElementById("dry-run").click(), true`);
+    await waitFor(() => evalIn(sp, line("delete-status")), "the empty prefix's refusal", 15000).catch(soft((e) => ({ t: e.message })));
+    await evalIn(sp, clearDelete);
+    await evalIn(sp, `document.getElementById("prefix").value = "a pair"; document.getElementById("delete-confirm").value = "2"; document.getElementById("delete-run").click(), true`);
+    const unarmed = await waitFor(() => evalIn(sp, line("delete-status")), "the unarmed delete's refusal", 15000).catch(soft((e) => ({ t: e.message })));
+    check(unarmed.t === "Run the dry run first — it prints the count to type." && pair.gone.size === 0 && writes.origins.length === sentBefore
+      && await evalIn(sp, `document.querySelectorAll("#delete-rows li").length`) === 0,
+    `sessions-writes: a failed dry run leaves no list and nothing a Delete click can use (it said: ${unarmed.t})`);
+    await evalIn(sp, clearDelete);
+    await evalIn(sp, `document.getElementById("delete-search").value = ""; document.getElementById("dry-run").click(), true`);
+    const rearmed = await waitFor(() => evalIn(sp, `(() => { const t = ${matchText}; return t.includes('titled with "a pair"') && t; })()`), "the pair's second dry run", 15000).catch(soft((e) => e.message));
+    check(/ 2 titled with "a pair"/.test(rearmed) && await evalIn(sp, `document.getElementById("delete-confirm").value`) === "",
+      `sessions-writes: a new dry run lists the pair again with the confirm box empty (${rearmed})`);
+    await evalIn(sp, clearDelete);
+    // the search hides one of the pair again, so the delete below runs with a row unshown
+    await evalIn(sp, `(() => { const s = document.getElementById("delete-search"); s.value = "one"; s.dispatchEvent(new Event("input"));
+      document.getElementById("delete-confirm").value = "2"; document.getElementById("delete-run").click(); return true; })()`);
     const pairDeleted = await waitFor(() => evalIn(sp, line("delete-status")), "the pair's delete", 15000).catch(soft((e) => ({ t: e.message })));
     check(pairDeleted.t === "Done: 2 deleted (the first read back as gone; the rest on the server's OK)." && pair.gone.size === 2
       && JSON.stringify(writes.origins.slice(sentBefore)) === JSON.stringify(["DELETE https://claude.ai", "DELETE https://claude.ai"]),
     `sessions-writes: the full count deletes both, the hidden one included, from the claude.ai tab (it said: ${pairDeleted.t})`);
     const cleared = await evalIn(sp, `document.querySelectorAll("#delete-rows li").length + "|" + ${matchText} + "|" + document.getElementById("delete-search").disabled`);
-    check(cleared === "0|The delete ran, so its dry run's list is cleared: click Dry run to list what matches now.|true",
+    check(cleared === "0|Delete took this dry run, so its list is cleared: click Dry run to list what matches now.|true",
       `sessions-writes: the delete clears the dry run's list (${cleared})`);
 
     // the bare page (no tab id): rename refuses before sending anything

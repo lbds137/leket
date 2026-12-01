@@ -364,7 +364,9 @@ $("rename-list-run").addEventListener("click", () => renameBusy(async () => {
   renamePanel.failures([]);
   try {
     // the edits are read before any await: typing during the run must not change what
-    // this run sends. parseRenames re-checks the pairs exactly as it checks a paste
+    // this run sends. parseRenames re-checks the pairs exactly as it checks a paste.
+    // A stale list (its re-list failed) refuses here too, not only by its sleeping button
+    if (renameStale) throw new Error("The list couldn't refresh after the last run, so its titles may be out of date: click Load sessions first.");
     const pairs = editedPairs(renameRows, renameEdits);
     if (!pairs.length) throw new Error("Nothing edited: change a title in the list first.");
     await runRenames(parseRenames(JSON.stringify(pairs)));
@@ -383,19 +385,22 @@ const dryRun = async () => {
   const hits = findHits(sessions, prefix);
   deletePanel.say(`${plural(sessions.size, "session")} listed; ${hits.length} titled with this prefix.`
     + (hits.length ? ` They're listed below. To delete, type ${hits.length} in the confirm box, then click Delete.` : " Nothing to delete."));
-  return { prefix, listed: sessions.size, rows: listRows(new Map(hits.map((s) => [s.id, s]))) };
+  // the delete set's ids come from the hits themselves; the rows are only their drawing
+  return { prefix, listed: sessions.size, ids: hits.map((s) => s.id), rows: listRows(new Map(hits.map((s) => [s.id, s]))) };
 };
 
 // TASK-76: the Delete section's list — the dry run's matches, drawn read-only. The dry
 // run is the one writer of both the list and storedDryRun (setDryRun), so the rows
-// drawn as "Delete deletes these" are exactly the ids confirmHits checks at delete time.
-// The search narrows only what is drawn; a prefix edited after the dry run changes
-// only the note, which says the list is still the dry run's.
+// drawn as "Delete deletes these" are the same hits whose ids confirmHits checks at
+// delete time. The search narrows only what is drawn; a prefix edited after the dry run
+// changes only the note, which says the list is still the dry run's. A dry run is used
+// once: a new Dry run click clears it before listing (a failed one leaves none armed),
+// and a delete clears it as its deletes start.
 let dryListed = 0;
 let dryRows = [];
-let deleteNote = ""; // the note shown while there is no dry run (after a delete ran)
+let deleteNote = ""; // the note shown while there is no dry run (after a delete took one)
 const setDryRun = (result, note = "") => {
-  storedDryRun = result && { prefix: result.prefix, ids: result.rows.map((r) => r.id) };
+  storedDryRun = result && { prefix: result.prefix, ids: [...result.ids] };
   dryListed = result ? result.listed : 0;
   dryRows = result ? result.rows : [];
   deleteNote = note;
@@ -451,6 +456,10 @@ const deleteBusy = async (run) => {
 
 $("dry-run").addEventListener("click", () => deleteBusy(async () => {
   deletePanel.failures([]);
+  // the previous dry run and the count typed for it go first, so a dry run that fails
+  // leaves nothing a Delete click could still use
+  setDryRun(null);
+  $("delete-confirm").value = "";
   try {
     setDryRun(await dryRun());
   } catch (err) {
@@ -475,6 +484,11 @@ $("delete-run").addEventListener("click", () => deleteBusy(async () => {
     deletePanel.say("Listing every session again — the confirm must still match the dry run…");
     const hits = findHits(await listSessions(), prefix);
     confirmHits(dry, prefix, hits, typed);
+    // past the confirm the dry run is spent, before the first delete goes out: however
+    // the run ends (stopped, partly failed, or thrown), the next delete needs a new dry
+    // run and a new count
+    setDryRun(null, "Delete took this dry run, so its list is cleared: click Dry run to list what matches now.");
+    $("delete-confirm").value = "";
     deletePanel.progress(0, hits.length);
     deletePanel.say(`Deleting ${plural(hits.length, "session")} — the first is read back before the rest… keep this tab open.`);
     const done = await deleteAll(hits, {
@@ -482,10 +496,6 @@ $("delete-run").addEventListener("click", () => deleteBusy(async () => {
       onProgress: (d, t) => { deletePanel.progress(d, t); deletePanel.say(`Deleted ${d} of ${t}…`); },
     });
     deletePanel.failures(done.failed);
-    // whatever the run did, the dry run's list is from before it: it goes, and the next
-    // delete needs a new dry run
-    setDryRun(null, "The delete ran, so its dry run's list is cleared: click Dry run to list what matches now.");
-    if (!done.stopped) $("delete-confirm").value = ""; // a completed run resets the confirm
     if (done.stopped) {
       deletePanel.say(done.error, "warn");
     } else {
