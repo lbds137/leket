@@ -2230,6 +2230,32 @@ async function scenarios(cdp, downloads) {
     check(typeof dResumed === "string" && !dResumed.includes("paused while this tab"),
       `collector-visibility: Discord resumes on return (${dResumed})`);
     await evalIn(dm.sessionId, `[...document.querySelectorAll("#leket-panel button")].find((b) => b.textContent === "Stop")?.click(), true`);
+
+    // TASK-87: terminal Auto-scroll status ("reached <day>") survives both #leket-panel's own
+    // childList mutation (>300 ms debounce) and an external document.body DOM mutation
+    await evalIn(dm.sessionId, `(() => {
+      const stop = document.querySelector('#leket-panel input[name="stop-at"]');
+      stop.value = "2024-01-01";
+      [...document.querySelectorAll("#leket-panel button")].find((b) => b.textContent === "Auto-scroll").click();
+      return true;
+    })()`);
+    const dReached = await waitFor(
+      () => evalIn(dm.sessionId, `(() => { const st = document.getElementById("leket-panel")?.querySelectorAll("div")[1]?.textContent || ""; return st.includes("reached 2024-01-01") && st; })()`),
+      "Discord Auto-scroll to stop with reached 2024-01-01", 10000,
+    ).catch(soft((e) => e.message));
+    check(typeof dReached === "string" && dReached.includes(" — reached 2024-01-01"),
+      `collector-visibility: Discord stops at stop-at date (${dReached})`);
+    // Wait past the 300 ms MutationObserver debounce (which used to erase terminal status)
+    await sleep(600);
+    const dAfterPanelMut = await evalIn(dm.sessionId, `document.getElementById("leket-panel")?.querySelectorAll("div")[1]?.textContent || ""`);
+    check(dAfterPanelMut.includes(" — reached 2024-01-01"),
+      `collector-visibility: Discord terminal status survives 600 ms after panel mutation (${dAfterPanelMut})`);
+    // Trigger an external document.body childList mutation (tooltip/typing/download <a>) and wait >300 ms
+    await evalIn(dm.sessionId, `(() => { const d = document.createElement("div"); document.body.appendChild(d); d.remove(); return true; })()`);
+    await sleep(600);
+    const dAfterExtMut = await evalIn(dm.sessionId, `document.getElementById("leket-panel")?.querySelectorAll("div")[1]?.textContent || ""`);
+    check(dAfterExtMut.includes(" — reached 2024-01-01"),
+      `collector-visibility: Discord terminal status survives 600 ms after external DOM mutation (${dAfterExtMut})`);
   });
 
   if (blocked.length) console.log(`smoke: blocked ${blocked.length} request(s) the synthetic web doesn't serve:\n  ${[...new Set(blocked)].join("\n  ")}`);

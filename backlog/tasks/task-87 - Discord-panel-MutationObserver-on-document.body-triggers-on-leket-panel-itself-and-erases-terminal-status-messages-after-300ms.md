@@ -3,10 +3,10 @@ id: TASK-87
 title: >-
   Discord panel: MutationObserver on document.body triggers on #leket-panel
   itself and erases terminal status messages after 300ms
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-01T22:50:00Z'
-updated_date: '2026-12-01T23:06:00Z'
+updated_date: '2026-12-01T23:37:00Z'
 labels: []
 dependencies: []
 priority: medium
@@ -23,4 +23,8 @@ Found during TASK-73 Chromium probe (12-01): discord/collector.js observes docum
 
 <!-- SECTION:NOTES:BEGIN -->
 2026-12-01 (review note): pauseHidden()/resumeHidden() calling render() also shares this status-overwrite class if Auto-scroll is active alongside an earlier Save/error message.
+
+2026-12-01 (0.20.30): Fixed in src/modules/discord/collector.js: MutationObserver now ignores mutations wholly inside #leket-panel (panelOnlyMutation / inPanel), document.body.appendChild(panel) runs before observer.observe, and render() preserves terminal Auto-scroll suffixes (statusHold kind suffix) and Save progress/results (statusHold kind replace) across later render() calls including external DOM mutations and pauseHidden/resumeHidden while Auto-scroll runs alongside an earlier Save message. Folded #293 carried lows (documented abandoned-wait decision after wheel fires, tightened editingStopAt/stopAtBadSteps comments for at-start idle >= 3, noted Messenger immediate paused status during in-flight harvest, added Discord tests for hide-after-rAF, Auto-scroll-started-hidden, and short-rest statusOnResume). Verified via npm test (1096/1096) and npm run smoke (Chromium 1255).
+
+2026-12-01 (mirror): Appended src/modules/discord/collector.js diff vs e196790 verbatim to the mirror inbox; filed TASK-88 for pre-existing status screen-reader live region.
 <!-- SECTION:NOTES:END -->

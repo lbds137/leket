@@ -134,7 +134,8 @@ if (scenario !== "guild-guildstore-roles") modules[7] = { exports: { default: ne
 
 const el = (props = {}) => ({
   style: {}, children: [], textContent: "", value: "",
-  appendChild(c) { this.children.push(c); return c; },
+  appendChild(c) { if (c && typeof c === "object") c.parentElement = this; this.children.push(c); return c; },
+  contains(node) { for (let p = node; p; p = p.parentElement) if (p === this) return true; return false; },
   remove() { this.removed = true; },
   // a disabled button ignores clicks, as a browser's does
   click() {
@@ -178,8 +179,10 @@ const fixDate = (name, val = process.env.DATE_FIX_VAL || "") => {
 const dateReport = () => ({ dateError: created.find((e) => e.id === "leket-date-error").textContent,
   invalid: ["start-at", "stop-at"].map((n) => dateBox(n).attrs["aria-invalid"] || null),
   focused: ["start-at", "stop-at"].filter((n) => dateBox(n).focused) });
-// the panel's status line, found by its words ("N messages, oldest …"), not its position
-const statusLine = () => created.find((e) => e.tag === "div" && /^\d+ messages, oldest/.test(e.textContent));
+// the panel's status line, found by its initial words ("N messages, oldest …"), then cached
+// so lookups still find it after Save replaces its text
+let statusEl = null;
+const statusLine = () => (statusEl ||= created.find((e) => e.tag === "div" && /^\d+ messages, oldest/.test(e.textContent)));
 const autoButton = () => created.find((e) => e.tag === "button" && (e.textContent === "Auto-scroll" || e.textContent === "Stop"));
 let saved = null;
 const lis = msgs.map((m) => el({
@@ -231,7 +234,8 @@ if (AUTO) lis.forEach((li) => { li.parentElement = scrollEl; });
 // wait after step N's nudge (the clock hasn't moved past the nudge when it fires)
 let restarted = false, waitStops = 0, hiddenDone = false;
 let statusWhileHidden = null, loadsAtHide = null, loadsAfterHiddenWait = null, statusAfterStopWhileHidden = null;
-let rafSeq = 0, rafCancelled = 0;
+let statusOnResume = null, statusAfterMidSave = null;
+let rafSeq = 0, rafCancelled = 0, onNextRafDone = null;
 const pendingRafs = new Map();
 const fireVisibility = (hidden) => {
   document.hidden = hidden;
@@ -277,7 +281,25 @@ const virtualSetTimeout = (f, ms = 0) => {
             fireVisibility(false);
           } else {
             fireVisibility(false);
+            statusOnResume = statusLine().textContent;
           }
+        }, 15);
+      }, 0);
+    }
+    if (process.env.AUTO_SAVE_THEN_HIDE === "1" && !hiddenDone && paces.length - 1 === 5) {
+      hiddenDone = true;
+      const st = statusLine();
+      setTimeout(async () => {
+        await save.onclick();
+        statusAfterMidSave = st.textContent;
+        fireVisibility(true);
+        statusWhileHidden = st.textContent;
+        loadsAtHide = loads;
+        setTimeout(() => {
+          vnow += 600000;
+          loadsAfterHiddenWait = loads;
+          fireVisibility(false);
+          statusOnResume = st.textContent;
         }, 15);
       }, 0);
     }
@@ -303,10 +325,32 @@ const virtualSetTimeout = (f, ms = 0) => {
         vnow += hideMs;
         loadsAfterHiddenWait = loads;
         fireVisibility(false);
+        statusOnResume = statusLine().textContent;
       }, 20);
     }, 0);
   }
-  return setTimeout(() => { vnow += ms; f(); }, process.env.AUTO_HIDE_IN_WAIT ? 10 : 0);
+  const hideAfterRafAt = process.env.AUTO_HIDE_AFTER_RAF;
+  let deferWaitMs = process.env.AUTO_HIDE_IN_WAIT || process.env.AUTO_HIDE_AFTER_RAF ? 10 : 0;
+  if (f.name === "wait" && hideAfterRafAt && !hiddenDone && ++waitStops === Number(hideAfterRafAt)) {
+    hiddenDone = true;
+    const hideMs = Number(process.env.AUTO_HIDE_MS) || 500;
+    deferWaitMs = 50;
+    // fireVisibility runs synchronously right after the deferred rAF dispatches the wheel,
+    // before the 50 ms wait timer runs
+    onNextRafDone = () => {
+      fireVisibility(true);
+      statusWhileHidden = statusLine().textContent;
+      loadsAtHide = loads;
+      setTimeout(() => {
+        vnow += hideMs;
+        loadsAfterHiddenWait = loads;
+        fireVisibility(false);
+        statusOnResume = statusLine().textContent;
+      }, 20);
+    };
+  }
+  if (process.env.AUTO_SAVE_THEN_HIDE === "1" && f.name === "step" && paces.length - 1 === 5) deferWaitMs = 40;
+  return setTimeout(() => { vnow += ms; f(); }, deferWaitMs);
 };
 class VirtualDate extends Date { static now() { return vnow; } }
 // guild-hidden: the message list as a tree, with bars folding a blocked or ignored user's
@@ -410,6 +454,7 @@ if (scenario.startsWith("guild-hidden")) {
   }
 }
 const docListeners = { visibilitychange: [] };
+let qsaCalls = 0;
 const document = {
   title: title || (IS_DM ? "Discord | @someone" : "Discord | #general | Test Server"),
   body: el(),
@@ -424,7 +469,10 @@ const document = {
     if (i >= 0) arr.splice(i, 1);
   },
   // CLOSE=empty: no message rows at all
-  querySelectorAll: (sel) => (sel !== ROW || process.env.CLOSE === "empty" ? [] : scenario.startsWith("guild-hidden") ? list.querySelectorAll(ROW) : lis),
+  querySelectorAll: (sel) => {
+    qsaCalls++;
+    return sel !== ROW || process.env.CLOSE === "empty" ? [] : scenario.startsWith("guild-hidden") ? list.querySelectorAll(ROW) : lis;
+  },
   querySelector: (sel) => (AUTO && sel === ROW ? lis[0]
     : scenario.startsWith("guild-hidden") && sel === '[data-list-id="chat-messages"]' ? list : null),
   getElementById: (id) => {
@@ -482,12 +530,13 @@ const sandbox = {
   console,
   getComputedStyle: (e) => ({ overflowY: AUTO && e === scrollEl ? "auto" : "visible" }),
   requestAnimationFrame: (f) => {
-    if (process.env.AUTO_HIDE_IN_WAIT) {
+    if (process.env.AUTO_HIDE_IN_WAIT || process.env.AUTO_HIDE_AFTER_RAF) {
       const id = ++rafSeq;
       const t = setTimeout(() => {
         if (!pendingRafs.has(id)) return;
         pendingRafs.delete(id);
         f();
+        if (onNextRafDone) { const cb = onNextRafDone; onNextRafDone = null; cb(); }
       }, 5);
       pendingRafs.set(id, t);
       return id;
@@ -558,7 +607,7 @@ const panelEl = created.find((e) => e.id === "leket-panel");
 // a change to the page, then the collector's 300 ms debounce (scaled like every sandbox
 // timer, to 15 ms at 1/20): this wait is on node's real clock, so it scales the same way
 // and adds an absolute 20 ms slack — a bare 350*SCALE would leave only 2.5 ms of margin
-const mutated = () => { observed.forEach((cb) => cb([])); return new Promise((r) => setTimeout(r, 300 * SCALE + 20)); };
+const mutated = (records = []) => { observed.forEach((cb) => cb(records)); return new Promise((r) => setTimeout(r, 300 * SCALE + 20)); };
 (async () => {
   if (CLOSE === "empty") {
     const saveOff = save.disabled === true;
@@ -614,16 +663,53 @@ const mutated = () => { observed.forEach((cb) => cb([])); return new Promise((r)
   }
   if (AUTO) {
     fillDates();
+    const st = statusLine();
     const auto = autoButton();
-    auto.onclick();
+    let statusAfterPreSave = null, statusOnRestart = null;
+    if (process.env.AUTO_RESTART_AFTER_SAVE === "1") {
+      await save.onclick();
+      statusAfterPreSave = st.textContent;
+    }
+    if (process.env.AUTO_START_HIDDEN === "1") {
+      document.hidden = true;
+      document.visibilityState = "hidden";
+      auto.onclick();
+      statusWhileHidden = st.textContent;
+      loadsAtHide = loads;
+      await new Promise((r) => setTimeout(r, 15));
+      vnow += Number(process.env.AUTO_HIDE_MS) || 600000;
+      loadsAfterHiddenWait = loads;
+      fireVisibility(false);
+      statusOnResume = st.textContent;
+    } else {
+      auto.onclick();
+      if (process.env.AUTO_RESTART_AFTER_SAVE === "1") statusOnRestart = st.textContent;
+    }
     while (auto.textContent !== "Auto-scroll") await new Promise((r) => setTimeout(r, 1));
+    let mutReport = null;
+    if (process.env.AUTO_MUTATE_AFTER_END === "1") {
+      const beforeMut = st.textContent;
+      const q0 = qsaCalls;
+      await mutated([{ target: st }]);
+      const qsaPanelDelta = qsaCalls - q0;
+      const afterPanelMut = st.textContent;
+      const q1 = qsaCalls;
+      await mutated([{ target: document.body }]);
+      const qsaExtDelta = qsaCalls - q1;
+      const afterExtMut = st.textContent;
+      const q2 = qsaCalls;
+      await mutated([{ target: st }, { target: document.body }]);
+      const qsaMixedDelta = qsaCalls - q2;
+      mutReport = { beforeMut, qsaPanelDelta, afterPanelMut, qsaExtDelta, afterExtMut, qsaMixedDelta };
+    }
     // DATE_FIX_AFTER_BLOCK=field: once Auto-scroll has refused, that field is cleared as
     // typing would, and the report is taken without pressing anything again
     const blocked = process.env.DATE_FIX_AFTER_BLOCK ? dateReport() : null;
     if (blocked) fixDate(process.env.DATE_FIX_AFTER_BLOCK);
     return void process.stdout.write(JSON.stringify({
-      paces, restNotes, restLoads, loads, status: statusLine().textContent, ...dateReport(), blocked,
-      statusWhileHidden, loadsAtHide, loadsAfterHiddenWait, statusAfterStopWhileHidden, rafCancelled,
+      paces, restNotes, restLoads, loads, status: st.textContent, ...dateReport(), blocked,
+      statusWhileHidden, loadsAtHide, loadsAfterHiddenWait, statusAfterStopWhileHidden, statusOnResume,
+      statusAfterMidSave, statusAfterPreSave, statusOnRestart, rafCancelled, mutReport,
     }));
   }
   if (returning) {
@@ -669,6 +755,18 @@ const mutated = () => { observed.forEach((cb) => cb([])); return new Promise((r)
     out.closeAfterSave = close.textContent;
     close.onclick();
     out.closedAtOnceAfterSave = !!panelEl.removed;
+  }
+  if (process.env.MUTATE_AFTER_SAVE === "1") {
+    const beforeMut = status.textContent;
+    const q0 = qsaCalls;
+    await mutated([{ target: status }]);
+    const qsaPanelDelta = qsaCalls - q0;
+    const afterPanelMut = status.textContent;
+    const q1 = qsaCalls;
+    await mutated([{ target: document.body }]);
+    const qsaExtDelta = qsaCalls - q1;
+    const afterExtMut = status.textContent;
+    out.mutReport = { beforeMut, qsaPanelDelta, afterPanelMut, qsaExtDelta, afterExtMut };
   }
   process.stdout.write(JSON.stringify({ ...out, status: status.textContent, panel, downloaded: !!link, fieldLabels, ...dateReport() }));
 })();
