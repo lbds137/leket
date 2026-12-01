@@ -24,15 +24,20 @@ export function filterRows(rows, query) {
   });
 }
 
-// edits (Map id → the typed text) → the pairs to send. Text is trimmed; an edit back to
-// the current title is no edit. A blank title is refused, naming the session, rather
-// than dropped: a silently skipped edit would read as done.
+// text typed back to the title is no edit, whether exactly (a title with its own
+// leading or trailing spaces, restored) or but for the spaces around it. One rule for
+// the marker, the count, the pairs and the prune, so they never disagree.
+export const unedited = (text, title) => text === title || text.trim() === title;
+
+// edits (Map id → the typed text) → the pairs to send, trimmed. A blank title is
+// refused, naming the session, rather than dropped: a silently skipped edit would read
+// as done.
 export function editedPairs(rows, edits) {
   const pairs = [];
   for (const r of rows) {
     if (r.title === null || !edits.has(r.id)) continue;
+    if (unedited(edits.get(r.id), r.title)) continue;
     const text = edits.get(r.id).trim();
-    if (text === r.title) continue;
     if (!text) throw new Error(`The new title for "${r.title}" is blank. Type a title, or put the old one back.`);
     pairs.push([r.id, text]);
   }
@@ -45,7 +50,7 @@ export function pruneEdits(edits, rows) {
   const byId = new Map(rows.map((r) => [r.id, r]));
   for (const [id, text] of edits) {
     const r = byId.get(id);
-    if (!r || r.title === null || r.title === text.trim()) edits.delete(id);
+    if (!r || r.title === null || unedited(text, r.title)) edits.delete(id);
   }
   return edits;
 }

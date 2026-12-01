@@ -8,7 +8,7 @@
 // owns the run — a popup would die on focus loss — so the buttons say to keep it open.
 import { listSessions } from "./listing.js";
 import { parseRenames, orderRenames, renameAll, currentTitles } from "./rename.js";
-import { listRows, filterRows, editedPairs, pruneEdits } from "./rename-list.js";
+import { listRows, filterRows, editedPairs, pruneEdits, unedited } from "./rename-list.js";
 import { checkPrefix, findHits, confirmHits, deleteAll } from "./delete.js";
 import { parseKnown, parseResume, exportSessions, runKey } from "./export.js";
 import { createSaves, savePartOrStop } from "./save.js";
@@ -216,13 +216,18 @@ let renameRows = [];
 const renameEdits = new Map();
 const ROW_CAP = 200; // rows drawn at once; the search narrows past it
 const listRun = $("rename-list-run");
-// every rename button sleeps during any rename-section run (listing included)
-const renameButtons = [$("rename-run"), $("rename-load"), listRun];
+// the one owner of the section's enabled state: during any rename-section run (listing
+// included) every button and every title input sleeps — the re-list at a run's end
+// redraws rows, and a redraw must not wake anything before the run is over; otherwise
 // the list's button names how many it will send, and sleeps with nothing edited
-const syncListButton = () => {
+let renameRunning = false;
+const syncRenameControls = () => {
   const n = renameEdits.size;
+  $("rename-run").disabled = renameRunning;
+  $("rename-load").disabled = renameRunning;
   listRun.textContent = n ? `Rename ${plural(n, "edited session")}` : "Rename edited";
-  listRun.disabled = !n;
+  listRun.disabled = renameRunning || !n;
+  for (const input of $("rename-rows").querySelectorAll("input")) input.disabled = renameRunning;
 };
 // the line over the list: listed, shown, edited — and how many edits the search hides,
 // since those are sent too
@@ -235,7 +240,7 @@ const showListNote = () => {
   note.textContent = `${plural(renameRows.length, "session")} listed, ${shown.length} shown${cap}; ${renameEdits.size} edited.`
     + (hidden ? ` ${hidden} edited ${hidden === 1 ? "one isn't" : "ones aren't"} shown, and will be sent too.` : "");
   note.hidden = false;
-  syncListButton();
+  syncRenameControls();
 };
 const renderRows = () => {
   const shown = filterRows(renameRows, $("rename-search").value);
@@ -247,14 +252,15 @@ const renderRows = () => {
     }
     const input = document.createElement("input");
     input.value = renameEdits.has(r.id) ? renameEdits.get(r.id) : r.title;
-    input.setAttribute("aria-label", `New title for: ${r.title}`);
+    // the id tells apart two sessions with the same title
+    input.setAttribute("aria-label", `New title for: ${r.title} (${r.id})`);
     input.dataset.id = r.id;
     // the edited marker is words, never colour alone: what it was, under the new text
     const mark = document.createElement("span");
     mark.className = "mark";
     const sync = () => { mark.textContent = renameEdits.has(r.id) ? `edited — was: ${r.title}` : ""; };
     input.addEventListener("input", () => {
-      if (input.value.trim() === r.title) renameEdits.delete(r.id);
+      if (unedited(input.value, r.title)) renameEdits.delete(r.id);
       else renameEdits.set(r.id, input.value);
       sync();
       showListNote();
@@ -274,9 +280,20 @@ const loadRows = async () => {
   renderRows();
 };
 $("rename-search").addEventListener("input", () => { if (renameRows.length) renderRows(); });
-// busy() wakes every button at the end; the list's own button then goes back to
-// following the edit count
-const renameBusy = (run) => busy(renameButtons, run).finally(syncListButton);
+// one run at a time across the section; a click while one runs does nothing (its
+// buttons are asleep anyway). Each run starts with a clean bar.
+const renameBusy = async (run) => {
+  if (renameRunning) return;
+  renameRunning = true;
+  syncRenameControls();
+  renamePanel.progress(0, 0);
+  try {
+    await run();
+  } finally {
+    renameRunning = false;
+    syncRenameControls();
+  }
+};
 
 $("rename-load").addEventListener("click", () => renameBusy(async () => {
   renamePanel.failures([]);

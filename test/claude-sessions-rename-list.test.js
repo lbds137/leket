@@ -37,6 +37,14 @@ test("editedPairs: trimmed, back-to-original is no edit, hidden rows still count
   assert.deepEqual(editedPairs(rows, edits), [["cse_a", "uno"]]);
 });
 
+test("a title with its own spaces, typed back exactly, is no edit — nor is it trimmed and sent", () => {
+  const rows = listRows(listing(s("cse_p", " Project ")));
+  assert.deepEqual(editedPairs(rows, new Map([["cse_p", " Project "]])), []);
+  assert.deepEqual(editedPairs(rows, new Map([["cse_p", "Project"]])), [["cse_p", "Project"]], "a real change still goes");
+  const edits = new Map([["cse_p", " Project "]]);
+  assert.equal(pruneEdits(edits, rows).size, 0);
+});
+
 test("editedPairs: a blank edit is refused, naming the session, not dropped", () => {
   const rows = listRows(listing(s("cse_a", "one"), s("cse_b", "two")));
   assert.throws(() => editedPairs(rows, new Map([["cse_a", "fine"], ["cse_b", "   "]])),

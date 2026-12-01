@@ -1145,13 +1145,25 @@ async function scenarios(cdp, downloads) {
       return document.getElementById("rename-list-note").textContent + " | " + document.getElementById("rename-list-run").textContent; })()`);
     check(edited === "3 sessions listed, 1 shown; 1 edited. 1 edited one isn't shown, and will be sent too. | Rename 1 edited session",
       `sessions-writes: the search hides the edited row and the note says it will still be sent (${edited})`);
-    await evalIn(sp, `document.getElementById("rename-list-run").click(), true`);
-    const listRenamed = await waitFor(() => evalIn(sp, line("rename-status")), "the list rename's end line", 15000).catch(soft((e) => ({ t: e.message })));
+    // the re-list at the run's end redraws the rows while the run still owns the section:
+    // an observer notes, at each redraw, whether every input and button was still asleep
+    // (its callback runs before the run's finally wakes them)
+    await evalIn(sp, `(() => { window.smokeRedraws = [];
+      new MutationObserver(() => { const q = (id) => document.getElementById(id);
+        window.smokeRedraws.push([...q("rename-rows").querySelectorAll("input")].every((i) => i.disabled)
+          && q("rename-load").disabled && q("rename-run").disabled && q("rename-list-run").disabled); })
+        .observe(document.getElementById("rename-rows"), { childList: true });
+      document.getElementById("rename-list-run").click(); return true; })()`);
+    const listRenamed =await waitFor(() => evalIn(sp, line("rename-status")), "the list rename's end line", 15000).catch(soft((e) => ({ t: e.message })));
     check(listRenamed.t === "Done: 1/1 renamed, every one read back." && writes.title === "a listed title" && writes.origins.at(-1) === "PUT https://claude.ai",
       `sessions-writes: Rename edited sends the hidden row's edit from the claude.ai tab (it said: ${listRenamed.t}; title now: ${writes.title})`);
     const relisted = await waitFor(() => evalIn(sp, `(() => { const n = document.getElementById("rename-list-note").textContent;
       return /; 0 edited\\.$/.test(n) && document.getElementById("rename-list-run").disabled && n; })()`), "the list to re-list after the run", 15000).catch(soft((e) => e.message));
     check(/^3 sessions listed, 1 shown; 0 edited\.$/.test(relisted), `sessions-writes: the re-list after the run drops the edit that took (${relisted})`);
+    const redraws = await evalIn(sp, `JSON.stringify(window.smokeRedraws)`);
+    check(/^\[true(,true)*\]$/.test(redraws), `sessions-writes: the redraw inside the run wakes no input or button (${redraws})`);
+    check(await evalIn(sp, `[...document.querySelectorAll("#rename-rows input")].every((i) => !i.disabled) && !document.getElementById("rename-load").disabled`),
+      "sessions-writes: the run's end wakes the inputs and Load sessions");
 
     // the bare page (no tab id): rename refuses before sending anything
     const before = writes.origins.length;
