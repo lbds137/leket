@@ -485,6 +485,7 @@ const mutated = () => { observed.forEach((cb) => cb([])); return new Promise((r)
   if (CLOSE === "ask") {
     const saveOff = save.disabled === true;
     const collected = statusLine().textContent;
+    const countsStyle = statusLine().style.cssText;
     // the panel's own heading line, which src/lib/panel-move.js finds by its "Leket:" start
     const heading = created.find((e) => e.tag === "div" && e.style.cssText && /font-weight:bold/.test(e.style.cssText)).textContent;
     const spoken = created.find((e) => e.tag === "div" && e.attrs.role === "status");
@@ -501,7 +502,7 @@ const mutated = () => { observed.forEach((cb) => cb([])); return new Promise((r)
     close.click();
     const panelStyle = created.find((e) => e.tag === "style").textContent;
     return void process.stdout.write(JSON.stringify({ saveOff, collected, heading, spokenBefore, asking, spokenAsking,
-      grown, panelStyle, removedAfterSecond: !!panelEl.removed }));
+      grown, panelStyle, countsStyle, removedAfterSecond: !!panelEl.removed }));
   }
   // CLOSE=midsave (with BRIDGE=1 BRIDGE_ACK=0): Save posts to an export tab that never
   // answers, and Close is confirmed while Save waits for that answer
