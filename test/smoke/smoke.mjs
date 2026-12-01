@@ -419,7 +419,11 @@ const WEB = new Map([
     { id: KNOWN_SESSION, title: "an archived session", last_event_at: "2021-01-01T00:00:00Z" },
   ]) }],
   [`${SESSIONS_API}?statuses=paused&limit=50`, () => ({ type: "application/json",
-    body: listing(writes.listDoomed && !writes.gone ? [{ id: DOOMED_SESSION, title: "a doomed session", last_event_at: "2021-01-05T00:00:00Z" }] : []) })],
+    body: listing(writes.listDoomed ? [
+      // the session to rename is listed too while the writes run, for the Rename list
+      { id: RENAME_SESSION, title: writes.title, last_event_at: "2021-01-04T00:00:00Z" },
+      ...(writes.gone ? [] : [{ id: DOOMED_SESSION, title: "a doomed session", last_event_at: "2021-01-05T00:00:00Z" }]),
+    ] : []) })],
   [sessionUrl(RENAME_SESSION), (request) => (request.method === "PUT"
     ? write(request, () => { writes.title = JSON.parse(request.postData).title; })
     : jsonOut(200, { response_shape: { title: writes.title } }))],
@@ -1069,6 +1073,9 @@ async function scenarios(cdp, downloads) {
     await evalIn(sp, `window.smokeNoWord = false, document.getElementById("known").value = "", document.getElementById("export-resume-run").click(), true`);
     check(await evalIn(sp, `document.getElementById("resume").value`) === rebuilt, "sessions: Resume this run puts the line in the resume box");
     check(await evalIn(sp, `document.getElementById("known").value`) === knownText, "sessions: Resume this run puts the stopped run's incremental box back");
+    // the emptied box was an edit, and the note under the button says it was replaced
+    const knownNote = await evalIn(sp, `(() => { const p = document.getElementById("export-note"); return p.hidden ? "" : p.textContent; })()`);
+    check(knownNote.startsWith("Resume this run put the incremental box back"), `sessions: Resume this run says it replaced the edited incremental box (it said: ${knownNote || "nothing"})`);
     // the rerun is waited out to its end line, so its done marker lands inside this
     // scenario, and what it did is checked. Both listed sessions are skipped (the new one
     // by the resume line, the known one by the restored box: emptied, it would be fetched
@@ -1079,10 +1086,13 @@ async function scenarios(cdp, downloads) {
       .catch(soft((e) => ({ t: e.message })));
     check(/^Done: 2 sessions, 0 events, 4 part files, /.test(rerun.t), `sessions: the resumed run skips what the stopped run saved (it said: ${rerun.t})`);
     check(await evalIn(sp, `document.getElementById("export-failures").children.length`) === 0, "sessions: the resumed run fetched nothing that failed");
-    const after = await waitFor(() => { const f = landed().filter((n) => n.startsWith("claude-sessions-")); return f.length === 3 && f; }, "the resumed run's part and done marker to land", 15000)
-      .catch(soft(() => landed().filter((n) => n.startsWith("claude-sessions-"))));
+    // the rerun's own files: those that weren't on disk at the stop (a count of all
+    // sessions files would pass on any two extra files, the stopped run's included)
+    const rerunFiles = () => landed().filter((n) => n.startsWith("claude-sessions-") && !parts.includes(n));
+    const after = await waitFor(() => { const f = rerunFiles(); return f.length === 2 && f; }, "the resumed run's part and done marker to land", 15000)
+      .catch(soft(rerunFiles));
     const part04 = after.find((n) => /-part04\.jsonl$/.test(n));
-    check(after.length === 3 && part04 && after.some((n) => /-done\.json$/.test(n)),
+    check(after.length === 2 && part04 && after.some((n) => /-done\.json$/.test(n)),
       `sessions: the resumed run numbers its part after the stopped run's and writes its done marker (found: ${after.join(", ")})`);
     if (part04) check(readFileSync(join(downloads, part04), "utf8").trim().split("\n").length === 1, "sessions: the resumed run's part holds only the titles line");
   });
@@ -1120,6 +1130,29 @@ async function scenarios(cdp, downloads) {
     check(JSON.stringify(writes.origins) === JSON.stringify(["PUT https://claude.ai", "DELETE https://claude.ai"]),
       `sessions-writes: both writes carried claude.ai's Origin, none any other (${JSON.stringify(writes.origins)})`);
 
+    // TASK-76: the Rename list. Load lists, an edit made, then a search that hides the
+    // edited row: Rename edited still sends it (the edits, not the visible rows, are the
+    // set), from the claude.ai tab, and the re-list after the run shows the new title
+    await evalIn(sp, `document.getElementById("rename-load").click(), true`);
+    const noteText = `(() => { const p = document.getElementById("rename-list-note"); return p.hidden ? "" : p.textContent; })()`;
+    const listed = await waitFor(() => evalIn(sp, `${noteText} || (document.getElementById("rename-status").className === "warn" && document.getElementById("rename-status").textContent)`),
+      "the Rename list to load", 15000).catch(soft((e) => e.message));
+    check(/^3 sessions listed, 3 shown; 0 edited\.$/.test(listed), `sessions-writes: Load sessions lists every session (it said: ${listed})`);
+    const edited = await evalIn(sp, `(() => { const i = document.querySelector('#rename-rows input[data-id=${JSON.stringify(RENAME_SESSION)}]');
+      if (!i) return "no row for the session";
+      i.value = "a listed title"; i.dispatchEvent(new Event("input"));
+      const s = document.getElementById("rename-search"); s.value = "archived"; s.dispatchEvent(new Event("input"));
+      return document.getElementById("rename-list-note").textContent + " | " + document.getElementById("rename-list-run").textContent; })()`);
+    check(edited === "3 sessions listed, 1 shown; 1 edited. 1 edited one isn't shown, and will be sent too. | Rename 1 edited session",
+      `sessions-writes: the search hides the edited row and the note says it will still be sent (${edited})`);
+    await evalIn(sp, `document.getElementById("rename-list-run").click(), true`);
+    const listRenamed = await waitFor(() => evalIn(sp, line("rename-status")), "the list rename's end line", 15000).catch(soft((e) => ({ t: e.message })));
+    check(listRenamed.t === "Done: 1/1 renamed, every one read back." && writes.title === "a listed title" && writes.origins.at(-1) === "PUT https://claude.ai",
+      `sessions-writes: Rename edited sends the hidden row's edit from the claude.ai tab (it said: ${listRenamed.t}; title now: ${writes.title})`);
+    const relisted = await waitFor(() => evalIn(sp, `(() => { const n = document.getElementById("rename-list-note").textContent;
+      return /; 0 edited\\.$/.test(n) && document.getElementById("rename-list-run").disabled && n; })()`), "the list to re-list after the run", 15000).catch(soft((e) => e.message));
+    check(/^3 sessions listed, 1 shown; 0 edited\.$/.test(relisted), `sessions-writes: the re-list after the run drops the edit that took (${relisted})`);
+
     // the bare page (no tab id): rename refuses before sending anything
     const before = writes.origins.length;
     await extEval(`chrome.tabs.create({ url: chrome.runtime.getURL("src/modules/claude-sessions/page.html#rename") }), true`);
@@ -1128,8 +1161,15 @@ async function scenarios(cdp, downloads) {
     await evalIn(bare, `document.getElementById("renames").value = ${JSON.stringify(JSON.stringify([[RENAME_SESSION, "another title"]]))};
       document.getElementById("rename-run").click(), true`);
     const refused = await waitFor(() => evalIn(bare, line("rename-status")), "the bare page's refusal", 15000).catch(soft((e) => ({ t: e.message })));
-    check(refused.t.startsWith("Renames and deletes go out from a claude.ai tab") && writes.origins.length === before && writes.title === "a new title",
+    check(refused.t.startsWith("Renames and deletes go out from a claude.ai tab") && writes.origins.length === before && writes.title === "a listed title",
       `sessions-writes: the bare page refuses the rename and sends nothing (it said: ${refused.t})`);
+    // and its Load sessions refuses too, before listing: no list to edit that can't send
+    await evalIn(bare, `(() => { const p = document.getElementById("rename-status"); p.textContent = ""; p.className = "";
+      document.getElementById("rename-load").click(); return true; })()`);
+    const loadRefused = await waitFor(() => evalIn(bare, line("rename-status")), "the bare page's Load refusal", 15000).catch(soft((e) => ({ t: e.message })));
+    check(loadRefused.t.startsWith("Renames and deletes go out from a claude.ai tab")
+      && await evalIn(bare, `document.getElementById("rename-list-note").hidden && document.getElementById("rename-rows").children.length === 0`),
+    `sessions-writes: the bare page refuses Load sessions and lists nothing (it said: ${loadRefused.t})`);
   }, async () => { writes.listDoomed = false; });
 
   // ---- claude chat: popup -> the module's page, which parses a pasted whole file, then
