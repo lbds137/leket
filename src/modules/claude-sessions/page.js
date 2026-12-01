@@ -8,6 +8,7 @@
 // owns the run — a popup would die on focus loss — so the buttons say to keep it open.
 import { listSessions } from "./listing.js";
 import { parseRenames, orderRenames, renameAll, currentTitles } from "./rename.js";
+import { listRows, filterRows, editedPairs, pruneEdits } from "./rename-list.js";
 import { checkPrefix, findHits, confirmHits, deleteAll } from "./delete.js";
 import { parseKnown, parseResume, exportSessions, runKey } from "./export.js";
 import { createSaves, savePartOrStop } from "./save.js";
@@ -87,8 +88,14 @@ const showResume = (line) => {
   resumeEl.hidden = !line;
   resumeRun.hidden = !line;
 };
+// an incremental box edited after the stop is replaced, and the note under the export
+// button says so (the status line is the run's, and the run rewrites it at once); any
+// other export click clears it
+const exportNote = $("export-note");
+let replacedKnown = false;
 resumeRun.addEventListener("click", () => {
   if (resumeEl.hidden || !resumeEl.textContent) return;
+  replacedKnown = $("known").value !== runKnownText;
   $("known").value = runKnownText;
   $("resume").value = resumeEl.textContent;
   $("export-run").click();
@@ -115,6 +122,11 @@ $("export-run").addEventListener("click", () => busy([$("export-run"), resumeRun
   const seq = ++runSeq;
   exportPanel.failures([]);
   showResume("");
+  exportNote.textContent = replacedKnown
+    ? "Resume this run put the incremental box back to the text the stopped run read, replacing your edit to it."
+    : "";
+  exportNote.hidden = !replacedKnown;
+  replacedKnown = false;
   try {
     // every input is read once, before any await: the boxes stay editable while a run
     // is in flight, and a mid-run edit must not re-target what this run exports. A
@@ -196,18 +208,100 @@ $("export-run").addEventListener("click", () => busy([$("export-run"), resumeRun
   }
 }));
 
-$("rename-run").addEventListener("click", () => busy($("rename-run"), async () => {
+// TASK-76: the Rename section's list. The rows are the latest listing; the edits (id →
+// typed text) live apart from the DOM, so a search that hides a row keeps its edit, and
+// Rename edited sends every edit, shown or not. The list's pairs go through parseRenames
+// like a paste, so both paths share every guard.
+let renameRows = [];
+const renameEdits = new Map();
+const ROW_CAP = 200; // rows drawn at once; the search narrows past it
+const listRun = $("rename-list-run");
+// every rename button sleeps during any rename-section run (listing included)
+const renameButtons = [$("rename-run"), $("rename-load"), listRun];
+// the list's button names how many it will send, and sleeps with nothing edited
+const syncListButton = () => {
+  const n = renameEdits.size;
+  listRun.textContent = n ? `Rename ${plural(n, "edited session")}` : "Rename edited";
+  listRun.disabled = !n;
+};
+// the line over the list: listed, shown, edited — and how many edits the search hides,
+// since those are sent too
+const showListNote = () => {
+  const shown = filterRows(renameRows, $("rename-search").value);
+  const drawn = new Set(shown.slice(0, ROW_CAP).map((r) => r.id));
+  const hidden = [...renameEdits.keys()].filter((id) => !drawn.has(id)).length;
+  const cap = shown.length > ROW_CAP ? ` (the first ${ROW_CAP} drawn: search to narrow)` : "";
+  const note = $("rename-list-note");
+  note.textContent = `${plural(renameRows.length, "session")} listed, ${shown.length} shown${cap}; ${renameEdits.size} edited.`
+    + (hidden ? ` ${hidden} edited ${hidden === 1 ? "one isn't" : "ones aren't"} shown, and will be sent too.` : "");
+  note.hidden = false;
+  syncListButton();
+};
+const renderRows = () => {
+  const shown = filterRows(renameRows, $("rename-search").value);
+  $("rename-rows").replaceChildren(...shown.slice(0, ROW_CAP).map((r) => {
+    const li = document.createElement("li");
+    if (r.title === null) {
+      li.textContent = `${r.id} — untitled; can't be renamed here`;
+      return li;
+    }
+    const input = document.createElement("input");
+    input.value = renameEdits.has(r.id) ? renameEdits.get(r.id) : r.title;
+    input.setAttribute("aria-label", `New title for: ${r.title}`);
+    input.dataset.id = r.id;
+    // the edited marker is words, never colour alone: what it was, under the new text
+    const mark = document.createElement("span");
+    mark.className = "mark";
+    const sync = () => { mark.textContent = renameEdits.has(r.id) ? `edited — was: ${r.title}` : ""; };
+    input.addEventListener("input", () => {
+      if (input.value.trim() === r.title) renameEdits.delete(r.id);
+      else renameEdits.set(r.id, input.value);
+      sync();
+      showListNote();
+    });
+    sync();
+    li.append(input, mark);
+    return li;
+  }));
+  showListNote();
+};
+// re-lists and redraws; edits that took (or whose session is gone) drop out, so a
+// failed rename keeps its edit and the next click retries only it
+const loadRows = async () => {
+  renameRows = listRows(await listSessions());
+  pruneEdits(renameEdits, renameRows);
+  $("rename-search").disabled = false;
+  renderRows();
+};
+$("rename-search").addEventListener("input", () => { if (renameRows.length) renderRows(); });
+// busy() wakes every button at the end; the list's own button then goes back to
+// following the edit count
+const renameBusy = (run) => busy(renameButtons, run).finally(syncListButton);
+
+$("rename-load").addEventListener("click", () => renameBusy(async () => {
   renamePanel.failures([]);
   try {
-    const list = parseRenames($("renames").value);
-    const send = await writerTab();
-    renamePanel.say("Reading the sessions' current titles…");
-    const titles = await currentTitles(list);
-    const ordered = orderRenames(list, titles);
-    if (!ordered) {
-      renamePanel.say("Every session is already at its target title: nothing to change (the first rename must be a real change, or the read-back proves nothing).");
-      return;
-    }
+    // the listing itself is a read and works from here, but the renames it leads to
+    // need the claude.ai tab: refuse now, before anyone edits a list that can't send
+    await writerTab();
+    renamePanel.say("Listing every session (active, paused, archived)…");
+    await loadRows();
+    renamePanel.say("Listed. Edit titles in the list, then click Rename edited.");
+  } catch (err) {
+    renamePanel.say((err && err.message) || String(err), "warn");
+  }
+}));
+
+// one rename run, the paste's or the list's: tab check, live titles, first-real-change
+// order, the run, its end line; then a loaded list re-lists, so its titles are current
+const runRenames = async (list) => {
+  const send = await writerTab();
+  renamePanel.say("Reading the sessions' current titles…");
+  const titles = await currentTitles(list);
+  const ordered = orderRenames(list, titles);
+  if (!ordered) {
+    renamePanel.say("Every session is already at its target title: nothing to change (the first rename must be a real change, or the read-back proves nothing).");
+  } else {
     renamePanel.progress(0, ordered.length);
     renamePanel.say(`Renaming ${plural(ordered.length, "session")}… keep this tab open.`);
     const done = await renameAll(ordered, {
@@ -221,6 +315,34 @@ $("rename-run").addEventListener("click", () => busy($("rename-run"), async () =
       const line = renameDoneLine(done, ordered.length);
       renamePanel.say(line.text, line.cls);
     }
+  }
+  if (!renameRows.length) return;
+  // the refresh's own failure is appended, never put in place of the run's end line
+  try {
+    await loadRows();
+  } catch (err) {
+    const line = $("rename-status");
+    line.textContent += ` (The list couldn't refresh: ${(err && err.message) || err} Click Load sessions again.)`;
+  }
+};
+
+$("rename-run").addEventListener("click", () => renameBusy(async () => {
+  renamePanel.failures([]);
+  try {
+    await runRenames(parseRenames($("renames").value));
+  } catch (err) {
+    renamePanel.say((err && err.message) || String(err), "warn");
+  }
+}));
+
+$("rename-list-run").addEventListener("click", () => renameBusy(async () => {
+  renamePanel.failures([]);
+  try {
+    // the edits are read before any await: typing during the run must not change what
+    // this run sends. parseRenames re-checks the pairs exactly as it checks a paste
+    const pairs = editedPairs(renameRows, renameEdits);
+    if (!pairs.length) throw new Error("Nothing edited: change a title in the list first.");
+    await runRenames(parseRenames(JSON.stringify(pairs)));
   } catch (err) {
     renamePanel.say((err && err.message) || String(err), "warn");
   }

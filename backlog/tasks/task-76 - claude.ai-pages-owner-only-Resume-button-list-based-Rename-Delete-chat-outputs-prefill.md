@@ -6,7 +6,7 @@ title: >-
 status: In Progress
 assignee: []
 created_date: '2026-11-30T19:03:00Z'
-updated_date: '2026-12-01T00:15:00Z'
+updated_date: '2026-12-01T00:36:36Z'
 labels: []
 dependencies: []
 priority: medium
@@ -27,4 +27,6 @@ Lila 11-30 16:2x (after the TASK-71 live rerun: 'the UX could be a lot better'):
 11-30 19:30: slice 1 (Resume this run button, 0.20.21) up as PR #285. Next slices: list-based Rename/Delete, chat-outputs prefill, TASK-77 read-back.
 
 11-30 19:45: slice 1 merged in #285 (0.20.21, 8be6007). Bot low (user-visible, filed here): Resume this run reuses the CURRENT #known box, not the stopped run's; slice 2 either keeps the stopped run's parsed known or says so in the advice text.
+
+11-30 19:50: #286 restored #known (0.20.22). Slice 2 (list-based Rename) started on branch worktree-task-76-rename-list.
 <!-- SECTION:NOTES:END -->

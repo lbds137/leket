@@ -17,6 +17,10 @@ button{font:inherit;margin:4px 12px 4px 0}
 #rename-status,#delete-status,#export-status,#export-resume{font-size:15px}
 progress{width:100%;margin:8px 0}
 ul{padding-left:20px}
+#rename-rows{list-style:none;padding:0;max-height:420px;overflow:auto}
+#rename-rows li{margin:6px 0}
+#rename-rows input{width:100%}
+.mark{color:var(--muted);font-size:13px}
 </style>
 </head>
 <body>
@@ -31,6 +35,7 @@ ul{padding-left:20px}
 <p class="advice">After a failed run, paste the console's resume line (window.CLAUDE_EXPORT_SKIP = [...]; window.CLAUDE_EXPORT_PART_START = N;) or the bare skip-id array. Parts then number after N. When this page's own run stops, Resume this run (below the status) fills this box with its line, puts back the incremental box that run read, and runs again.</p>
 <textarea id="resume" rows="6" placeholder='window.CLAUDE_EXPORT_SKIP = ["cse_…"]; window.CLAUDE_EXPORT_PART_START = 3;'></textarea>
 <button id="export-run">Export sessions</button>
+<p id="export-note" class="advice" hidden></p>
 <p id="export-status" hidden></p>
 <p id="export-resume" hidden></p>
 <button id="export-resume-run" hidden>Resume this run</button>
@@ -40,7 +45,11 @@ ul{padding-left:20px}
 
 <section id="rename">
 <h2>Rename sessions</h2>
-<p class="advice">Paste the generated rename list: the whole generated file as-is, just its window.CLAUDE_RENAMES = [...]; line, or the bare JSON array of [id, title] pairs. The first rename must be a real change, and every rename is read back.</p>
+<p class="advice">Load sessions lists every session; the search narrows the list, and you edit titles in place. Rename edited sends every edited title, shown by the search or not. Untitled sessions can't be renamed here.</p>
+<p><button id="rename-load">Load sessions</button> <label>Search <input id="rename-search" type="search" size="30" disabled></label> <button id="rename-list-run" disabled>Rename edited</button></p>
+<p id="rename-list-note" class="advice" hidden></p>
+<ul id="rename-rows"></ul>
+<p class="advice">Or paste the generated rename list: the whole generated file as-is, just its window.CLAUDE_RENAMES = [...]; line, or the bare JSON array of [id, title] pairs. The first rename must be a real change, and every rename is read back.</p>
 <textarea id="renames" rows="8" placeholder='[["cse_…", "New title"], …]'></textarea>
 <button id="rename-run">Rename sessions</button>
 <p id="rename-status" hidden></p>
