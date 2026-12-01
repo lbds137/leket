@@ -258,7 +258,7 @@ test("renameAll and deleteAll stop immediately at the first mid-run origin refus
   assert.equal(rDone.stopped, true);
   assert.equal(rDone.ok, 1);
   assert.equal(renameInjects, 3, "PUT 1, GET 1, refused PUT 2 — never probed item 3");
-  assert.match(rDone.error, /Stopped after 1\/3 renamed: the tab left claude\.ai.*remaining 2 were not sent/);
+  assert.match(rDone.error, /Stopped after 1\/3 renamed: the tab left claude\.ai on cse_2 .*1 later session was not sent\./);
 
   // delete: first succeeds + read-back 404, then tab leaves before item 2 -> item 3 is never injected
   origin = CLAUDE_ORIGIN;
@@ -286,5 +286,62 @@ test("renameAll and deleteAll stop immediately at the first mid-run origin refus
   assert.equal(dDone.stopped, true);
   assert.equal(dDone.deleted, 1);
   assert.equal(delInjects, 4, "GET 1, DELETE 1, GET 1, refused DELETE 2 — never probed item 3");
-  assert.match(dDone.error, /Stopped after 1 deleted: the tab left claude\.ai.*remaining 2 were not sent/);
+  assert.match(dDone.error, /Stopped after 1 deleted: the tab left claude\.ai on "two" .*1 later session was not sent\./);
+});
+
+test("mid-run origin stop preserves earlier failed and unanswered/uncertain counts", async () => {
+  // delete: 1 deleted, 2nd times out (unanswered), 3rd returns 500 (failed), tab leaves before 4th; 5th & 6th not sent
+  let origin = CLAUDE_ORIGIN;
+  let delStep = 0;
+  const delScripting = {
+    executeScript: async (opts) => {
+      const fn = (0, eval)(`(${opts.func.toString()})`);
+      const saved = { location: globalThis.location, fetch: globalThis.fetch };
+      globalThis.location = { origin };
+      globalThis.fetch = async (url, init) => {
+        if (init.method !== "DELETE") return delStep ? answer(404, "{}") : answer(200, "{}");
+        delStep++;
+        if (delStep === 1) return answer(204, "");
+        if (delStep === 2) throw new Error("timed out");
+        if (delStep === 3) { origin = "https://example.com"; return answer(500, "boom"); }
+        return answer(204, "");
+      };
+      try { return [{ result: await fn(...opts.args) }]; }
+      finally { globalThis.location = saved.location; globalThis.fetch = saved.fetch; }
+    },
+  };
+  const hits = ["one", "two", "three", "four", "five", "six"].map((t, i) => ({ id: `cse_${i + 1}`, title: t }));
+  const dDone = await deleteAll(hits, { fetch: tabFetch(1, { scripting: delScripting }) });
+  assert.equal(dDone.stopped, true);
+  assert.equal(dDone.deleted, 1);
+  assert.equal(dDone.unanswered, 1);
+  assert.equal(dDone.failed.length, 3);
+  assert.match(dDone.error, /Stopped after 1 deleted; 1 failed, 1 got no answer \(may have been deleted — check the session list\): the tab left claude\.ai on "four" .*2 later sessions were not sent\.$/);
+
+  // rename: 1 ok, 2nd times out (uncertain), 3rd returns 500 (failed), tab leaves before 4th; 5th not sent
+  origin = CLAUDE_ORIGIN;
+  let putStep = 0;
+  const renScripting = {
+    executeScript: async (opts) => {
+      const fn = (0, eval)(`(${opts.func.toString()})`);
+      const saved = { location: globalThis.location, fetch: globalThis.fetch };
+      globalThis.location = { origin };
+      globalThis.fetch = async (url, init) => {
+        if (init.method !== "PUT") return answer(200, '{"response_shape":{"title":"t1"}}');
+        putStep++;
+        if (putStep === 1) return answer(200, "{}");
+        if (putStep === 2) throw new Error("timed out");
+        if (putStep === 3) { origin = "https://example.com"; return answer(500, "boom"); }
+        return answer(200, "{}");
+      };
+      try { return [{ result: await fn(...opts.args) }]; }
+      finally { globalThis.location = saved.location; globalThis.fetch = saved.fetch; }
+    },
+  };
+  const rDone = await renameAll([["cse_1", "t1"], ["cse_2", "t2"], ["cse_3", "t3"], ["cse_4", "t4"], ["cse_5", "t5"]], { fetch: tabFetch(1, { scripting: renScripting }) });
+  assert.equal(rDone.stopped, true);
+  assert.equal(rDone.ok, 1);
+  assert.equal(rDone.uncertain, 1);
+  assert.equal(rDone.failed.length, 3);
+  assert.match(rDone.error, /Stopped after 1\/5 renamed; 1 failed, 1 may have taken \(check those sessions\): the tab left claude\.ai on cse_4 .*1 later session was not sent\.$/);
 });

@@ -156,10 +156,15 @@ export async function deleteAll(hits, { fetch: doFetch = fetch, timeoutMs = 60_0
       failed.push(`${hits[i].title}: ${e.message}`);
       // if the tab left claude.ai mid-run, stop immediately instead of probing every remaining session
       if (e.originRefused) {
-        const remaining = hits.length - i;
-        const tail = remaining === 1 ? " The remaining 1 was not sent." : ` The remaining ${remaining} were not sent.`;
+        const earlierRefused = failed.length - 1 - unanswered;
+        const clauses = [];
+        if (earlierRefused) clauses.push(`${earlierRefused} failed`);
+        if (unanswered) clauses.push(`${unanswered} got no answer (may have been deleted — check the session list)`);
+        const summary = clauses.length ? `; ${clauses.join(", ")}` : "";
+        const notSent = hits.length - i - 1;
+        const tail = notSent === 0 ? "" : notSent === 1 ? " 1 later session was not sent." : ` ${notSent} later sessions were not sent.`;
         return { deleted, failed, unanswered, stopped: true,
-          error: `Stopped after ${deleted} deleted: the tab left claude.ai (${e.message}).${tail}` };
+          error: `Stopped after ${deleted} deleted${summary}: the tab left claude.ai on "${hits[i].title}" (${e.message}).${tail}` };
       }
     }
     if (onProgress) onProgress(i + 1, hits.length);

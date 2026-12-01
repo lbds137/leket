@@ -180,6 +180,8 @@ export async function exportSessions(sessions, opts = {}) {
   let unchanged = 0, noActivityField = 0;
   for (const s of sessions.values()) {
     const bare = s.id.replace(/^session_/, "");
+    // parseKnown normalizes keys to bare ids; also checking s.id covers direct callers
+    // passing an un-normalized known map with session_-prefixed keys
     const tBare = Object.hasOwn(known, bare) ? parseTime(known[bare]) : null;
     const tFull = Object.hasOwn(known, s.id) ? parseTime(known[s.id]) : null;
     const seen = tBare !== null && tFull !== null ? Math.max(tBare, tFull) : (tBare ?? tFull);

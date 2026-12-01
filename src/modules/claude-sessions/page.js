@@ -131,38 +131,41 @@ $("known-clear").addEventListener("click", () => {
   syncKnownNote();
 });
 $("known-load").addEventListener("click", () => $("known-file").click());
-$("known-file").addEventListener("change", () => exportBusy(async () => {
+$("known-file").addEventListener("change", () => {
   const input = $("known-file");
-  try {
-    const file = input.files && input.files[0];
-    if (!file) return;
-    const rev = knownEditRev;
-    if (file.size > MAX_KNOWN_BYTES) {
-      knownFileName = "";
-      knownFileError = `${file.name} is too large (${(file.size / 1048576).toFixed(1)} MB) — expected a known-sessions file (like claude-sessions-known.json), not an export part file. Click Clear, edit the box, or load another file before exporting.`;
-      syncKnownNote();
-      return;
-    }
-    let text;
+  if (exportRunning) { input.value = ""; return; }
+  exportBusy(async () => {
     try {
-      text = await file.text();
-    } catch (err) {
+      const file = input.files && input.files[0];
+      if (!file) return;
+      const rev = knownEditRev;
+      if (file.size > MAX_KNOWN_BYTES) {
+        knownFileName = "";
+        knownFileError = `${file.name} is too large (${(file.size / 1048576).toFixed(1)} MB) — expected a known-sessions file (like claude-sessions-known.json), not an export part file. Click Clear, edit the box, or load another file before exporting.`;
+        syncKnownNote();
+        return;
+      }
+      let text;
+      try {
+        text = await file.text();
+      } catch (err) {
+        if (knownEditRev !== rev) return;
+        knownFileName = "";
+        knownFileError = `Couldn't read ${file.name}: ${(err && err.message) || err}. Click Clear, edit the box, or load another file before exporting.`;
+        syncKnownNote();
+        return;
+      }
       if (knownEditRev !== rev) return;
-      knownFileName = "";
-      knownFileError = `Couldn't read ${file.name}: ${(err && err.message) || err}. Click Clear, edit the box, or load another file before exporting.`;
+      $("known").value = text;
+      knownFileName = file.name;
+      knownFileError = "";
       syncKnownNote();
-      return;
+    } finally {
+      // clear the input so picking an updated file with the same name fires change again
+      input.value = "";
     }
-    if (knownEditRev !== rev) return;
-    $("known").value = text;
-    knownFileName = file.name;
-    knownFileError = "";
-    syncKnownNote();
-  } finally {
-    // clear the input so picking an updated file with the same name fires change again
-    input.value = "";
-  }
-}));
+  });
+});
 syncKnownNote();
 
 // an incremental box edited after the stop is replaced, and the note under the export

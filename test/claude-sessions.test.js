@@ -400,7 +400,8 @@ test("an empty prefix matches EVERY session — so the refusal must happen at ca
 });
 
 // Strip // and /* */ comments while leaving string and template literals (which may
-// contain "https://…" or "//") intact, so source-scan tests never truncate at a URL.
+// contain "https://…" or "//") intact. Does not lex JS regex literals (page.js has none
+// containing //); sufficient for these source-scan checks.
 const stripComments = (src) => src.replace(
   /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,
   (m) => (m[0] === "/" ? "" : m),

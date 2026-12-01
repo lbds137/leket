@@ -169,12 +169,18 @@ export async function renameAll(list, { fetch: doFetch = fetch, timeoutMs = 60_0
       }
       // if the tab left claude.ai mid-run, stop immediately instead of probing every remaining session
       if (err.originRefused) {
-        const remaining = list.length - i - (err.accepted ? 1 : 0);
-        const tail = remaining === 0 ? "" : remaining === 1 ? " The remaining 1 was not sent." : ` The remaining ${remaining} were not sent.`;
+        const earlierUncertain = err.accepted ? uncertain - 1 : uncertain;
+        const earlierRefused = err.accepted ? (failed.length - uncertain) : (failed.length - 1 - uncertain);
+        const clauses = [];
+        if (earlierRefused) clauses.push(`${earlierRefused} failed`);
+        if (earlierUncertain) clauses.push(`${earlierUncertain} may have taken (check those sessions)`);
+        const summary = clauses.length ? `; ${clauses.join(", ")}` : "";
+        const notSent = list.length - i - 1;
+        const tail = notSent === 0 ? "" : notSent === 1 ? " 1 later session was not sent." : ` ${notSent} later sessions were not sent.`;
         return { ok, failed, uncertain, stopped: true,
           error: err.accepted
-            ? `Stopped after ${ok}/${list.length} renamed: the tab left claude.ai during ${id}'s read-back (${err.message}) — check that session.${tail}`
-            : `Stopped after ${ok}/${list.length} renamed: the tab left claude.ai (${err.message}).${tail}` };
+            ? `Stopped after ${ok}/${list.length} renamed${summary}: the tab left claude.ai during ${id}'s read-back (${err.message}) — check that session.${tail}`
+            : `Stopped after ${ok}/${list.length} renamed${summary}: the tab left claude.ai on ${id} (${err.message}).${tail}` };
       }
     }
     if (onProgress) onProgress(i + 1, list.length);
