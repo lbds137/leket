@@ -3,10 +3,10 @@ id: TASK-75
 title: >-
   Etsy page: lead with 'open the conversation, click Save'; then probe a
   read-only inbox list for a conversation checklist
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-11-30T19:03:00Z'
-updated_date: '2026-11-30T19:08:00Z'
+updated_date: '2026-12-01T22:16:00Z'
 labels: []
 dependencies: []
 priority: medium
@@ -29,4 +29,6 @@ Probe 11-30 (Lila, inbox, count-only): 20 distinct /messages/<id> links on first
 Lila 11-30: the inbox is paged, 20 per page; page 2 holds 17, so 37 conversations in all. Design: Leket walks the pages itself (check whether page 2 is a URL param or a click-driven fetch) and lists all of them, with a count to compare against.
 
 Lila 11-30: page 2's address is etsy.com/messages/?page=2, so pages are addressable. Unverified: whether a background fetch of ?page=N returns the rows in its HTML or they render client-side (then open each page in the tab, or find the JSON the page calls).
+
+Step 1 implemented (0.20.28): Etsy page and README lead with the open-tab path, tucking the paste box under More options (closed on a conversation tab with a Ready note, auto-opened with guidance on non-conversation tabs or refused runs). Step 2 remains blocked on probing whether fetch('/messages/?page=2') returns server-rendered /messages/<id> links or client-side JSON.
 <!-- SECTION:NOTES:END -->

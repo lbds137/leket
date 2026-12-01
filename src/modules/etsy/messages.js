@@ -185,4 +185,24 @@ const finishMessage = ({ saved, conversations = [], filename, seq, runSeq }) => 
   };
 };
 
-export { messagesIn, parseIds, ignoredTokens, ignoredLine, collectConversations, serializePayload, outputName, finishMessage, failureLines, counted };
+// what the page shows once it checks the tab the popup was opened on: a matched
+// conversation id leads cleanly with Save (leaving "More options" closed); any other Etsy
+// page (or no tab) explains the open-tab path and opens "More options" so the paste box
+// is ready
+const prefillState = (pathname = "") => {
+  const ids = parseIds("", pathname);
+  if (ids.length) {
+    return {
+      ids,
+      openMore: false,
+      note: `Ready to save conversation ${ids[0]} from your open Etsy tab.`,
+    };
+  }
+  return {
+    ids: [],
+    openMore: true,
+    note: "No Etsy conversation was open in that tab — open one at etsy.com/messages/<id> and click the Leket toolbar button again, or paste conversation links or numbers below.",
+  };
+};
+
+export { messagesIn, parseIds, ignoredTokens, ignoredLine, prefillState, collectConversations, serializePayload, outputName, finishMessage, failureLines, counted };

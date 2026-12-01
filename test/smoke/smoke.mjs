@@ -171,6 +171,7 @@ const chatPage = `<!doctype html><html><head><title>a claude chat</title></head>
 // message-list pages
 const ETSY_ID = "424242";
 const ETSY_CONVO = `https://www.etsy.com/messages/${ETSY_ID}`;
+const ETSY_INBOX = "https://www.etsy.com/messages";
 const ETSY_GONE = "999999";
 const etsyPage = (offset, id = ETSY_ID) => `https://www.etsy.com/api/v3/ajax/member/conversations/detail/${id}/message-list?offset=${offset}&fetch_older=true&load_shop_convos=false`;
 const MESSENGER_COLLECTOR_URL = "https://www.messenger.com/e2ee/t/456";
@@ -444,6 +445,7 @@ const WEB = new Map([
     { event_type: "user", created_at: "2021-01-03T00:00:00Z", sequence_num: 1, payload: { text: "an event" } },
   ]) }],
   [ETSY_CONVO, { type: "text/html", body: html("an etsy conversation") }],
+  [ETSY_INBOX, { type: "text/html", body: html("an etsy inbox") }],
   // the walk: one page of two messages, then an empty page that ends it
   [etsyPage(0), { type: "application/json", body: JSON.stringify({ messages: [
     { conversation_message_id: 1, create_date: 1609495200, message_order: 1, message: "hello from betsy" },
@@ -1433,6 +1435,12 @@ async function scenarios(cdp, downloads) {
     const prefilled = await waitFor(() => evalIn(ep, `document.getElementById("ids").value`), "the ids box to prefill from the tab")
       .catch(soft((e) => e.message));
     check(prefilled === ETSY_ID, `etsy: the ids box prefills from the tab's address (${prefilled})`);
+    const convoLead = await evalIn(ep, `(() => {
+      const m = document.getElementById("etsy-more"), n = document.getElementById("etsy-prefill");
+      return { open: m.open, note: n.textContent };
+    })()`);
+    check(convoLead.open === false && convoLead.note === `Ready to save conversation ${ETSY_ID} from your open Etsy tab.`,
+      `etsy: conversation tab keeps More options closed and shows the open-tab note (${JSON.stringify(convoLead)})`);
     const etsyState = `(() => { const s = document.getElementById("etsy-status"), b = document.getElementById("etsy-bar");
       return { t: s.hidden ? "" : s.textContent, cls: s.className,
         bar: b.hidden ? null : [b.value, b.max], fails: [...document.getElementById("etsy-fails").children].map((li) => li.textContent) }; })()`;
@@ -1492,6 +1500,9 @@ async function scenarios(cdp, downloads) {
     const none = await extEval(`chrome.downloads.search({ filenameRegex: "etsy-conversations-" }).then((d) => d.length)`);
     check(refused.t === `Not a conversation id or link: "12a". Give ids (123456789) or etsy.com/messages/<id> links, then save again.` && none === 0,
       `etsy: a junk token is refused by name and nothing downloads (it said: ${refused.t}; ${none} download(s))`);
+    const afterRefusal = await evalIn(ep, `({ open: document.getElementById("etsy-more").open, noteCleared: document.getElementById("etsy-prefill").textContent === "" })`);
+    check(afterRefusal.open === true && afterRefusal.noteCleared === true,
+      `etsy: a refused run opens More options and clears the prefill note (${JSON.stringify(afterRefusal)})`);
     await evalIn(ep, `(() => { const s = document.getElementById("etsy-status"); s.textContent = ""; s.className = "";
       document.getElementById("ids").value = ${JSON.stringify(ETSY_ID)}; return true; })()`);
 
@@ -1555,6 +1566,20 @@ async function scenarios(cdp, downloads) {
       const blobs = await evalIn(ep, `Promise.all(window.smokeBlobs.map((u) => fetch(u).then(() => "readable", () => "freed")))`);
       check(JSON.stringify(blobs) === '["freed"]', `etsy save ${round}: the page made one blob and freed its URL (${JSON.stringify(blobs)})`);
     }
+
+    // opening Leket from a non-conversation Etsy page (the inbox) opens More options and
+    // shows guidance for opening a conversation or pasting ids
+    await open(ETSY_INBOX);
+    await clickPopup("Save conversations");
+    const inboxPage = await target((s) => s.type === "page" && s.targetId !== etsyPageTarget.targetId && /\/src\/modules\/etsy\/page\.html\?tab=\d+$/.test(s.url), "the Etsy page from the inbox tab");
+    const ip = inboxPage.sessionId;
+    await wired(ip, "etsy-run", "etsy");
+    const inboxLead = await waitFor(() => evalIn(ip, `(() => {
+      const m = document.getElementById("etsy-more"), n = document.getElementById("etsy-prefill");
+      return n.textContent && { open: m.open, note: n.textContent, ids: document.getElementById("ids").value };
+    })()`), "the inbox tab's Etsy prefill note").catch(soft((e) => ({ note: e.message })));
+    check(inboxLead.open === true && inboxLead.ids === "" && /No Etsy conversation was open in that tab/.test(inboxLead.note),
+      `etsy: non-conversation Etsy tab opens More options with guidance (${JSON.stringify(inboxLead)})`);
   });
 
   // ---- youtube: popup -> the module's page (opened inactive, so the video tab stays
