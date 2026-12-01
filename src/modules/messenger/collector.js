@@ -794,15 +794,81 @@
   let closed = false;
   let sweepPromise = null;
   let cancelSleep = null;
+  let wakeOnHide = null;
+  let resumeVisible = null;
+  let pausedHidden = false;
+  let statusBeforePause = null;
   let cancelHandOver = null;
 
   // True once the tab has left the launch conversation: the sweep stops and nothing more is collected.
   let moved = false;
+
+  // In a hidden tab Chromium stops firing scroll events (so Messenger's lazy loader stops
+  // fetching older rows and the sweep stalls within seconds), and throttles timers. Pause
+  // while hidden so hidden time never counts against ROWS_WAIT_MS or stall counters, and
+  // continue automatically when the tab becomes visible again (TASK-73).
+  const PAUSED_HIDDEN_TEXT = "Paused while this tab is in the background: switch back to continue.";
+  const isHidden = () => Boolean(document.hidden || document.visibilityState === "hidden");
+
+  const enterHiddenPause = () => {
+    if (!sweeping || stopRequested || closed || moved || pausedHidden) return;
+    pausedHidden = true;
+    statusBeforePause = statusLine.textContent;
+    setStatus(PAUSED_HIDDEN_TEXT);
+  };
+
+  const leaveHiddenPause = (restore = true) => {
+    if (!pausedHidden) return;
+    pausedHidden = false;
+    const prev = statusBeforePause;
+    statusBeforePause = null;
+    if (restore && !closed && !stopRequested && !moved && prev !== null) {
+      setStatus(prev);
+    }
+    if (resumeVisible) resumeVisible();
+  };
+
+  const cancelWait = () => {
+    if (cancelSleep) cancelSleep();
+    wakeOnHide = null;
+    pausedHidden = false;
+    statusBeforePause = null;
+    if (resumeVisible) resumeVisible();
+  };
+
+  const pauseIfHidden = async () => {
+    while (sweeping && !stopRequested && !closed && !moved && isHidden()) {
+      enterHiddenPause();
+      await new Promise((resolve) => {
+        resumeVisible = () => {
+          resumeVisible = null;
+          resolve();
+        };
+      });
+    }
+  };
+
+  const onVisibilityChange = () => {
+    if (closed) return;
+    if (isHidden()) {
+      if (sweeping && !stopRequested && !moved) {
+        enterHiddenPause();
+        if (wakeOnHide) wakeOnHide();
+      }
+    } else if (pausedHidden) {
+      if (checkMoved()) return;
+      leaveHiddenPause(true);
+    }
+  };
+  if (typeof document.addEventListener === "function") {
+    document.addEventListener("visibilitychange", onVisibilityChange);
+  }
+
   const checkMoved = () => {
     moved = movedAway();
     if (!moved) return false;
     stopRequested = true;
-    if (cancelSleep) cancelSleep();
+    cancelWait();
     setStatus(MOVED_TEXT, false);
     return true;
   };
@@ -1034,17 +1100,37 @@
     return p;
   };
 
-  const sleep = (ms) => new Promise((resolve) => {
-    const t = setTimeout(() => {
-      cancelSleep = null;
-      resolve();
-    }, ms);
-    cancelSleep = () => {
-      clearTimeout(t);
-      cancelSleep = null;
-      resolve();
-    };
-  });
+  // Waits ms while the tab stays visible. If the tab is hidden before or during the wait,
+  // pauses until it becomes visible again and then gives the page a full visible ms to
+  // render and fire scroll events before returning.
+  const sleep = async (ms) => {
+    while (!stopRequested && !closed && !moved) {
+      if (isHidden()) {
+        await pauseIfHidden();
+        if (stopRequested || closed || moved) return;
+      }
+      const hidDuring = await new Promise((resolve) => {
+        const t = setTimeout(() => {
+          cancelSleep = null;
+          wakeOnHide = null;
+          resolve(false);
+        }, ms);
+        cancelSleep = () => {
+          clearTimeout(t);
+          cancelSleep = null;
+          wakeOnHide = null;
+          resolve(false);
+        };
+        wakeOnHide = () => {
+          clearTimeout(t);
+          cancelSleep = null;
+          wakeOnHide = null;
+          resolve(true);
+        };
+      });
+      if (!hidDuring || stopRequested || closed || moved) return;
+    }
+  };
 
   const UNREAD_REASON = "the page held only the encrypted form";
   // counts by part, so a quote that stayed encrypted isn't called a text (TASK-50)
@@ -1078,11 +1164,15 @@
   const runSweep = async () => {
     try {
       if (checkMoved()) return;
+      await pauseIfHidden();
+      if (stopRequested) return finishStopped();
+      if (closed || checkMoved()) return;
       let waited = 0;
       while (getRows().length === 0 && waited < ROWS_WAIT_MS && !stopRequested) {
         const chunk = Math.min(STEP_MS, ROWS_WAIT_MS - waited);
         await sleep(chunk);
         if (checkMoved()) return;
+        if (stopRequested) break;
         waited += chunk;
       }
       if (stopRequested) return finishStopped();
@@ -1097,6 +1187,9 @@
         if (stopRequested) return finishStopped();
         await harvest();
         if (stopRequested) return finishStopped();
+        await pauseIfHidden();
+        if (stopRequested) return finishStopped();
+        if (closed || checkMoved()) return;
         const root = document.querySelector('[role="main"]') || document.body;
         if (hasHeaderImg(root)) {
           setStatus(`Done: ${plural(seen.size, "message")} from the start of the conversation. Press Save.${skipNote()}`);
@@ -1111,6 +1204,9 @@
       if (stopRequested) return finishStopped();
       await harvest();
       if (stopRequested) return finishStopped();
+      await pauseIfHidden();
+      if (stopRequested) return finishStopped();
+      if (closed || checkMoved()) return;
       setStatus(`Going up: ${plural(seen.size, "message")}…`);
 
       let stillSteps = 0;
@@ -1119,6 +1215,9 @@
       let stalled = false;
 
       while (!stopRequested) {
+        await pauseIfHidden();
+        if (stopRequested) return finishStopped();
+        if (closed || checkMoved()) return;
         const s = findScroller() || s0;
         const before = seen.size;
         const prevTop = s.scrollTop;
@@ -1129,6 +1228,9 @@
         const sc = findScroller() || s0;
         await harvest();
         if (stopRequested) return finishStopped();
+        await pauseIfHidden();
+        if (stopRequested) return finishStopped();
+        if (closed || checkMoved()) return;
         setStatus(`Going up: ${plural(seen.size, "message")}…`);
 
         const unmoved = sc.scrollTop === prevTop;
@@ -1163,9 +1265,15 @@
       if (stopRequested) return finishStopped();
       await harvest();
       if (stopRequested) return finishStopped();
+      await pauseIfHidden();
+      if (stopRequested) return finishStopped();
+      if (closed || checkMoved()) return;
 
       let downStillSteps = 0;
       while (!stopRequested) {
+        await pauseIfHidden();
+        if (stopRequested) return finishStopped();
+        if (closed || checkMoved()) return;
         const s = findScroller() || s0;
         if (atBottom(s)) break;
         const prevTop = s.scrollTop;
@@ -1176,6 +1284,9 @@
         const sc = findScroller() || s0;
         await harvest();
         if (stopRequested) return finishStopped();
+        await pauseIfHidden();
+        if (stopRequested) return finishStopped();
+        if (closed || checkMoved()) return;
         setStatus(`Going down: ${plural(seen.size, "message")}…`);
         if (atBottom(sc)) break;
         if (sc.scrollTop === prevTop) {
@@ -1190,6 +1301,9 @@
       if (stopRequested) return finishStopped();
       await harvest();
       if (stopRequested) return finishStopped();
+      await pauseIfHidden();
+      if (stopRequested) return finishStopped();
+      if (closed || checkMoved()) return;
 
       if (stalled) {
         setStatus(`STALLED, not at the start: ${plural(seen.size, "message")} collected. Press Save to keep them, or Start to try again.${skipNote()}`);
@@ -1204,6 +1318,7 @@
       throw err;
     } finally {
       sweeping = false;
+      leaveHiddenPause(false);
       // redrawn, not only re-enabled: the counts line's retry hint shows from here on
       if (closed) syncButtons();
       else renderCounts();
@@ -1227,7 +1342,7 @@
   const stopBtn = btn("Stop", () => {
     if (!sweeping) return;
     stopRequested = true;
-    if (cancelSleep) cancelSleep();
+    cancelWait();
   });
 
   const handOver = (file, json, files) => new Promise((resolve) => {
@@ -1279,7 +1394,7 @@
       if (checkMoved()) return;
       if (sweeping || inFlightHarvest || sweepPromise) {
         stopRequested = true;
-        if (cancelSleep) cancelSleep();
+        cancelWait();
         if (inFlightHarvest) {
           try { await inFlightHarvest; } catch {}
           if (closed) return;
@@ -1442,7 +1557,10 @@
     }
     closed = true;
     stopRequested = true;
-    if (cancelSleep) cancelSleep();
+    cancelWait();
+    if (typeof document.removeEventListener === "function") {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    }
     if (cancelHandOver) cancelHandOver();
     panel.remove();
   });

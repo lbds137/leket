@@ -2102,6 +2102,136 @@ async function scenarios(cdp, downloads) {
   },
   () => extEval(`chrome.storage.local.remove("panelCorner:leket-messenger-panel").then(() => true)`));
 
+  // ---- collector-visibility: real Chromium tab-switch pause/resume for Messenger and
+  // Discord collectors (TASK-73), plus Discord Save button vertical stability across
+  // rest/paused notes (#284 low / TASK-83) ----
+  await scenario("collector-visibility", async () => {
+    console.log("smoke: collector-visibility");
+    const other = await open("https://www.messenger.com/e2ee/t/123");
+
+    // 1. Messenger: slow the synthetic page's step hint so we can hide mid-sweep, switch to
+    // another tab so visibilityState becomes "hidden", verify paused note and zero progress
+    // while hidden, then switch back and verify it finishes cleanly.
+    const thread = await open(MESSENGER_COLLECTOR_URL);
+    await evalIn(thread.sessionId, `(() => {
+      const m = document.querySelector('meta[name="leket-poll-ms"]');
+      if (m) m.content = "350";
+      const s = document.querySelector('[role="main"] div[style*="overflow"]');
+      window.__visScrolls = 0;
+      if (s) s.addEventListener("scroll", () => { window.__visScrolls++; });
+      return true;
+    })()`);
+    await cdp.send("Target.activateTarget", { targetId: thread.targetId });
+    await clickPopup("Save this conversation");
+    await waitFor(() => evalIn(thread.sessionId, `Boolean(document.getElementById("leket-messenger-panel"))`),
+      "the Messenger panel to mount", 15000);
+    await evalIn(thread.sessionId, `[...document.querySelectorAll("#leket-messenger-panel button")].find((b) => b.textContent === "Start").click(), true`);
+    await waitFor(
+      () => evalIn(thread.sessionId, `(() => { const divs = [...document.querySelectorAll("#leket-messenger-panel > div:not([role])")]; return (divs.at(-1)?.textContent || "").startsWith("Going up:"); })()`),
+      "Messenger sweep to enter Going up", 10000,
+    );
+    await cdp.send("Target.activateTarget", { targetId: other.targetId });
+    const mPaused = await waitFor(
+      () => evalIn(thread.sessionId, `(() => { const divs = [...document.querySelectorAll("#leket-messenger-panel > div:not([role])")]; const s = divs.at(-1)?.textContent || ""; return document.visibilityState === "hidden" && s.includes("Paused while this tab is in the background") && s; })()`),
+      "Messenger panel to show paused-while-hidden note", 5000,
+    ).catch(soft((e) => e.message));
+    check(typeof mPaused === "string" && mPaused.includes("Paused while this tab is in the background: switch back to continue."),
+      `collector-visibility: Messenger pauses on tab switch (${mPaused})`);
+    const mTopAtHide = await evalIn(thread.sessionId, `(() => { const s = document.querySelector('[role="main"] div[style*="overflow"]'); return s ? s.scrollTop : -1; })()`);
+    await sleep(1100);
+    const mTopAfterWait = await evalIn(thread.sessionId, `(() => { const s = document.querySelector('[role="main"] div[style*="overflow"]'); return s ? s.scrollTop : -1; })()`);
+    check(mTopAfterWait === mTopAtHide, `collector-visibility: Messenger does not scroll while hidden (${mTopAtHide} -> ${mTopAfterWait})`);
+    await cdp.send("Target.activateTarget", { targetId: thread.targetId });
+    const mDone = await waitFor(
+      () => evalIn(thread.sessionId, `(() => { const divs = [...document.querySelectorAll("#leket-messenger-panel > div:not([role])")]; const s = divs.at(-1)?.textContent || ""; return s.startsWith("Done: 12 messages from the start of the conversation. Press Save.") && s; })()`),
+      "Messenger sweep to resume and finish after tab returns", 25000,
+    ).catch(soft((e) => e.message));
+    check(typeof mDone === "string" && mDone.startsWith("Done: 12 messages"),
+      `collector-visibility: Messenger resumes and finishes on return (${mDone})`);
+
+    // 2. Discord: mount collector on a synthetic scrollable DM, verify Save button's top
+    // stays put across rest and paused notes (TASK-83 / #284 low), then start Auto-scroll,
+    // hide the tab, verify paused note and zero wheels while hidden, and verify resume.
+    const dm = await open(DISCORD_DM);
+    await evalIn(dm.sessionId, `(() => {
+      const box = document.createElement("div");
+      box.id = "smoke-scroller";
+      box.style.cssText = "height:200px;overflow-y:auto";
+      const ol = document.createElement("ol");
+      let seq = 100n;
+      const makeLi = (n) => {
+        const id = String((BigInt(Date.UTC(2023, 0, 1) - 1420070400000) + n * 1000n) << 22n);
+        const li = document.createElement("li");
+        li.id = "chat-messages-111-" + id;
+        li.style.height = "40px";
+        li.textContent = "msg " + n;
+        li["__reactFiber$smoke"] = { memoizedProps: { message: { id, content: "msg " + n, author: { id: "1", username: "a", globalName: "Ada" }, attachments: [], embeds: [], type: 0 } }, return: null };
+        return li;
+      };
+      for (let i = 0; i < 12; i++) ol.appendChild(makeLi(seq++));
+      let oldest = 100n;
+      window.__smokeWheels = 0;
+      box.appendChild(ol);
+      box.addEventListener("wheel", () => {
+        window.__smokeWheels++;
+        oldest -= 1n;
+        ol.prepend(makeLi(oldest));
+      });
+      document.body.appendChild(box);
+      box.scrollTop = box.scrollHeight;
+      return true;
+    })()`);
+    await cdp.send("Target.activateTarget", { targetId: dm.targetId });
+    await clickPopup("Save this conversation");
+    await waitFor(() => evalIn(dm.sessionId, `Boolean(document.getElementById("leket-panel"))`),
+      "the Discord panel to mount", 15000);
+
+    // #284 low: Save button's top stays put across short count, rest note, and real paused render
+    const tops = await evalIn(dm.sessionId, `(() => {
+      const p = document.getElementById("leket-panel");
+      const st = p.querySelectorAll("div")[1];
+      const save = [...p.querySelectorAll("button")].find((b) => b.textContent === "Save");
+      const prev = st.textContent;
+      const tShort = save.getBoundingClientRect().top;
+      st.textContent = "1234 messages, oldest 2021-01-01, \\u2248 1.2 GB in 345 attachment files \\u2014 resting for up to a minute so the history loads at a person's pace";
+      const tRest = save.getBoundingClientRect().top;
+      st.textContent = prev;
+      return { tShort, tRest };
+    })()`);
+    check(Math.abs(tops.tShort - tops.tRest) < 0.5,
+      `collector-visibility: Discord Save button top stays put across rest note (${JSON.stringify(tops)})`);
+
+    // Start Auto-scroll, then switch to another tab immediately so it hides while running
+    await evalIn(dm.sessionId, `[...document.querySelectorAll("#leket-panel button")].find((b) => b.textContent === "Auto-scroll").click(), true`);
+    await waitFor(() => evalIn(dm.sessionId, `[...document.querySelectorAll("#leket-panel button")].some((b) => b.textContent === "Stop")`),
+      "Discord Auto-scroll to start", 5000);
+    await cdp.send("Target.activateTarget", { targetId: other.targetId });
+    const dPaused = await waitFor(
+      () => evalIn(dm.sessionId, `(() => { const st = document.getElementById("leket-panel")?.querySelectorAll("div")[1]?.textContent || ""; return document.visibilityState === "hidden" && st.includes("paused while this tab is in the background: switch back to continue") && st; })()`),
+      "Discord panel to show paused-while-hidden note", 5000,
+    ).catch(soft((e) => e.message));
+    check(typeof dPaused === "string" && dPaused.includes("paused while this tab is in the background: switch back to continue"),
+      `collector-visibility: Discord pauses on tab switch (${dPaused})`);
+    const tPausedLive = await evalIn(dm.sessionId, `[...document.querySelectorAll("#leket-panel button")].find((b) => b.textContent === "Save").getBoundingClientRect().top`);
+    check(Math.abs(tops.tShort - tPausedLive) < 0.5,
+      `collector-visibility: Discord Save button top stays put during live paused render (${tops.tShort} -> ${tPausedLive})`);
+    const wheelsAtHide = await evalIn(dm.sessionId, `window.__smokeWheels`);
+    await sleep(1500);
+    const wheelsAfterWait = await evalIn(dm.sessionId, `window.__smokeWheels`);
+    check(wheelsAfterWait === wheelsAtHide,
+      `collector-visibility: Discord fires zero wheel events while hidden (${wheelsAtHide} -> ${wheelsAfterWait})`);
+
+    // Switch back: paused note clears and Auto-scroll resumes wheeling
+    await cdp.send("Target.activateTarget", { targetId: dm.targetId });
+    const dResumed = await waitFor(
+      () => evalIn(dm.sessionId, `(() => { const st = document.getElementById("leket-panel")?.querySelectorAll("div")[1]?.textContent || ""; return !st.includes("paused while this tab") && window.__smokeWheels > ${wheelsAtHide} && st; })()`),
+      "Discord Auto-scroll to resume wheeling on tab return", 10000,
+    ).catch(soft((e) => e.message));
+    check(typeof dResumed === "string" && !dResumed.includes("paused while this tab"),
+      `collector-visibility: Discord resumes on return (${dResumed})`);
+    await evalIn(dm.sessionId, `[...document.querySelectorAll("#leket-panel button")].find((b) => b.textContent === "Stop")?.click(), true`);
+  });
+
   if (blocked.length) console.log(`smoke: blocked ${blocked.length} request(s) the synthetic web doesn't serve:\n  ${[...new Set(blocked)].join("\n  ")}`);
   console.log(failures.length ? `smoke: ${failures.length} FAILED` : "smoke: all passed");
   return failures.length ? 1 : 0;

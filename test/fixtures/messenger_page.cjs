@@ -403,7 +403,7 @@ for (let i = 0; i < TOTAL_ROWS; i++) {
     // Photo late: completes only on its second mount
     bits = 3; // text | media
     text = "late photo row";
-  } else if (i === 28 && (scenario === "video" || scenario === "remount-no-double" || scenario === "large" || scenario === "move-fetch" || scenario === "move-fetch-throw")) {
+  } else if (i === 28 && (scenario === "video" || scenario === "remount-no-double" || scenario === "large" || scenario === "move-fetch" || scenario === "move-fetch-throw" || scenario === "hidden-during-harvest")) {
     bits = 3;
     text = "video row";
   } else if (i === 29 && scenario === "broken-img") {
@@ -844,7 +844,7 @@ function buildRowDom(spec) {
       naturalHeight: lateOk ? 200 : 0,
       getBoundingClientRect: () => ({ width: 200, height: 200 }),
     }));
-  } else if (spec.index === 28 && (scenario === "large" || scenario === "move-fetch" || scenario === "move-fetch-throw")) {
+  } else if (spec.index === 28 && (scenario === "large" || scenario === "move-fetch" || scenario === "move-fetch-throw" || scenario === "hidden-during-harvest")) {
     // one video whose Blob reports more than 1 GiB
     row.appendChild(makeEl("video", {
       src: "",
@@ -908,7 +908,7 @@ const buildForeignRow = (id, n) => {
 
 // scroll writes made once the tab is on the foreign path: a collector that has moved must make none
 let scrollsAtMove = null;
-let released = scenario !== "move-wait" && scenario !== "move-wait-empty";
+let released = scenario !== "move-wait" && scenario !== "move-wait-empty" && scenario !== "hidden-rows-wait";
 let moveAtVnow = null;
 const doMove = () => {
   sandbox.location.pathname = "/e2ee/t/555000111";
@@ -929,7 +929,7 @@ const comeBack = () => {
 
 function syncMountedRows() {
   scrollerEl.children = [];
-  if (scenario === "pin" || ((scenario === "move-wait" || scenario === "move-wait-empty") && !released && !onForeign)) return;
+  if (scenario === "pin" || ((scenario === "move-wait" || scenario === "move-wait-empty" || scenario === "hidden-rows-wait") && !released && !onForeign)) return;
   if (onForeign && scenario === "move-wait-empty") return;
   if (onForeign) {
     FOREIGN_IDS.forEach((id, n) => scrollerEl.appendChild(buildForeignRow(id, n + 1)));
@@ -1033,9 +1033,27 @@ const ACK_MODES = {
 };
 const bridgeAckMode = ACK_MODES[scenario] || "ok";
 
+const docListeners = { visibilitychange: [] };
+const fireVisibility = (hidden) => {
+  document.hidden = hidden;
+  document.visibilityState = hidden ? "hidden" : "visible";
+  for (const fn of [...docListeners.visibilitychange]) fn({ type: "visibilitychange" });
+};
+
 const document = {
   title: customTitle !== undefined ? customTitle : "(2) Ada Example | Messenger",
   body: bodyEl,
+  hidden: false,
+  visibilityState: "visible",
+  addEventListener(type, fn) {
+    (docListeners[type] ||= []).push(fn);
+  },
+  removeEventListener(type, fn) {
+    const arr = docListeners[type];
+    if (!arr) return;
+    const i = arr.indexOf(fn);
+    if (i >= 0) arr.splice(i, 1);
+  },
   documentElement: {
     dataset: hasBridgeMark ? { leketMessengerBridge: "1" } : {},
   },
@@ -1118,6 +1136,9 @@ class VirtualDate extends Date {
 }
 
 let flakyReads = 0;
+let hidDuringHarvest = false;
+let statusAtHarvestHide = null;
+let scrollsAtHarvestHide = null;
 const fetchCalls = [];
 let fullBlobArrayBufferCalls = 0;
 const blobSlices = [];
@@ -1163,6 +1184,12 @@ const fakeFetch = async (url, opts) => {
     // the tab navigates away while this read is in flight
     doMove();
     if (scenario === "move-fetch-throw") throw new Error("read failed after the move");
+  }
+  if (scenario === "hidden-during-harvest" && !hidDuringHarvest && s === "blob:https://www.messenger.com/video-ok") {
+    hidDuringHarvest = true;
+    fireVisibility(true);
+    statusAtHarvestHide = getStatusText();
+    scrollsAtHarvestHide = scrollHistory.length;
   }
   if (scenario.startsWith("move-fetch-photo") && s === "blob:https://www.messenger.com/photo-remount-1") {
     doMove();
@@ -1595,6 +1622,131 @@ const isSweepTerminal = (s) =>
       posted: posted ? { type: posted.data.type } : null,
       downloaded: Boolean(downloadedFile),
       panelMountedAfterClose: Boolean(document.getElementById("leket-messenger-panel")),
+    }));
+    return;
+  } else if (scenario === "hidden-mid-sweep") {
+    await waitUntil(() => getStatusText().startsWith("Going up:") && currentScrollTop < 2000 && currentScrollTop > 0);
+    const statusBeforeHide = getStatusText();
+    fireVisibility(true);
+    const statusWhileHidden = getStatusText();
+    const scrollsAtHide = scrollHistory.length;
+    // advance 10 virtual minutes while hidden: no scrolls may occur and no stall
+    vnow += 600000;
+    for (let i = 0; i < 40; i++) await new Promise((r) => setImmediate(r));
+    const scrollsAfterHiddenWait = scrollHistory.length;
+    const statusStillHidden = getStatusText();
+    fireVisibility(false);
+    const statusOnReturn = getStatusText();
+    // repeated hide/show cycle: hide a second time after making progress, then resume to Done
+    await waitUntil(() => scrollHistory.length > scrollsAfterHiddenWait);
+    fireVisibility(true);
+    const statusSecondHide = getStatusText();
+    fireVisibility(false);
+    await waitUntil(() => isSweepTerminal(getStatusText()));
+    process.stdout.write(JSON.stringify({
+      statusBeforeHide,
+      statusWhileHidden,
+      statusStillHidden,
+      statusOnReturn,
+      statusSecondHide,
+      scrollsAtHide,
+      scrollsAfterHiddenWait,
+      statusAfterSweep: getStatusText(),
+      countsAfterSweep: getCountsText(),
+    }));
+    return;
+  } else if (scenario === "hidden-save") {
+    await waitUntil(() => getStatusText().startsWith("Going up:") && currentScrollTop < 2000 && currentScrollTop > 0);
+    fireVisibility(true);
+    const statusWhileHidden = getStatusText();
+    await saveBtn.click();
+    const scrollsAtSave = scrollHistory.length;
+    fireVisibility(false);
+    for (let i = 0; i < 40; i++) await new Promise((r) => setImmediate(r));
+    process.stdout.write(JSON.stringify({
+      statusWhileHidden,
+      statusAfterSave: getStatusText(),
+      postCount,
+      scrollsAfterUnhide: scrollHistory.length - scrollsAtSave,
+    }));
+    return;
+  } else if (scenario === "hidden-moved") {
+    await waitUntil(() => getStatusText().startsWith("Going up:") && currentScrollTop < 2000 && currentScrollTop > 0);
+    fireVisibility(true);
+    const statusWhileHidden = getStatusText();
+    doMove();
+    fireVisibility(false);
+    const statusOnReturn = getStatusText();
+    for (let i = 0; i < 40; i++) await new Promise((r) => setImmediate(r));
+    process.stdout.write(JSON.stringify({
+      statusWhileHidden,
+      statusOnReturn,
+      statusSettled: getStatusText(),
+      scrollsAfterMove: scrollHistory.length - scrollsAtMove,
+    }));
+    return;
+  } else if (scenario === "hidden-rows-wait") {
+    // let 2 virtual seconds pass with no rows, then hide for 30 virtual seconds (> ROWS_WAIT_MS = 10 s)
+    await waitUntil(() => vnow - startVnow >= 1800);
+    fireVisibility(true);
+    const statusWhileHidden = getStatusText();
+    vnow += 30000;
+    for (let i = 0; i < 40; i++) await new Promise((r) => setImmediate(r));
+    const statusAfterLongHide = getStatusText();
+    released = true;
+    syncMountedRows();
+    fireVisibility(false);
+    await waitUntil(() => isSweepTerminal(getStatusText()));
+    process.stdout.write(JSON.stringify({
+      statusWhileHidden,
+      statusAfterLongHide,
+      statusAfterSweep: getStatusText(),
+    }));
+    return;
+  } else if (scenario === "hidden-stop-close") {
+    await waitUntil(() => getStatusText().startsWith("Going up:") && currentScrollTop < 2000 && currentScrollTop > 0);
+    fireVisibility(true);
+    const statusWhileHidden = getStatusText();
+    const scrollsAtHide = scrollHistory.length;
+    stopBtn.click();
+    await waitUntil(() => getStatusText().startsWith("Stopped:"));
+    const statusAfterStop = getStatusText();
+    fireVisibility(false);
+    for (let i = 0; i < 40; i++) await new Promise((r) => setImmediate(r));
+    const scrollsAfterUnhide = scrollHistory.length;
+    // hiding while idle (stopped) leaves the status alone
+    fireVisibility(true);
+    const statusHiddenIdle = getStatusText();
+    fireVisibility(false);
+    const visListenersBeforeClose = docListeners.visibilitychange.length;
+    closeBtn.click();
+    closeBtn.click();
+    const visListenersAfterClose = docListeners.visibilitychange.length;
+    process.stdout.write(JSON.stringify({
+      statusWhileHidden,
+      statusAfterStop,
+      scrollsAtHide,
+      scrollsAfterUnhide,
+      statusHiddenIdle,
+      visListenersBeforeClose,
+      visListenersAfterClose,
+      mountedAfterClose: Boolean(document.getElementById("leket-messenger-panel")),
+    }));
+    return;
+  } else if (scenario === "hidden-during-harvest") {
+    await waitUntil(() => hidDuringHarvest);
+    // let harvest finish while still hidden: runSweep must pause before overwriting status or scrolling again
+    for (let i = 0; i < 40; i++) await new Promise((r) => setImmediate(r));
+    const statusAfterHarvestWhileHidden = getStatusText();
+    const scrollsAfterHarvestWhileHidden = scrollHistory.length;
+    fireVisibility(false);
+    await waitUntil(() => isSweepTerminal(getStatusText()));
+    process.stdout.write(JSON.stringify({
+      statusAtHarvestHide,
+      statusAfterHarvestWhileHidden,
+      scrollsAtHarvestHide,
+      scrollsAfterHarvestWhileHidden,
+      statusAfterSweep: getStatusText(),
     }));
     return;
   } else {

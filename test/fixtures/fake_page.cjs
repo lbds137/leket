@@ -169,8 +169,9 @@ const fillDates = () => {
 };
 const [badStep, badStepField = "stop-at"] = (process.env.DATE_BAD_AT_STEP || "").split(":");
 const fixStep = process.env.DATE_FIX_AT_STEP;
-const fixDate = (name) => {
-  const box = Object.assign(dateBox(name), { value: "", validity: { valid: true, badInput: false } });
+const blurStep = process.env.DATE_BLUR_AT_STEP;
+const fixDate = (name, val = process.env.DATE_FIX_VAL || "") => {
+  const box = Object.assign(dateBox(name), { value: val, validity: { valid: true, badInput: false } });
   for (const fn of box.listeners.input || []) fn({ type: "input" });
 };
 // the reason line under the fields, each field's aria-invalid, and the fields given focus
@@ -228,11 +229,23 @@ if (AUTO) lis.forEach((li) => { li.parentElement = scrollEl; });
 // AUTO_RESTART=N presses Stop and then Auto-scroll once, in the pause after step N;
 // AUTO_RESTART=rest does it as the long rest begins; AUTO_STOP_WAIT=N does it in the
 // wait after step N's nudge (the clock hasn't moved past the nudge when it fires)
-let restarted = false, waitStops = 0;
+let restarted = false, waitStops = 0, hiddenDone = false;
+let statusWhileHidden = null, loadsAtHide = null, loadsAfterHiddenWait = null, statusAfterStopWhileHidden = null;
+let rafSeq = 0, rafCancelled = 0;
+const pendingRafs = new Map();
+const fireVisibility = (hidden) => {
+  document.hidden = hidden;
+  document.visibilityState = hidden ? "hidden" : "visible";
+  for (const fn of [...docListeners.visibilitychange]) fn({ type: "visibilitychange" });
+};
 const virtualSetTimeout = (f, ms = 0) => {
   if (f.name === "step") {
     paces.push(ms);
-    if (badStep && Number(badStep) === paces.length) breakDate(badStepField);
+    if (badStep && Number(badStep) === paces.length) {
+      breakDate(badStepField);
+      if (process.env.DATE_FOCUS_STOP_AT === "1") document.activeElement = dateBox(badStepField);
+    }
+    if (blurStep && Number(blurStep) === paces.length) document.activeElement = null;
     if (fixStep && Number(fixStep) === paces.length) fixDate(badStepField);
     // the status line, and how many messages had loaded, as a long rest begins
     if (ms >= 30000) {
@@ -246,6 +259,28 @@ const virtualSetTimeout = (f, ms = 0) => {
       restarted = true;
       setTimeout(() => { const b = autoButton(); b.onclick(); b.onclick(); }, 0);
     }
+    const hideAt = process.env.AUTO_HIDE_AT_STEP;
+    if (hideAt && !hiddenDone && (hideAt === "rest" ? ms >= 30000 : Number(hideAt) === paces.length - 1)) {
+      hiddenDone = true;
+      const hideMs = Number(process.env.AUTO_HIDE_MS) || 600000;
+      setTimeout(() => {
+        fireVisibility(true);
+        statusWhileHidden = statusLine().textContent;
+        loadsAtHide = loads;
+        // yield real event-loop ticks while hidden so any uncancelled timer would fire
+        setTimeout(() => {
+          vnow += hideMs;
+          loadsAfterHiddenWait = loads;
+          if (process.env.AUTO_HIDE_STOP === "1") {
+            autoButton().onclick();
+            statusAfterStopWhileHidden = statusLine().textContent;
+            fireVisibility(false);
+          } else {
+            fireVisibility(false);
+          }
+        }, 15);
+      }, 0);
+    }
   }
   // counts every wait timer a step schedules: during the loading steps (1-25 here) that
   // is exactly one per step — the fake lands a message on the first tick — so N means
@@ -254,7 +289,24 @@ const virtualSetTimeout = (f, ms = 0) => {
   if (f.name === "wait" && waitAt && ++waitStops === Number(waitAt)) {
     setTimeout(() => { const b = autoButton(); b.onclick(); b.onclick(); }, 0);
   }
-  return setTimeout(() => { vnow += ms; f(); }, 0);
+  const hideWaitAt = process.env.AUTO_HIDE_IN_WAIT;
+  if (f.name === "wait" && hideWaitAt && !hiddenDone && ++waitStops === Number(hideWaitAt)) {
+    hiddenDone = true;
+    const hideMs = Number(process.env.AUTO_HIDE_MS) || 600000;
+    // hide after step() finishes returning its timer, before the deferred rAF (5 ms) runs
+    setTimeout(() => {
+      fireVisibility(true);
+      statusWhileHidden = statusLine().textContent;
+      loadsAtHide = loads;
+      // yield past the 5 ms rAF and 10 ms wait timer so any uncancelled callback would fire
+      setTimeout(() => {
+        vnow += hideMs;
+        loadsAfterHiddenWait = loads;
+        fireVisibility(false);
+      }, 20);
+    }, 0);
+  }
+  return setTimeout(() => { vnow += ms; f(); }, process.env.AUTO_HIDE_IN_WAIT ? 10 : 0);
 };
 class VirtualDate extends Date { static now() { return vnow; } }
 // guild-hidden: the message list as a tree, with bars folding a blocked or ignored user's
@@ -357,9 +409,20 @@ if (scenario.startsWith("guild-hidden")) {
     returning = list.add(redraw(true));
   }
 }
+const docListeners = { visibilitychange: [] };
 const document = {
   title: title || (IS_DM ? "Discord | @someone" : "Discord | #general | Test Server"),
   body: el(),
+  hidden: false,
+  visibilityState: "visible",
+  activeElement: null,
+  addEventListener: (type, fn) => { (docListeners[type] ||= []).push(fn); },
+  removeEventListener: (type, fn) => {
+    const arr = docListeners[type];
+    if (!arr) return;
+    const i = arr.indexOf(fn);
+    if (i >= 0) arr.splice(i, 1);
+  },
   // CLOSE=empty: no message rows at all
   querySelectorAll: (sel) => (sel !== ROW || process.env.CLOSE === "empty" ? [] : scenario.startsWith("guild-hidden") ? list.querySelectorAll(ROW) : lis),
   querySelector: (sel) => (AUTO && sel === ROW ? lis[0]
@@ -418,7 +481,27 @@ const sandbox = {
   alert: (s) => { throw new Error("alert: " + s); },
   console,
   getComputedStyle: (e) => ({ overflowY: AUTO && e === scrollEl ? "auto" : "visible" }),
-  requestAnimationFrame: (f) => f(),
+  requestAnimationFrame: (f) => {
+    if (process.env.AUTO_HIDE_IN_WAIT) {
+      const id = ++rafSeq;
+      const t = setTimeout(() => {
+        if (!pendingRafs.has(id)) return;
+        pendingRafs.delete(id);
+        f();
+      }, 5);
+      pendingRafs.set(id, t);
+      return id;
+    }
+    return f();
+  },
+  cancelAnimationFrame: (id) => {
+    const t = pendingRafs.get(id);
+    if (t) {
+      clearTimeout(t);
+      pendingRafs.delete(id);
+      rafCancelled++;
+    }
+  },
   setTimeout: AUTO ? virtualSetTimeout
     : (f, ms, ...rest) => setTimeout(f, Math.max(1, Math.round(ms * SCALE)), ...rest),
   clearTimeout,
@@ -516,6 +599,19 @@ const mutated = () => { observed.forEach((cb) => cb([])); return new Promise((r)
     return void process.stdout.write(JSON.stringify({ removed: !!panelEl.removed, posts: postCount,
       downloaded: created.some((e) => e.tag === "a"), ackListenersAfterClose }));
   }
+  if (CLOSE === "hide-idle") {
+    const before = statusLine().textContent;
+    fireVisibility(true);
+    const hiddenStatus = statusLine().textContent;
+    fireVisibility(false);
+    const visListenersBeforeClose = docListeners.visibilitychange.length;
+    close.click();
+    close.click();
+    const visListenersAfterClose = docListeners.visibilitychange.length;
+    return void process.stdout.write(JSON.stringify({
+      before, hiddenStatus, visListenersBeforeClose, visListenersAfterClose, removed: !!panelEl.removed,
+    }));
+  }
   if (AUTO) {
     fillDates();
     const auto = autoButton();
@@ -525,7 +621,10 @@ const mutated = () => { observed.forEach((cb) => cb([])); return new Promise((r)
     // typing would, and the report is taken without pressing anything again
     const blocked = process.env.DATE_FIX_AFTER_BLOCK ? dateReport() : null;
     if (blocked) fixDate(process.env.DATE_FIX_AFTER_BLOCK);
-    return void process.stdout.write(JSON.stringify({ paces, restNotes, restLoads, loads, status: statusLine().textContent, ...dateReport(), blocked }));
+    return void process.stdout.write(JSON.stringify({
+      paces, restNotes, restLoads, loads, status: statusLine().textContent, ...dateReport(), blocked,
+      statusWhileHidden, loadsAtHide, loadsAfterHiddenWait, statusAfterStopWhileHidden, rafCancelled,
+    }));
   }
   if (returning) {
     const at = list.children.indexOf(returning);

@@ -591,9 +591,11 @@
   heading.style.cssText = "font-weight:bold;margin-bottom:4px";
   panel.appendChild(heading);
   const status = document.createElement("div");
-  // the counts line sits above the buttons and grows as messages load (and the rest note
-  // comes and goes): three lines kept for it, so the buttons stay put under the pointer
-  // (TASK-83); a longer line (an error, bars that won't open) still grows the panel
+  // the counts line sits above the buttons and grows as messages load (and the rest or
+  // background-pause note comes and goes): three lines kept for it, so the buttons stay
+  // put under the pointer (TASK-83; verified at 420 px in Chromium across counts,
+  // attachment size, blocked groups and rest/pause notes; narrow viewports, an error or
+  // bars that won't open still grow the panel)
   status.style.cssText = "min-height:4.5em";
   const fieldStyle = "box-sizing:border-box;min-height:28px;padding:4px 10px;font:inherit;border-radius:6px;"
     + "background:#2b2d31;color:#dbdee1;border:1px solid #9499a3";
@@ -627,7 +629,8 @@
       (groups.length ? `, ${opened} blocked/ignored group${opened === 1 ? "" : "s"} opened` : "") +
       (shut ? `, ${shut} WOULD NOT OPEN${whereShut(groups.filter((g) => !g.opened && g.tries >= 3))}` : "") +
       (expandError ? `, ERROR opening blocked/ignored messages: ${expandError}` : "") +
-      (Date.now() < restUntil ? " — resting for up to a minute so the history loads at a person's pace" : "");
+      (pausedHidden ? " — paused while this tab is in the background: switch back to continue"
+        : Date.now() < restUntil ? " — resting for up to a minute so the history loads at a person's pace" : "");
     syncButtons();
   }
 
@@ -743,52 +746,83 @@
   };
 
   let timer = null;
+  let pausedHidden = false;
   let idle = 0;
-  // steps in a row that ended with "stop at" unreadable: one is forgiven, since a date
-  // being retyped passes through unreadable states (a cleared segment, a year's first digit)
+  // steps in a row that ended with "stop at" unreadable: one is forgiven (and any number
+  // while the field holds focus), since a date being retyped passes through unreadable
+  // states (a cleared segment, a year's first digit)
   let stopAtBadSteps = 0;
+  // In a hidden tab Chromium suspends requestAnimationFrame (so nudge's wheel never fires,
+  // every step times out idle and Auto-scroll stalls, then queued rAFs burst on return).
+  // Pause while hidden so hidden time never counts against wait/idle, cancel any queued
+  // nudge rAF, and resume automatically when the tab becomes visible again (TASK-73).
+  const isHidden = () => Boolean(document.hidden || document.visibilityState === "hidden");
+  let nudgeRaf = 0;
+  let nudgePending = false;
+  let nudgePrev = null;
+  const cancelNudge = () => {
+    if (nudgeRaf) {
+      if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(nudgeRaf);
+      nudgeRaf = 0;
+    }
+    nudgePending = false;
+  };
   // One step: nudge Discord into loading older messages, wait until they land (or ~5 s),
   // then decide. The scroller is looked up again every step: Discord re-renders the chat
   // list as it loads, and a scroller kept from the first step can be a detached element
   // that no longer moves anything (the stall a manual scroll cured). The nudge is what a
   // person does: scroll to the top, then turn the wheel upward there.
   const nudge = (s) => {
+    cancelNudge();
     // setting scrollTop = 0 on a scroller already at 0 fires no scroll event: down a little first
     s.scrollTop = Math.min(300, s.scrollHeight - s.clientHeight);
-    requestAnimationFrame(() => {
+    nudgePending = true;
+    nudgeRaf = requestAnimationFrame(() => {
+      nudgeRaf = 0;
+      nudgePending = false;
+      if (!timer || isHidden()) return;
       s.scrollTop = 0;
       s.dispatchEvent(new WheelEvent("wheel", { deltaY: -800, deltaMode: 0, bubbles: true, cancelable: true }));
     });
   };
   const step = () => {
     if (!timer) return;
+    if (isHidden()) return pauseHidden();
     const s = scroller();
     const before = seen.size;
-    if (s) nudge(s);
     // the step counts, and its pause is chosen, when the step starts (with its nudge, if
     // there is a scroller to nudge), not when its wait ends: a Stop in the wait, or a
     // climb that ends there, then Auto-scroll again, must neither push the long rest
-    // back nor skip it
+    // back nor skip it. If the tab hides before the nudge's rAF fires, pauseHidden rolls
+    // back these three fields since no wheel was sent to Discord.
+    const prevSteps = steps, prevNextStepAt = nextStepAt, prevRestOwed = restOwed;
     const ms = pause(++steps);
     restOwed = ms >= LONG_REST[0];
+    nudgePrev = { steps: prevSteps, nextStepAt: prevNextStepAt, restOwed: prevRestOwed };
+    if (s) nudge(s);
     const started = Date.now();
     const wait = () => {
       if (!timer) return;
+      if (isHidden()) return pauseHidden();
       expandSafely();
       harvest();
       if (seen.size === before && Date.now() - started < 5000) return (timer = setTimeout(wait, 250));
+      nudgePrev = null;
       idle = seen.size === before ? idle + 1 : 0;
       const now = scroller(), day = sinceDay(), oldest = oldestDay();
       // "stop at" made unreadable mid-climb would otherwise climb on to the very start;
       // a bad "start at" only matters at Save, so it doesn't stop a climb under way.
-      // Unreadable at one step's end may be a date mid-retype: the climb stops only
-      // when it is still unreadable a step later (its reason shows under the fields at once)
+      // Unreadable at one step's end (or while the field has focus) may be a date
+      // mid-retype: the climb stops only when it is still unreadable a step later after
+      // focus leaves (its reason shows under the fields at once), and never declares
+      // "reached the start" while stop-at is unreadable.
       const check = dateCheck();
-      stopAtBadSteps = check.stopAtBad ? stopAtBadSteps + 1 : 0;
-      if (stopAtBadSteps >= 2) {
+      const editingStopAt = check.stopAtBad && document.activeElement === since;
+      stopAtBadSteps = check.stopAtBad ? (editingStopAt ? 1 : stopAtBadSteps + 1) : 0;
+      if (stopAtBadSteps >= 2 || (check.stopAtBad && now && atStart(now) && idle >= 3)) {
         stopAuto();
         status.textContent += ` — stopped: ${check.problem}`;
-      } else if (now && atStart(now) && idle >= 2) {
+      } else if (!check.stopAtBad && now && atStart(now) && idle >= 2) {
         reachedStart = true;
         stopAuto();
         status.textContent += ` — reached the start of the ${IS_DM ? "DM" : "channel"}`;
@@ -825,8 +859,40 @@
   // the gap since the last nudge, then the pause that follows it; restOwed: the last
   // step's pause is a long rest, so a restart before it shows the rest note)
   let steps = 0, restUntil = 0, nextStepAt = 0, restCut = false, restOwed = false;
+  function pauseHidden() {
+    if (!timer || pausedHidden) return;
+    if (nudgePending && nudgePrev) {
+      steps = nudgePrev.steps;
+      nextStepAt = nudgePrev.nextStepAt;
+      restOwed = nudgePrev.restOwed;
+    }
+    nudgePrev = null;
+    cancelNudge();
+    clearTimeout(timer);
+    timer = null;
+    pausedHidden = true;
+    render();
+  }
+  function resumeHidden() {
+    if (!pausedHidden || closed || isHidden()) return;
+    pausedHidden = false;
+    const left = Math.max(0, nextStepAt - Date.now());
+    if ((restCut || restOwed) && left > 0) restUntil = nextStepAt;
+    else if (Date.now() >= restUntil) restUntil = 0;
+    restCut = false;
+    render();
+    timer = setTimeout(step, left);
+  }
+  const onVisibilityChange = () => {
+    if (closed) return;
+    if (isHidden()) pauseHidden();
+    else resumeHidden();
+  };
+  if (typeof document.addEventListener === "function") {
+    document.addEventListener("visibilitychange", onVisibilityChange);
+  }
   const autoBtn = btn("Auto-scroll", () => {
-    if (timer) return stopAuto();
+    if (timer || pausedHidden) return stopAuto();
     if (!scroller()) return alert("Open the conversation first, then press Auto-scroll again.");
     // the reason shows under the fields, and focus goes to the first bad one; nothing
     // scrolls until both read (a bad "start at" is caught now, not after a long climb)
@@ -835,18 +901,27 @@
     idle = 0;
     stopAtBadSteps = 0;
     autoBtn.textContent = "Stop";
+    if (isHidden()) {
+      pausedHidden = true;
+      render();
+      return;
+    }
     const left = Math.max(0, nextStepAt - Date.now());
     if ((restCut || restOwed) && left > 0) { restUntil = nextStepAt; render(); }
     restCut = false;
     timer = setTimeout(step, left);
   });
-  // a stop during a rest drops the rest note at once; callers append their own words after
+  // a stop during a rest or hidden pause drops the note at once; callers append their own words after
   function stopAuto() {
+    nudgePrev = null;
+    cancelNudge();
     clearTimeout(timer);
     timer = null;
+    const wasPaused = pausedHidden;
+    pausedHidden = false;
     restCut = Date.now() < restUntil;
     restUntil = 0;
-    if (restCut) render();
+    if (restCut || wasPaused) render();
     autoBtn.textContent = "Auto-scroll";
   }
 
@@ -1030,6 +1105,9 @@
     }
     closed = true;
     stopAuto();
+    if (typeof document.removeEventListener === "function") {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    }
     if (cancelHandOver) cancelHandOver();
     clearTimeout(observer.t);
     observer.disconnect();

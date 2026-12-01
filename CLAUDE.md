@@ -17,7 +17,10 @@ so far); it shares its output builders with the extension (`src/modules/youtube/
 - Never commit a real conversation, person's name or attachment as a fixture.
 - Tracking: the queue lives in `backlog/` (backlog.md, `npm run backlog -- task list --plain`;
   `npm ci` first). File found work and dispositions there through the CLI, not in issues
-  or the role file.
+  or the role file. Always use `--append-notes`, never `--notes` (which replaces the whole
+  notes section); `.claude/settings.json` has a PreToolUse hook that refuses `task edit`
+  commands matching `task edit.*--notes([ =]|$)` across the whole command line (including
+  text inside `--append-notes`) and fails open if `jq` is missing.
 - `src/modules/discord/collector.js` and the Etsy logic (`src/modules/etsy/`, per the header of
   `docs/etsy-script-spec.md`) are mirrored in another repo: a change to either goes, as its
   diff verbatim, into the Jackalope session's inbox file (the role file's Charter names it)
