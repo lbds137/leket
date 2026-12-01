@@ -1055,3 +1055,48 @@ test("39. panel controls (TASK-59): Start is off during a run and Stop when idle
   const refused = await runPage("handoff-too-soon");
   assert.equal(refused.closedAtOnceAfterSave, false);
 });
+
+test("40. hidden tab pauses Messenger sweep without stalling or timing out rows wait, and resumes when visible (TASK-73)", async () => {
+  const PAUSED = "Paused while this tab is in the background: switch back to continue.";
+
+  const mid = await runPage("hidden-mid-sweep");
+  assert.match(mid.statusBeforeHide, /^Going up:/);
+  assert.equal(mid.statusWhileHidden, PAUSED);
+  assert.equal(mid.statusStillHidden, PAUSED);
+  assert.equal(mid.scrollsAfterHiddenWait, mid.scrollsAtHide, "no scrolling while hidden");
+  assert.equal(mid.statusOnReturn, mid.statusBeforeHide, "restores prior status on return");
+  assert.equal(mid.statusSecondHide, PAUSED, "second hide pauses again cleanly");
+  assert.match(mid.statusAfterSweep, /^Done: 60 messages from the start of the conversation\. Press Save\./);
+
+  const saved = await runPage("hidden-save");
+  assert.equal(saved.statusWhileHidden, PAUSED);
+  assert.equal(saved.postCount, 1, "Save while paused must unblock and hand off");
+  assert.match(saved.statusAfterSave, /^Handed to the export tab/);
+  assert.equal(saved.scrollsAfterUnhide, 0, "unhiding after Save must not resume");
+
+  const moved = await runPage("hidden-moved");
+  assert.equal(moved.statusWhileHidden, PAUSED);
+  assert.equal(moved.statusOnReturn, "This tab moved to another conversation. Go back to the conversation this panel was opened on, or close this panel.");
+  assert.equal(moved.statusSettled, moved.statusOnReturn);
+  assert.equal(moved.scrollsAfterMove, 0, "moving away while hidden must not scroll on return");
+
+  const wait = await runPage("hidden-rows-wait");
+  assert.equal(wait.statusWhileHidden, PAUSED);
+  assert.equal(wait.statusAfterLongHide, PAUSED, "30 virtual seconds hidden must not trip 10 s ROWS_WAIT_MS");
+  assert.match(wait.statusAfterSweep, /^Done: 60 messages from the start of the conversation\. Press Save\./);
+
+  const sc = await runPage("hidden-stop-close");
+  assert.equal(sc.statusWhileHidden, PAUSED);
+  assert.match(sc.statusAfterStop, /^Stopped:/);
+  assert.equal(sc.scrollsAfterUnhide, sc.scrollsAtHide, "unhiding after Stop must not resume");
+  assert.equal(sc.statusHiddenIdle, sc.statusAfterStop, "hiding while idle leaves status unchanged");
+  assert.equal(sc.visListenersBeforeClose, 1);
+  assert.equal(sc.visListenersAfterClose, 0);
+  assert.equal(sc.mountedAfterClose, false);
+
+  const harv = await runPage("hidden-during-harvest");
+  assert.equal(harv.statusAtHarvestHide, PAUSED);
+  assert.equal(harv.statusAfterHarvestWhileHidden, PAUSED, "finishing harvest while hidden must not overwrite paused status");
+  assert.equal(harv.scrollsAfterHarvestWhileHidden, harv.scrollsAtHarvestHide, "must not scroll after harvest while still hidden");
+  assert.match(harv.statusAfterSweep, /^Done: 60 messages from the start of the conversation\. Press Save\./);
+});

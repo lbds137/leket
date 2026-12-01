@@ -213,7 +213,45 @@ test("a press during a slide lets it run; a drag taking over picks the panel up 
   // bottom-right's box (left 788, top auto: the fake's 688) drawn 100 left and 50 up, then the pointer's 10 left
   assert.equal(panel.style.left, "678px");
   assert.equal(panel.style.top, "638px");
+  // #282 low: releasing the drag starts a fresh slide from the dragged position (678, 638)
+  const frames = [];
+  panel.animate = (f, opts) => { const a = { frames: f, opts, cancelled: false, cancel() { this.cancelled = true; } }; slides.push(a); frames.push(a); return a; };
   heading.fire("pointerup", { clientX: 790, clientY: 70 });
+  assert.equal(slides.length, 2, "releasing the drag must slide to the settled corner");
+  assert.equal(JSON.stringify(frames[0].frames), JSON.stringify([{ transform: "translate(-110px,-50px)" }, { transform: "none" }]));
+  assert.equal(frames[0].opts.duration, 200);
+});
+
+test("drag cancel and Escape slide back to the corner, and missing panel.animate falls back to a jump (#282 lows)", async () => {
+  const slides = [];
+  const { panel, heading } = panelWithHeading();
+  panel.rect = { left: 788, top: 64, width: 200, height: 100 };
+  panel.animate = (frames, opts) => { const a = { frames, opts, cancelled: false, cancel() { this.cancelled = true; } }; slides.push(a); return a; };
+  const { document } = await load({ panels: { "leket-messenger-panel": panel } });
+
+  // pointercancel mid-drag slides back from the dragged position (88, 594) to top-right (788, 64)
+  heading.fire("pointerdown", { clientX: 800, clientY: 70 });
+  heading.fire("pointermove", { clientX: 100, clientY: 600 });
+  heading.fire("pointercancel", { clientX: 100, clientY: 600 });
+  assert.equal(corner(panel), "64px 12px auto auto");
+  assert.equal(slides.length, 1, "pointercancel must slide back");
+  assert.equal(JSON.stringify(slides[0].frames), JSON.stringify([{ transform: "translate(-700px,530px)" }, { transform: "none" }]));
+  assert.equal(slides[0].opts.duration, 200);
+
+  // Escape mid-drag slides back too
+  heading.fire("pointerdown", { clientX: 800, clientY: 70 });
+  heading.fire("pointermove", { clientX: 100, clientY: 600 });
+  document.fire("keydown", { key: "Escape" });
+  assert.equal(corner(panel), "64px 12px auto auto");
+  assert.equal(slides.length, 2, "Escape must slide back");
+  assert.equal(JSON.stringify(slides[1].frames), JSON.stringify([{ transform: "translate(-700px,530px)" }, { transform: "none" }]));
+
+  // missing panel.animate: moves cleanly to the next corner without throwing
+  const bare = panelWithHeading("leket-panel");
+  assert.equal(bare.panel.animate, undefined);
+  await load({ panels: { "leket-panel": bare.panel } });
+  grip(bare.panel).fire("click");
+  assert.equal(corner(bare.panel), "auto 12px 12px auto");
 });
 
 test("a drag by the heading settles on the nearest corner; a drag on Move is not also a click", async () => {

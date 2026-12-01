@@ -84,6 +84,10 @@ const WARM = [
   ["auto", [], { DATE_BAD_AT_STEP: "3" }],
   ["auto", [], { DATE_BAD_AT_STEP: "3:start-at" }],
   ["auto", [], { DATE_BAD_AT_STEP: "3", DATE_FIX_AT_STEP: "4" }],
+  ["auto", [], { DATE_BAD_AT_STEP: "3", DATE_FIX_AT_STEP: "4", DATE_FIX_VAL: "2021-01-01" }],
+  ["auto", [], { DATE_BAD_AT_STEP: "3", DATE_FOCUS_STOP_AT: "1", DATE_BLUR_AT_STEP: "6" }],
+  ["auto", [], { DATE_BAD_AT_STEP: "27" }],
+  ["auto", [], { DATE_BAD_AT_STEP: "27", DATE_FOCUS_STOP_AT: "1" }],
   ["auto", [], { DATE_EARLY: "stop-at" }],
   ["auto", [], { DATE_BAD: "stop-at", DATE_FIX_AFTER_BLOCK: "stop-at" }],
   ["auto", [], { DATE_BAD: "start-at,stop-at" }],
@@ -95,6 +99,12 @@ const WARM = [
   ["auto", [], { AUTO_STOP_WAIT: "3" }],
   ["auto", [], { AUTO_STOP_WAIT: "20" }],
   ["auto", [], { AUTO_RESTART: "rest" }],
+  ["auto", [], { AUTO_HIDE_AT_STEP: "10" }],
+  ["auto", [], { AUTO_HIDE_AT_STEP: "rest" }],
+  ["auto", [], { AUTO_HIDE_AT_STEP: "rest", AUTO_HIDE_MS: "5000" }],
+  ["auto", [], { AUTO_HIDE_AT_STEP: "10", AUTO_HIDE_STOP: "1" }],
+  ["auto", [], { AUTO_HIDE_IN_WAIT: "3" }],
+  ["dm", [], { CLOSE: "hide-idle" }],
 ];
 const POOL = 8;
 const warmQueue = [...WARM];
@@ -369,6 +379,28 @@ test("a stop-at date being retyped mid-climb gets one step's grace: fixed in tim
   // nothing stale is left once it reads
   assert.equal(page.dateError, "");
   assert.deepEqual(page.invalid, ["false", "false"]);
+  // #282 low: fixing to a whole date (not just clearing) honours that date on the next step
+  const retyped = await runPage("auto", [], { DATE_BAD_AT_STEP: "3", DATE_FIX_AT_STEP: "4", DATE_FIX_VAL: "2021-01-01" });
+  assert.equal(retyped.loads, 4);
+  assert.match(retyped.status, / — reached 2021-01-01$/);
+  assert.equal(retyped.dateError, "");
+  // #282 low: while stop-at holds focus, an unreadable date is forgiven beyond one step;
+  // once focus leaves while still unreadable, the next step stops the climb
+  const focused = await runPage("auto", [], { DATE_BAD_AT_STEP: "3", DATE_FOCUS_STOP_AT: "1", DATE_BLUR_AT_STEP: "6" });
+  assert.equal(focused.loads, 6);
+  assert.match(focused.status, / — stopped: The "stop at" date can't be read/);
+  // #282 low: reaching the start during the stop-at grace step does not claim "reached the start"
+  // while stop-at is unreadable; it waits one more step and stops with the date error
+  const atStartBad = await runPage("auto", [], { DATE_BAD_AT_STEP: "27" });
+  assert.equal(atStartBad.loads, 25);
+  assert.doesNotMatch(atStartBad.status, /reached the start/);
+  assert.match(atStartBad.status, / — stopped: The "stop at" date can't be read/);
+  // even when stop-at stays focused at the start, idle >= 3 stops with the date error
+  // rather than running on to idle >= 8 and claiming STALLED, not at the start
+  const atStartFocused = await runPage("auto", [], { DATE_BAD_AT_STEP: "27", DATE_FOCUS_STOP_AT: "1" });
+  assert.equal(atStartFocused.loads, 25);
+  assert.doesNotMatch(atStartFocused.status, /reached the start|STALLED/);
+  assert.match(atStartFocused.status, / — stopped: The "stop at" date can't be read/);
 });
 
 test("fixing a date after Auto-scroll refused clears the reason and aria-invalid as she types", async () => {
@@ -510,6 +542,62 @@ test("Stop and Auto-scroll again during the long rest wait out the rest", async 
   assert.match(restNotes[1], /resting for up to a minute/);
   assert.equal(loads, 25);
   assert.match(status, /reached the start of the channel/);
+});
+
+test("hidden tab pauses Auto-scroll without stalling, cancels queued nudge rAF, and resumes when visible (TASK-73)", async () => {
+  // hidden mid-climb during a pacing pause for 10 virtual minutes: shows paused note,
+  // makes no progress while hidden, and finishes cleanly on return without stalling
+  const mid = await runPage("auto", [], { AUTO_HIDE_AT_STEP: "10" });
+  assert.match(mid.statusWhileHidden, / — paused while this tab is in the background: switch back to continue$/);
+  assert.equal(mid.loadsAfterHiddenWait, mid.loadsAtHide, "no loads while hidden");
+  assert.equal(mid.loads, 25);
+  assert.match(mid.status, /reached the start of the channel/);
+  assert.doesNotMatch(mid.status, /paused while this tab/);
+
+  // hidden during the long rest for 10 virtual minutes: wall-clock rest elapsed while hidden,
+  // so resume continues immediately (0 ms wait) without doubling the rest
+  const rest = await runPage("auto", [], { AUTO_HIDE_AT_STEP: "rest" });
+  assert.match(rest.statusWhileHidden, /paused while this tab is in the background/);
+  assert.equal(rest.loadsAfterHiddenWait, rest.loadsAtHide);
+  assert.equal(rest.loads, 25);
+  assert.match(rest.status, /reached the start of the channel/);
+  assert.equal(rest.paces.filter((ms) => ms >= 30000).length, 1);
+
+  // hidden during the long rest for only 5 virtual seconds: remaining wall-clock rest
+  // (orig - 5000 ms) is still waited out on return, with the rest note shown again
+  const shortRest = await runPage("auto", [], { AUTO_HIDE_AT_STEP: "rest", AUTO_HIDE_MS: "5000" });
+  assert.match(shortRest.statusWhileHidden, /paused while this tab is in the background/);
+  assert.equal(shortRest.loadsAfterHiddenWait, shortRest.loadsAtHide);
+  assert.equal(shortRest.loads, 25);
+  assert.match(shortRest.status, /reached the start of the channel/);
+  const longIdx = shortRest.paces.findIndex((ms) => ms >= 30000);
+  assert.ok(longIdx >= 0, shortRest.paces.join(","));
+  const resumedDelay = shortRest.paces[longIdx + 1];
+  assert.ok(Math.abs(resumedDelay - (shortRest.paces[longIdx] - 5000)) < 1,
+    `expected resumed delay ~${shortRest.paces[longIdx] - 5000}, got ${resumedDelay}`);
+
+  // Stop pressed while paused clears the paused note, and returning to visible does not restart
+  const stopped = await runPage("auto", [], { AUTO_HIDE_AT_STEP: "10", AUTO_HIDE_STOP: "1" });
+  assert.match(stopped.statusWhileHidden, /paused while this tab is in the background/);
+  assert.doesNotMatch(stopped.statusAfterStopWhileHidden, /paused while this tab/);
+  assert.equal(stopped.loads, stopped.loadsAtHide, "unhiding after Stop must not resume");
+
+  // hidden during wait() before nudge's rAF fires: rAF is cancelled (no burst on return),
+  // step count is rolled back (long rest still lands at load 20), and climb finishes cleanly
+  const inWait = await runPage("auto", [], { AUTO_HIDE_IN_WAIT: "3" });
+  assert.match(inWait.statusWhileHidden, /paused while this tab is in the background/);
+  assert.equal(inWait.rafCancelled, 1, "pending nudge rAF must be cancelled on hide");
+  assert.equal(inWait.loadsAfterHiddenWait, inWait.loadsAtHide);
+  assert.deepEqual(inWait.restLoads, [20], "cancelled nudge must not shift the long-rest cadence");
+  assert.equal(inWait.loads, 25);
+  assert.match(inWait.status, /reached the start of the channel/);
+
+  // hiding while idle changes nothing, and Close removes the visibilitychange listener
+  const idle = await runPage("dm", [], { CLOSE: "hide-idle" });
+  assert.equal(idle.hiddenStatus, idle.before);
+  assert.equal(idle.visListenersBeforeClose, 1);
+  assert.equal(idle.visListenersAfterClose, 0);
+  assert.equal(idle.removed, true);
 });
 
 test("panel controls (TASK-59): Save is off until a message is collected; Close with unsaved messages asks in place, and closes at once when nothing is unsaved", async () => {
