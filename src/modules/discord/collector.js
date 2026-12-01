@@ -591,6 +591,10 @@
   heading.style.cssText = "font-weight:bold;margin-bottom:4px";
   panel.appendChild(heading);
   const status = document.createElement("div");
+  // the counts line sits above the buttons and grows as messages load (and the rest note
+  // comes and goes): three lines kept for it, so the buttons stay put under the pointer
+  // (TASK-83); a longer line (an error, bars that won't open) still grows the panel
+  status.style.cssText = "min-height:4.5em";
   const fieldStyle = "box-sizing:border-box;min-height:28px;padding:4px 10px;font:inherit;border-radius:6px;"
     + "background:#2b2d31;color:#dbdee1;border:1px solid #9499a3";
   const btn = (label, fn, primary = false) => {

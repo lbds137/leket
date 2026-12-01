@@ -520,6 +520,8 @@ test("panel controls (TASK-59): Save is off until a message is collected; Close 
 
   const ask = await runPage("dm", [], { CLOSE: "ask" });
   assert.equal(ask.saveOff, false);
+  // TASK-83: the counts line keeps three lines' height, so the buttons below it don't move
+  assert.match(ask.countsStyle, /min-height:\s*4\.5em/);
   const n = Number(ask.collected.match(/^(\d+) messages/)[1]);
   assert.ok(n > 0);
   assert.deepEqual(ask.asking, { close: `Close and discard ${n} messages?`, background: "#f28b82", removed: false },
