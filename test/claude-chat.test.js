@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 // a red line under every test, like claude-sessions.test.js: an un-injected fetch is a bug
 globalThis.fetch = async () => { throw new Error("no network in tests: inject a fetch stand-in"); };
 
-const { parseChats, isText, asText, toBase64, readOrgPath, absolutizeOrgPath, collectChats, outputsName, doneLine }
+const { chatFromTab, parseChats, isText, asText, toBase64, readOrgPath, absolutizeOrgPath, collectChats, outputsName, doneLine }
   = await import("../src/modules/claude-chat/outputs.js");
 
 const CHAT = "1234e567-89ab-4cde-8f01-234556789abc";
@@ -643,4 +643,34 @@ test("doneLine: size mismatches and pathless entries warn, each named", () => {
   assert.equal(text, 'Done: 2 chats, 3 files saved to f.json. 1 chat failed — its entry carries an "error".'
     + ' 2 files arrived at a different size than listed — they carry "size_mismatch".'
     + ' 1 listed file had no path and was skipped — counted in "no_path".');
+});
+
+test("chatFromTab extracts [uuid, cleanedTitle, 'open-tab'] from https://claude.ai/chat/<uuid> URLs", () => {
+  const t1 = chatFromTab(`https://claude.ai/chat/${CHAT}`, "Planning notes - Claude");
+  assert.deepEqual(t1, [CHAT, "Planning notes", "open-tab"]);
+  assert.deepEqual(parseChats(JSON.stringify([t1])), [t1], "prefill round-trips through parseChats");
+
+  assert.deepEqual(chatFromTab(`https://claude.ai/chat/${CHAT}/?foo=1`, "Budget | Claude"), [CHAT, "Budget", "open-tab"]);
+  assert.deepEqual(chatFromTab(`https://claude.ai/chat/${CHAT}`, "Jean-Claude"), [CHAT, "Jean-Claude", "open-tab"], "unspaced hyphenated name is not treated as branding suffix");
+  assert.deepEqual(chatFromTab(`https://claude.ai/chat/${CHAT}`, "Claude"), [CHAT, "", "open-tab"]);
+  assert.deepEqual(chatFromTab(`https://claude.ai/chat/${CHAT}`, ""), [CHAT, "", "open-tab"]);
+  assert.deepEqual(chatFromTab(`https://claude.ai/chat/${CHAT}`, undefined), [CHAT, "", "open-tab"]);
+  assert.deepEqual(chatFromTab(`https://claude.ai/chat/${CHAT}`, "Untitled chat"), [CHAT, "Untitled chat", "open-tab"]);
+
+  for (const bad of [
+    "https://claude.ai/chat",
+    "https://claude.ai/chat/",
+    "https://claude.ai/chat/new",
+    "https://claude.ai/chat/not-a-uuid",
+    `https://claude.ai/CHAT/${CHAT}`,
+    `https://claude.ai/chat/${CHAT}/artifacts`,
+    `https://claude.ai:8443/chat/${CHAT}`,
+    `https://claude.ai/code/${CHAT}`,
+    `http://claude.ai/chat/${CHAT}`,
+    `https://example.com/chat/${CHAT}`,
+    "not a url",
+    "",
+  ]) {
+    assert.equal(chatFromTab(bad, "Some title - Claude"), null, bad);
+  }
 });

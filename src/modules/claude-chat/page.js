@@ -5,7 +5,7 @@
 // matched (the probe reads that tab's resource timeline) and runs the fetches from
 // here, where the manifest's claude.ai host permission carries the login.
 import { match } from "../registry.js";
-import { parseChats, collectChats, readOrgPath, absolutizeOrgPath, outputsName, doneLine } from "./outputs.js";
+import { chatFromTab, parseChats, collectChats, readOrgPath, absolutizeOrgPath, outputsName, doneLine } from "./outputs.js";
 import { trackDownload } from "../../lib/download.js";
 import { plural } from "../../lib/plural.js";
 
@@ -27,6 +27,28 @@ const tabId = rawTab && /^\d+$/.test(rawTab) ? Number(rawTab) : null;
 if (tabId == null) {
   say("This page was opened without a claude.ai chat tab: close it, open a claude.ai chat, click the toolbar button, and start again.", "warn");
 }
+
+// TASK-76: pre-fill from the open claude.ai/chat/<uuid> tab when the user hasn't pasted
+// or typed anything yet; editing the box drops the prefill note and blocks a late fill.
+let chatsEdited = false;
+const prefillNote = $("outputs-prefill");
+$("chats").addEventListener("input", () => {
+  chatsEdited = true;
+  prefillNote.hidden = true;
+});
+const prefill = async () => {
+  if (tabId == null) return;
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    if (chatsEdited || $("chats").value.trim()) return;
+    const triple = chatFromTab(tab.url, tab.title);
+    if (!triple) return;
+    $("chats").value = JSON.stringify([triple]);
+    prefillNote.textContent = "Pre-filled from the open chat tab — edit or paste a list to replace.";
+    prefillNote.hidden = false;
+  } catch { /* tab gone or unreadable: leave box empty */ }
+};
+prefill();
 
 // a button sleeps while its run is in flight, so a double click can't double-download
 const busy = async (button, run) => {
