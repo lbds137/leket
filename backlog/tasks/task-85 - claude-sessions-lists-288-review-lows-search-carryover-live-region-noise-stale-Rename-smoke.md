@@ -3,10 +3,10 @@ id: TASK-85
 title: >-
   claude-sessions lists: #288 review lows (search carryover, live-region noise,
   stale-Rename smoke)
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-01T01:28:14Z'
-updated_date: '2026-12-01T21:10:21Z'
+updated_date: '2026-12-01T21:25:14Z'
 labels:
   - claude-sessions
   - accessibility
@@ -25,4 +25,6 @@ From claude-review on #288 (all low; user-visible, so filed). (1) #delete-search
 
 <!-- SECTION:NOTES:BEGIN -->
 12-01 16:09: folded into 0.20.25 (worktree-task-86-known-load): #delete-search cleared in setDryRun, separate polite .sr-only live regions with 350 ms search debounce, stale-Rename smoke test red-proved and green.
+
+12-01 16:24: merged in PR #289 (0.20.25, 4a65bc0).
 <!-- SECTION:NOTES:END -->

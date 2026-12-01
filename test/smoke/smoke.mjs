@@ -1353,11 +1353,23 @@ async function scenarios(cdp, downloads) {
     await clickPopup("Save chat outputs");
     const cp = (await target((s) => s.type === "page" && /\/src\/modules\/claude-chat\/page\.html\?tab=\d+$/.test(s.url), "the chat outputs page (with its tab id)")).sessionId;
     await wired(cp, "outputs-run", "chat");
+    // TASK-76: opened from a claude.ai/chat/<uuid> tab, the box pre-fills with that chat
+    // and shows the prefill note; editing/pasting hides the note.
+    const prefilled = await waitFor(() => evalIn(cp, `(() => {
+      const v = document.getElementById("chats").value;
+      const n = document.getElementById("outputs-prefill");
+      return v && { v, note: n.hidden ? "" : n.textContent };
+    })()`), "the chats box to prefill from the open chat tab", 10000).catch(soft((e) => ({ v: e.message, note: "" })));
+    check(prefilled.v === JSON.stringify([["00000000-0000-4000-8000-000000000000", "a claude chat", "open-tab"]])
+      && prefilled.note.startsWith("Pre-filled from the open chat tab"),
+      `chat: the chats box prefills from the open chat tab (${JSON.stringify(prefilled)})`);
     // an empty list in the generator's whole-file form: past the strip it parses and is
     // refused as empty; without page.js or its imports the click says nothing at all
-    await evalIn(cp, `document.getElementById("chats").value = ${JSON.stringify(
-      `window.CLAUDE_OUTPUT_CHATS = [];\n(() => { console.log("the console script"); })();\n`)};
-      document.getElementById("outputs-run").click(), true`);
+    await evalIn(cp, `(() => { const box = document.getElementById("chats");
+      box.value = ${JSON.stringify(`window.CLAUDE_OUTPUT_CHATS = [];\n(() => { console.log("the console script"); })();\n`)};
+      box.dispatchEvent(new Event("input"));
+      document.getElementById("outputs-run").click(); return true; })()`);
+    check(await evalIn(cp, `document.getElementById("outputs-prefill").hidden`), "chat: editing #chats hides the prefill note");
     const said = await waitFor(() => evalIn(cp, `(() => { const p = document.getElementById("outputs-status"); return !p.hidden && p.textContent; })()`),
       "the chat page's status line", 15000).catch(soft((e) => e.message));
     check(said.startsWith("The chat list is empty."), `chat: the page parses the pasted file and refuses the empty list (it said: ${said})`);

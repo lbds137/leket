@@ -11,6 +11,26 @@
 import { assignedJson } from "../../lib/paste.js";
 import { plural, were } from "../../lib/plural.js";
 
+// Canonical 8-4-4-4-12 UUID pattern shared between parseChats and chatFromTab so a
+// prefilled chat id always satisfies the paste validator.
+const CHAT_UUID_SRC = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
+const CHAT_UUID = new RegExp(`^${CHAT_UUID_SRC}$`);
+const CHAT_TAB_PATH = new RegExp(`^\\/chat\\/(${CHAT_UUID_SRC})\\/?$`);
+
+// Extract a [chat, name, source] triple from the open https://claude.ai/chat/<uuid> tab
+// so the page can pre-fill the paste box without a copy-and-paste. Returns null for any
+// other origin or route (including /chat without a uuid, /code, or a non-standard port).
+export function chatFromTab(url, title = "") {
+  let u;
+  try { u = new URL(url); } catch { return null; }
+  if (u.origin !== "https://claude.ai") return null;
+  const m = CHAT_TAB_PATH.exec(u.pathname);
+  if (!m) return null;
+  const cleaned = typeof title === "string" ? title.trim().replace(/\s+[-–—|]\s+Claude$/i, "").trim() : "";
+  const name = /^claude$/i.test(cleaned) ? "" : cleaned;
+  return [m[1], name, "open-tab"];
+}
+
 // The paste payload in any shape Deck's generator gives her: the whole generated file
 // (the `window.CLAUDE_OUTPUT_CHATS = [...];` line, then the console outputs script),
 // just that line, or the bare JSON array of [chat, name, source] triples — assignedJson
@@ -30,7 +50,7 @@ export function parseChats(text) {
   // a chat id goes straight into the conversation URL, so anything that isn't a chat
   // uuid — a path traversal, a stray paste, an injection — is refused here, before
   // any fetch
-  const bad = list.find((e) => !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(e[0]));
+  const bad = list.find((e) => !CHAT_UUID.test(e[0]));
   if (bad) {
     throw new Error(`"${bad[0]}" doesn't look like a chat id. Ids are 8-4-4-4-12 hex-and-dash uuids — paste the generated file as-is.`);
   }
