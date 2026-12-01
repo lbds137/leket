@@ -15,7 +15,7 @@ const stoppedRun = () => ({
   name: "claude-sessions-R-part02.jsonl",
   ids: ["cse_2", "cse_3"],
   state: { savedIds: ["cse_1"], partStart: 2 },
-  message: "Part claude-sessions-R-part02.jsonl got no word from Chrome in 15 minutes — the run stopped, so no done marker sits over an unsettled part. If this part lands late, it will say so here. To resume, paste the resume line below into the resume box.",
+  message: "Part claude-sessions-R-part02.jsonl got no word from Chrome in 15 minutes — the run stopped, so no done marker sits over an unsettled part. If this part lands late, it will say so here. To resume, press Resume this run below (it fills the resume box with the line and runs again).",
   cls: "warn",
 });
 
@@ -235,11 +235,11 @@ test("deleteDoneLine: unanswered deletes are counted apart from failures, and a 
 test("stopMessage names the part and points at the resume line below, for each way a part stops", async () => {
   const { stopMessage } = await import("../src/modules/claude-sessions/narration.js");
   assert.equal(stopMessage("error", "p01.jsonl", new Error("Invalid filename")),
-    "Part p01.jsonl didn't finish — Invalid filename. Nothing more is fetched and no done marker is written. To resume, paste the resume line below into the resume box.");
+    "Part p01.jsonl didn't finish — Invalid filename. Nothing more is fetched and no done marker is written. To resume, press Resume this run below (it fills the resume box with the line and runs again).");
   assert.equal(stopMessage("refused", "p01.jsonl"),
-    "Part p01.jsonl didn't finish — Chrome interrupted or refused the save. Nothing more is fetched and no done marker is written. To resume, paste the resume line below into the resume box.");
+    "Part p01.jsonl didn't finish — Chrome interrupted or refused the save. Nothing more is fetched and no done marker is written. To resume, press Resume this run below (it fills the resume box with the line and runs again).");
   assert.equal(stopMessage("silent", "p01.jsonl"),
-    "Part p01.jsonl got no word from Chrome in 15 minutes — the run stopped, so no done marker sits over an unsettled part. If this part lands late, it will say so here. To resume, paste the resume line below into the resume box.");
+    "Part p01.jsonl got no word from Chrome in 15 minutes — the run stopped, so no done marker sits over an unsettled part. If this part lands late, it will say so here. To resume, press Resume this run below (it fills the resume box with the line and runs again).");
   // a thrown non-Error still names what was thrown
   assert.match(stopMessage("error", "p01.jsonl", "boom"), /didn't finish — boom\./);
 });

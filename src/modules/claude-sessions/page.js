@@ -76,6 +76,19 @@ const exportPanel = panel("export-status", "export-bar", "export-failures");
 // the stop's paste-ready resume line, in its own element beside the status line: a
 // late note can then update the line without touching the stop message
 const resumeEl = $("export-resume");
+// TASK-76: beside the line, a button that puts it in the resume box and runs again, so a
+// stopped run resumes without a copy and paste. It shows exactly while the line does.
+const resumeRun = $("export-resume-run");
+const showResume = (line) => {
+  resumeEl.textContent = line;
+  resumeEl.hidden = !line;
+  resumeRun.hidden = !line;
+};
+resumeRun.addEventListener("click", () => {
+  if (resumeEl.hidden || !resumeEl.textContent) return;
+  $("resume").value = resumeEl.textContent;
+  $("export-run").click();
+});
 
 // a button (or pair of buttons) sleeps while its run is in flight, so a double click
 // can't double-delete and a dry run can't race a delete
@@ -94,11 +107,10 @@ const busy = async (button, run) => {
 // carries a sequence number (the claude-chat page's pattern)
 let runSeq = 0;
 
-$("export-run").addEventListener("click", () => busy($("export-run"), async () => {
+$("export-run").addEventListener("click", () => busy([$("export-run"), resumeRun], async () => {
   const seq = ++runSeq;
   exportPanel.failures([]);
-  resumeEl.textContent = "";
-  resumeEl.hidden = true;
+  showResume("");
   try {
     // every input is read once, before any await: the boxes stay editable while a run
     // is in flight, and a mid-run edit must not re-target what this run exports. A
@@ -134,10 +146,7 @@ $("export-run").addEventListener("click", () => busy($("export-run"), async () =
         });
         if (!ev.marker && !stopped && ev.ok) savedMB += ev.size / 1048576;
         exportPanel.say(said.text, said.cls);
-        if (said.resume) {
-          resumeEl.textContent = said.resume;
-          resumeEl.hidden = false;
-        }
+        if (said.resume) showResume(said.resume);
       },
     });
     const result = await exportSessions(sessions, {
@@ -150,8 +159,7 @@ $("export-run").addEventListener("click", () => busy($("export-run"), async () =
         // alive and the factory's onLate still narrates how it ended, late.)
         const size = await savePartOrStop(saves.savePart, lines, name, (kind, err) => {
           const message = stopMessage(kind, name, err);
-          resumeEl.textContent = resumeLine(state);
-          resumeEl.hidden = false;
+          showResume(resumeLine(state));
           stopped = { name, ids, state, message, cls: "warn" };
           return message;
         });
