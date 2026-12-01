@@ -104,6 +104,14 @@ const WARM = [
   ["auto", [], { AUTO_HIDE_AT_STEP: "rest", AUTO_HIDE_MS: "5000" }],
   ["auto", [], { AUTO_HIDE_AT_STEP: "10", AUTO_HIDE_STOP: "1" }],
   ["auto", [], { AUTO_HIDE_IN_WAIT: "3" }],
+  ["auto", [], { AUTO_HIDE_AFTER_RAF: "3", AUTO_HIDE_MS: "500" }],
+  ["auto", [], { AUTO_START_HIDDEN: "1" }],
+  ["auto", [], { AUTO_MUTATE_AFTER_END: "1" }],
+  ["auto", [], { AUTO_QUOTE: "1", AUTO_MUTATE_AFTER_END: "1" }],
+  ["auto", [], { AUTO_SAVE_THEN_HIDE: "1" }],
+  ["auto", [], { AUTO_RESTART_AFTER_SAVE: "1" }],
+  ["dm", [], { MUTATE_AFTER_SAVE: "1" }],
+  ["dm", [], { MUTATE_AFTER_SAVE: "1", BRIDGE: "1" }],
   ["dm", [], { CLOSE: "hide-idle" }],
 ];
 const POOL = 8;
@@ -558,6 +566,7 @@ test("hidden tab pauses Auto-scroll without stalling, cancels queued nudge rAF, 
   // so resume continues immediately (0 ms wait) without doubling the rest
   const rest = await runPage("auto", [], { AUTO_HIDE_AT_STEP: "rest" });
   assert.match(rest.statusWhileHidden, /paused while this tab is in the background/);
+  assert.doesNotMatch(rest.statusOnResume, /resting|paused/);
   assert.equal(rest.loadsAfterHiddenWait, rest.loadsAtHide);
   assert.equal(rest.loads, 25);
   assert.match(rest.status, /reached the start of the channel/);
@@ -567,6 +576,7 @@ test("hidden tab pauses Auto-scroll without stalling, cancels queued nudge rAF, 
   // (orig - 5000 ms) is still waited out on return, with the rest note shown again
   const shortRest = await runPage("auto", [], { AUTO_HIDE_AT_STEP: "rest", AUTO_HIDE_MS: "5000" });
   assert.match(shortRest.statusWhileHidden, /paused while this tab is in the background/);
+  assert.match(shortRest.statusOnResume, / — resting for up to a minute so the history loads at a person's pace$/);
   assert.equal(shortRest.loadsAfterHiddenWait, shortRest.loadsAtHide);
   assert.equal(shortRest.loads, 25);
   assert.match(shortRest.status, /reached the start of the channel/);
@@ -592,12 +602,83 @@ test("hidden tab pauses Auto-scroll without stalling, cancels queued nudge rAF, 
   assert.equal(inWait.loads, 25);
   assert.match(inWait.status, /reached the start of the channel/);
 
+  // #293 low: hidden during wait() AFTER nudge's rAF already dispatched the wheel: step stays
+  // counted (preserving pacing and long-rest cadence), remaining pause is honoured on return,
+  // and climb finishes cleanly without stalling
+  const afterRaf = await runPage("auto", [], { AUTO_HIDE_AFTER_RAF: "3", AUTO_HIDE_MS: "500" });
+  assert.match(afterRaf.statusWhileHidden, /paused while this tab is in the background/);
+  assert.equal(afterRaf.rafCancelled, 0, "rAF already fired before hide");
+  assert.equal(afterRaf.loadsAtHide, 3, "wheel already dispatched step 3's load");
+  assert.equal(afterRaf.loadsAfterHiddenWait, 3, "no loads while hidden");
+  assert.ok(afterRaf.paces[3] >= 1500 && afterRaf.paces[3] < 3500,
+    `remaining pause after 500 ms hidden should be in [1500, 3500), got ${afterRaf.paces[3]}`);
+  assert.deepEqual(afterRaf.restLoads, [20], "fired wheel stays counted toward the 20-step rest");
+  assert.equal(afterRaf.loads, 25);
+  assert.match(afterRaf.status, /reached the start of the channel/);
+
+  // #293 low: Auto-scroll pressed while tab is already hidden enters paused state immediately
+  // with zero loads until visible, then completes cleanly
+  const startHidden = await runPage("auto", [], { AUTO_START_HIDDEN: "1" });
+  assert.match(startHidden.statusWhileHidden, / — paused while this tab is in the background: switch back to continue$/);
+  assert.equal(startHidden.loadsAtHide, 0);
+  assert.equal(startHidden.loadsAfterHiddenWait, 0);
+  assert.doesNotMatch(startHidden.statusOnResume, /paused while this tab/);
+  assert.equal(startHidden.loads, 25);
+  assert.match(startHidden.status, /reached the start of the channel/);
+
   // hiding while idle changes nothing, and Close removes the visibilitychange listener
   const idle = await runPage("dm", [], { CLOSE: "hide-idle" });
   assert.equal(idle.hiddenStatus, idle.before);
   assert.equal(idle.visListenersBeforeClose, 1);
   assert.equal(idle.visListenersAfterClose, 0);
   assert.equal(idle.removed, true);
+});
+
+test("terminal and Save statuses survive panel-only and external DOM mutations, and pause/resume while Auto-scroll runs alongside Save (TASK-87)", async () => {
+  // Auto-scroll terminal statuses (reached the start, STALLED): panel-only mutations do not
+  // schedule harvest(), and external DOM mutations still harvest without erasing the terminal line
+  for (const [env, pattern] of [
+    [{ AUTO_MUTATE_AFTER_END: "1" }, / — reached the start of the channel$/],
+    [{ AUTO_QUOTE: "1", AUTO_MUTATE_AFTER_END: "1" }, / — STALLED, not at the start/],
+  ]) {
+    const page = await runPage("auto", [], env);
+    assert.match(page.mutReport.beforeMut, pattern);
+    assert.equal(page.mutReport.qsaPanelDelta, 0, "panel-only mutation must not trigger harvest");
+    assert.equal(page.mutReport.afterPanelMut, page.mutReport.beforeMut);
+    assert.ok(page.mutReport.qsaExtDelta > 0, "external DOM mutation still runs harvest");
+    assert.equal(page.mutReport.afterExtMut, page.mutReport.beforeMut, "external harvest must not erase terminal status");
+    assert.ok(page.mutReport.qsaMixedDelta > 0, "mixed panel + external batch still runs harvest");
+  }
+
+  // Save statuses (download fallback and bridge handoff) survive panel-only and external mutations
+  for (const [env, pattern] of [
+    [{ MUTATE_AFTER_SAVE: "1" }, /^Saved to Downloads\/discord-someone-600\.json/],
+    [{ MUTATE_AFTER_SAVE: "1", BRIDGE: "1" }, /^Handed to the export tab/],
+  ]) {
+    const page = await runPage("dm", [], env);
+    assert.match(page.mutReport.beforeMut, pattern);
+    assert.equal(page.mutReport.qsaPanelDelta, 0, "panel-only mutation must not trigger harvest");
+    assert.equal(page.mutReport.afterPanelMut, page.mutReport.beforeMut);
+    assert.ok(page.mutReport.qsaExtDelta > 0, "external DOM mutation still runs harvest");
+    assert.equal(page.mutReport.afterExtMut, page.mutReport.beforeMut, "external harvest must not erase Save status");
+  }
+
+  // Auto-scroll active alongside an earlier Save message: pauseHidden()/resumeHidden() keep
+  // the Save message intact (appending/clearing only the paused note) until Auto-scroll finishes
+  const midSave = await runPage("auto", [], { AUTO_SAVE_THEN_HIDE: "1" });
+  assert.match(midSave.statusAfterMidSave, /^Saved to Downloads\/discord-_general_Test_Server-600\.json/);
+  assert.match(midSave.statusWhileHidden, /^Saved to Downloads\/discord-_general_Test_Server-600\.json.* — paused while this tab is in the background: switch back to continue$/);
+  assert.equal(midSave.statusOnResume, midSave.statusAfterMidSave, "resumeHidden must restore Save status without erasing it");
+  assert.equal(midSave.loadsAfterHiddenWait, midSave.loadsAtHide);
+  assert.equal(midSave.loads, 25);
+  assert.match(midSave.status, / — reached the start of the channel$/);
+
+  // Starting a fresh Auto-scroll run after a Save clears the held Save status back to live counts
+  const restart = await runPage("auto", [], { AUTO_RESTART_AFTER_SAVE: "1" });
+  assert.match(restart.statusAfterPreSave, /^Saved to Downloads\/discord-_general_Test_Server-600\.json/);
+  assert.match(restart.statusOnRestart, /^7 messages, oldest 2021-01-01$/);
+  assert.equal(restart.loads, 25);
+  assert.match(restart.status, / — reached the start of the channel$/);
 });
 
 test("panel controls (TASK-59): Save is off until a message is collected; Close with unsaved messages asks in place, and closes at once when nothing is unsaved", async () => {

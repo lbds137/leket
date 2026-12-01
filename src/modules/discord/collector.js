@@ -612,6 +612,14 @@
   };
   panel.appendChild(status);
 
+  // Terminal or Save status kept across later render() calls (e.g. a background Discord DOM
+  // mutation, a Save fallback's temporary <a>, or pauseHidden/resumeHidden while Auto-scroll
+  // runs alongside an earlier Save message). Cleared when a new Auto-scroll run starts or
+  // right before Save's pre-export harvest (TASK-87).
+  // kind "suffix": appended to the live counts line (Auto-scroll terminal outcomes).
+  // kind "replace": replaces the counts line (Save progress/result); live pause/rest notes
+  // still append if Auto-scroll is running alongside it.
+  let statusHold = null;
   function render() {
     const ids = [...seen.keys()].sort((x, y) => (BigInt(x) < BigInt(y) ? -1 : 1));
     const oldest = ids.length ? seen.get(ids[0]).datetime.slice(0, 10) : "-";
@@ -623,14 +631,21 @@
     const groups = [...hidden.values()];
     const opened = groups.filter((g) => g.opened).length;
     const shut = groups.filter((g) => !g.opened && g.tries >= 3).length;
-    status.textContent = `${seen.size} message${seen.size === 1 ? "" : "s"}, oldest ${oldest}` +
-      (fromDom ? ` (${fromDom} from page text only)` : "") +
-      (files && fileBytes >= 1048576 ? `, ≈ ${sized < files ? "at least " : ""}${humanSize(fileBytes)} in ${files} attachment file${files === 1 ? "" : "s"}` : "") +
-      (groups.length ? `, ${opened} blocked/ignored group${opened === 1 ? "" : "s"} opened` : "") +
-      (shut ? `, ${shut} WOULD NOT OPEN${whereShut(groups.filter((g) => !g.opened && g.tries >= 3))}` : "") +
-      (expandError ? `, ERROR opening blocked/ignored messages: ${expandError}` : "") +
-      (pausedHidden ? " — paused while this tab is in the background: switch back to continue"
-        : Date.now() < restUntil ? " — resting for up to a minute so the history loads at a person's pace" : "");
+    const liveNote = pausedHidden ? " — paused while this tab is in the background: switch back to continue"
+      : Date.now() < restUntil ? " — resting for up to a minute so the history loads at a person's pace" : "";
+    let next;
+    if (statusHold && statusHold.kind === "replace") {
+      next = statusHold.text + liveNote;
+    } else {
+      const counts = `${seen.size} message${seen.size === 1 ? "" : "s"}, oldest ${oldest}` +
+        (fromDom ? ` (${fromDom} from page text only)` : "") +
+        (files && fileBytes >= 1048576 ? `, ≈ ${sized < files ? "at least " : ""}${humanSize(fileBytes)} in ${files} attachment file${files === 1 ? "" : "s"}` : "") +
+        (groups.length ? `, ${opened} blocked/ignored group${opened === 1 ? "" : "s"} opened` : "") +
+        (shut ? `, ${shut} WOULD NOT OPEN${whereShut(groups.filter((g) => !g.opened && g.tries >= 3))}` : "") +
+        (expandError ? `, ERROR opening blocked/ignored messages: ${expandError}` : "");
+      next = counts + (liveNote || (statusHold ? statusHold.text : ""));
+    }
+    if (status.textContent !== next) status.textContent = next;
     syncButtons();
   }
 
@@ -749,8 +764,9 @@
   let pausedHidden = false;
   let idle = 0;
   // steps in a row that ended with "stop at" unreadable: one is forgiven (and any number
-  // while the field holds focus), since a date being retyped passes through unreadable
-  // states (a cleared segment, a year's first digit)
+  // while the field holds focus, except at the start once idle >= 3 so it never climbs
+  // into STALLED), since a date being retyped passes through unreadable states (a cleared
+  // segment, a year's first digit)
   let stopAtBadSteps = 0;
   // In a hidden tab Chromium suspends requestAnimationFrame (so nudge's wheel never fires,
   // every step times out idle and Auto-scroll stalls, then queued rAFs burst on return).
@@ -794,7 +810,10 @@
     // there is a scroller to nudge), not when its wait ends: a Stop in the wait, or a
     // climb that ends there, then Auto-scroll again, must neither push the long rest
     // back nor skip it. If the tab hides before the nudge's rAF fires, pauseHidden rolls
-    // back these three fields since no wheel was sent to Discord.
+    // back these three fields since no wheel was sent to Discord; once the wheel has fired,
+    // the step stays counted (preserving pacing) and the unfinished wait is abandoned
+    // without incrementing idle — any rows Discord already loaded are still harvested by
+    // the observer or the resumed step, and resumeHidden waits out any remaining pause.
     const prevSteps = steps, prevNextStepAt = nextStepAt, prevRestOwed = restOwed;
     const ms = pause(++steps);
     restOwed = ms >= LONG_REST[0];
@@ -813,27 +832,32 @@
       // "stop at" made unreadable mid-climb would otherwise climb on to the very start;
       // a bad "start at" only matters at Save, so it doesn't stop a climb under way.
       // Unreadable at one step's end (or while the field has focus) may be a date
-      // mid-retype: the climb stops only when it is still unreadable a step later after
-      // focus leaves (its reason shows under the fields at once), and never declares
+      // mid-retype: the climb stops once it is still unreadable a step later after focus
+      // leaves — or at the start once idle >= 3 even while focused, so it never runs on
+      // into STALLED — (its reason shows under the fields at once), and never declares
       // "reached the start" while stop-at is unreadable.
       const check = dateCheck();
       const editingStopAt = check.stopAtBad && document.activeElement === since;
       stopAtBadSteps = check.stopAtBad ? (editingStopAt ? 1 : stopAtBadSteps + 1) : 0;
       if (stopAtBadSteps >= 2 || (check.stopAtBad && now && atStart(now) && idle >= 3)) {
         stopAuto();
-        status.textContent += ` — stopped: ${check.problem}`;
+        statusHold = { kind: "suffix", text: ` — stopped: ${check.problem}` };
+        render();
       } else if (!check.stopAtBad && now && atStart(now) && idle >= 2) {
         reachedStart = true;
         stopAuto();
-        status.textContent += ` — reached the start of the ${IS_DM ? "DM" : "channel"}`;
+        statusHold = { kind: "suffix", text: ` — reached the start of the ${IS_DM ? "DM" : "channel"}` };
+        render();
       } else if (day && oldest && oldest < day) {
         reachedSince = day;
         stopAuto();
-        status.textContent += ` — reached ${day}`;
+        statusHold = { kind: "suffix", text: ` — reached ${day}` };
+        render();
       } else if (idle >= 8) {
         // eight empty tries: ~5 s of waiting each, plus the pacing pause after each one
         stopAuto();
-        status.textContent += " — STALLED, not at the start: scroll up by hand, then Auto-scroll again";
+        statusHold = { kind: "suffix", text: " — STALLED, not at the start: scroll up by hand, then Auto-scroll again" };
+        render();
       } else {
         // render() keeps the note on through any redraw until the rest is over
         nextStepAt = Date.now() + ms;
@@ -898,6 +922,8 @@
     // scrolls until both read (a bad "start at" is caught now, not after a long climb)
     const check = dateCheck();
     if (check.first) return void check.first.focus();
+    const hadHold = statusHold !== null;
+    statusHold = null;
     idle = 0;
     stopAtBadSteps = 0;
     autoBtn.textContent = "Stop";
@@ -908,10 +934,11 @@
     }
     const left = Math.max(0, nextStepAt - Date.now());
     if ((restCut || restOwed) && left > 0) { restUntil = nextStepAt; render(); }
+    else if (hadHold) render();
     restCut = false;
     timer = setTimeout(step, left);
   });
-  // a stop during a rest or hidden pause drops the note at once; callers append their own words after
+  // a stop during a rest or hidden pause drops the note at once; callers set statusHold + render after
   function stopAuto() {
     nudgePrev = null;
     cancelNudge();
@@ -961,10 +988,12 @@
     // bars clicked now, or not yet seen open (one clicked moments ago is not clicked
     // again), get a second to render their rows, then are read again unclicked
     if (expandSafely({ final: true }) || [...hidden.values()].some((g) => !g.opened)) {
-      status.textContent = "Opening blocked/ignored messages…";
+      statusHold = { kind: "replace", text: "Opening blocked/ignored messages…" };
+      render();
       await new Promise((r) => setTimeout(r, 1000));
       if (closed) return;
     }
+    statusHold = null;
     expandSafely({ final: true, click: false });
     harvest();
     const hiddenGroups = [...hidden.values()].map(({ kind, count, after_message_id, opened }) => ({ kind, count, after_message_id, opened }));
@@ -1068,18 +1097,22 @@
         ` to Downloads/${OUT}`;
     }
     savedCount = messages.length;
-    status.textContent = `${where}: ${messages.length} message${messages.length === 1 ? "" : "s"}` +
-      (newest ? ` (newest ${newest.slice(0, 16).replace("T", " ")} UTC)` : "") +
-      (reachedStart ? "" : reachedSince ? ` (from ${reachedSince} on, as asked)`
-        : " — the start was not reached: older messages may be missing") +
-      (afterStart ? `; ${afterStart} message${afterStart === 1 ? " is" : "s are"} dated on or after start-at ${startDay} (UTC days, as "stop at" is): that overlaps the chunk before, nothing is lost` : "") +
-      (startGap ? `; the newest message is dated ${newestDay}, more than a day before start-at ${startDay}: if the conversation had messages between those days they are NOT in this save (jump to the newest search result and save again)` : "") +
-      (hiddenGroups.length ? `; ${hiddenGroups.length - notOpened} blocked/ignored group${hiddenGroups.length - notOpened === 1 ? "" : "s"} opened` : "") +
-      (notOpened ? `, ${notOpened} WOULD NOT OPEN: their messages are missing` +
-        whereShut([...hidden.values()].filter((g) => !g.opened)) : "") +
-      (expandError ? `; ERROR opening blocked/ignored messages: ${expandError}` : "") +
-      // Save never refuses (collected messages are not held back), but says what it left out
-      (startDayProblem ? `; "start at" could not be read, so this save records no start-at (fix it and save again to have it checked)` : "");
+    statusHold = {
+      kind: "replace",
+      text: `${where}: ${messages.length} message${messages.length === 1 ? "" : "s"}` +
+        (newest ? ` (newest ${newest.slice(0, 16).replace("T", " ")} UTC)` : "") +
+        (reachedStart ? "" : reachedSince ? ` (from ${reachedSince} on, as asked)`
+          : " — the start was not reached: older messages may be missing") +
+        (afterStart ? `; ${afterStart} message${afterStart === 1 ? " is" : "s are"} dated on or after start-at ${startDay} (UTC days, as "stop at" is): that overlaps the chunk before, nothing is lost` : "") +
+        (startGap ? `; the newest message is dated ${newestDay}, more than a day before start-at ${startDay}: if the conversation had messages between those days they are NOT in this save (jump to the newest search result and save again)` : "") +
+        (hiddenGroups.length ? `; ${hiddenGroups.length - notOpened} blocked/ignored group${hiddenGroups.length - notOpened === 1 ? "" : "s"} opened` : "") +
+        (notOpened ? `, ${notOpened} WOULD NOT OPEN: their messages are missing` +
+          whereShut([...hidden.values()].filter((g) => !g.opened)) : "") +
+        (expandError ? `; ERROR opening blocked/ignored messages: ${expandError}` : "") +
+        // Save never refuses (collected messages are not held back), but says what it left out
+        (startDayProblem ? `; "start at" could not be read, so this save records no start-at (fix it and save again to have it checked)` : ""),
+    };
+    render();
   }
   // one Save at a time, held until its handoff or download is done: a second press would
   // save twice, and an earlier Save finishing last would undercount what is saved
@@ -1139,15 +1172,22 @@
     Object.assign(closeBtn.style, closeArmed ? CLOSE_ASKING : CLOSE_IDLE);
   }
 
-  const observer = new MutationObserver(() => {
+  // Mutations inside the panel itself (status updates, button text changes, panel-move.js
+  // attaching its Move button) never carry new Discord messages; ignoring them avoids
+  // scheduling a needless harvest() 300 ms after every panel update (TASK-87).
+  const inPanel = (node) => Boolean(node) && (typeof panel.contains === "function" ? panel.contains(node) : holds(panel, node));
+  const panelOnlyMutation = (records) => Array.isArray(records) && records.length > 0
+    && records.every((m) => m && inPanel(m.target));
+  const observer = new MutationObserver((records) => {
+    if (panelOnlyMutation(records)) return;
     clearTimeout(observer.t);
     observer.t = setTimeout(() => {
       expandSafely();
       harvest();
     }, 300);
   });
-  observer.observe(document.body, { childList: true, subtree: true });
   document.body.appendChild(panel);
+  observer.observe(document.body, { childList: true, subtree: true });
   expandSafely();
   harvest();
 })();

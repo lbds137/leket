@@ -810,6 +810,9 @@
   const PAUSED_HIDDEN_TEXT = "Paused while this tab is in the background: switch back to continue.";
   const isHidden = () => Boolean(document.hidden || document.visibilityState === "hidden");
 
+  // Sets the paused line immediately on hide even if an in-flight harvest() is still
+  // finishing its current row/media read; harvest() only calls renderCounts(), and the
+  // next pauseIfHidden() suspends the sweep before any further scroll or status change.
   const enterHiddenPause = () => {
     if (!sweeping || stopRequested || closed || moved || pausedHidden) return;
     pausedHidden = true;
