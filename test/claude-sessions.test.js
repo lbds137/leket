@@ -267,20 +267,47 @@ test("a read-back that shows the old title fails that rename", async () => {
   assert.match(done.failed[0], /read back "still the old one"/);
 });
 
-test("a failed first rename (PUT refused, or PUT unanswered) stops the whole list: nothing else is attempted", async () => {
+test("a failed first rename (4xx error, 5xx verified not taken, 5xx unverified, or PUT unanswered) stops the whole list", async () => {
+  // 4xx error: stops without a read-back, says answered with an error
   const puts = [];
-  const { fetch } = apiFetch([
-    ["PUT", "/v1/code/sessions/session_a", () => ({ status: 500, text: "server exploded" })],
-    ["PUT", "/v1/code/sessions/session_b", (u, opts) => { puts.push(u.pathname); return {}; }],
-    ["GET", "/v1/code/sessions/session_a", () => ({ status: 500 })],
-    ["GET", "/v1/code/sessions/session_b", () => ({ json: { response_shape: { title: "New b" } } })],
+  const { fetch: fetch403 } = apiFetch([
+    ["PUT", "/v1/code/sessions/session_a", () => ({ status: 403, text: "forbidden" })],
+    ["PUT", "/v1/code/sessions/session_b", (u) => { puts.push(u.pathname); return {}; }],
   ]);
-  const done = await renameAll([["cse_a", "New a"], ["session_b", "New b"]], { fetch });
-  assert.equal(done.stopped, true, "the first rename's failure stops the list");
-  assert.equal(done.error, "Stopped: the first rename didn't take (rename 500: server exploded). Nothing else was changed.");
-  assert.deepEqual(done.failed, ["cse_a: rename 500: server exploded"]);
+  const r403 = await renameAll([["cse_a", "New a"], ["session_b", "New b"]], { fetch: fetch403 });
+  assert.equal(r403.stopped, true, "the first rename's failure stops the list");
+  assert.equal(r403.error, "Stopped: the first rename answered with an error (rename 403: forbidden). Nothing else was changed.");
+  assert.deepEqual(r403.failed, ["cse_a: rename 403: forbidden"]);
   assert.deepEqual(puts, [], "session_b was never touched");
-  assert.equal(done.ok, 0);
+  assert.equal(r403.ok, 0);
+  assert.equal(r403.uncertain, 0);
+
+  // 500 where read-back shows old title -> confirmed didn't take
+  const { fetch: fetch500NotTaken } = apiFetch([
+    ["PUT", "/v1/code/sessions/session_a", () => ({ status: 500, text: "server exploded" })],
+    ["GET", "/v1/code/sessions/session_a", () => ({ json: { response_shape: { title: "old a" } } })],
+    ["PUT", "/v1/code/sessions/session_b", (u) => { puts.push(u.pathname); return {}; }],
+  ]);
+  const r500Not = await renameAll([["cse_a", "New a"], ["session_b", "New b"]], { fetch: fetch500NotTaken });
+  assert.equal(r500Not.stopped, true);
+  assert.equal(r500Not.ok, 0);
+  assert.equal(r500Not.uncertain, 0);
+  assert.equal(r500Not.error, 'Stopped: the first rename answered 500 (server exploded) and read back "old a" — it didn\'t take. Nothing else was changed.');
+  assert.deepEqual(r500Not.failed, ['cse_a: rename 500: server exploded (read back "old a")']);
+  assert.deepEqual(puts, []);
+
+  // 500 where read-back ALSO fails -> state is unknown (uncertain), never claims "didn't take"
+  const { fetch: fetch500Unverified } = apiFetch([
+    ["PUT", "/v1/code/sessions/session_a", () => ({ status: 500, text: "server exploded" })],
+    ["GET", "/v1/code/sessions/session_a", () => ({ status: 500 })],
+    ["PUT", "/v1/code/sessions/session_b", (u) => { puts.push(u.pathname); return {}; }],
+  ]);
+  const r500Unv = await renameAll([["cse_a", "New a"], ["session_b", "New b"]], { fetch: fetch500Unverified });
+  assert.equal(r500Unv.stopped, true);
+  assert.equal(r500Unv.ok, 0);
+  assert.equal(r500Unv.uncertain, 1);
+  assert.equal(r500Unv.error, "Stopped: the first rename answered 500 (server exploded), and its check failed (read 500) — it may have taken; check that session. Nothing else was changed.");
+  assert.deepEqual(puts, []);
 
   const thrown = await renameAll([["cse_a", "New a"], ["session_b", "New b"]], {
     fetch: async () => { throw new Error("network down"); },
@@ -290,6 +317,51 @@ test("a failed first rename (PUT refused, or PUT unanswered) stops the whole lis
   assert.equal(thrown.error, "Stopped: the first rename got no answer (network down) — it may have taken; check that session. Nothing else was changed.");
   assert.deepEqual(thrown.failed, ["cse_a: network down"]);
   assert.equal(thrown.ok, 0);
+  assert.equal(thrown.uncertain, 1);
+});
+
+test("TASK-77: stub applies rename then answers 500 — read-back proves it took (first and later)", async () => {
+  // first rename: stub applies the rename then returns 500; read-back sees the new title ->
+  // stops before touching session_b, counts ok=1, never claims "didn't take"
+  const titles = new Map([["session_a", "old a"], ["session_b", "old b"]]);
+  const puts = [];
+  const { fetch } = apiFetch([
+    ["PUT", "/v1/code/sessions/session_a", (u, opts) => {
+      puts.push("a");
+      titles.set("session_a", JSON.parse(opts.body).title);
+      return { status: 500, text: "post-commit crash" };
+    }],
+    ["PUT", "/v1/code/sessions/session_b", () => { puts.push("b"); return {}; }],
+    ["GET", "/v1/code/sessions/session_a", () => ({ json: { response_shape: { title: titles.get("session_a") } } })],
+  ]);
+  const first = await renameAll([["cse_a", "New a"], ["cse_b", "New b"]], { fetch });
+  assert.equal(first.stopped, true);
+  assert.equal(first.ok, 1);
+  assert.equal(first.uncertain, 0);
+  assert.deepEqual(first.failed, []);
+  assert.deepEqual(puts, ["a"], "session_b was never touched");
+  assert.equal(first.error, 'Stopped: the first rename answered 500 (post-commit crash), but the read-back shows it took (title is now "New a"). Nothing else was changed.');
+
+  // later rename: stub applies rename then answers 500 / 502 / 504 / 408 -> read-back confirms it took
+  const laterTitles = new Map([["session_a", "old a"], ["session_b", "old b"], ["session_c", "old c"], ["session_d", "old d"]]);
+  const { fetch: laterFetch } = apiFetch([
+    ["PUT", "/v1/code/sessions/session_a", (u, opts) => { laterTitles.set("session_a", JSON.parse(opts.body).title); return {}; }],
+    ["PUT", "/v1/code/sessions/session_b", (u, opts) => { laterTitles.set("session_b", JSON.parse(opts.body).title); return { status: 500, text: "boom" }; }],
+    ["PUT", "/v1/code/sessions/session_c", () => ({ status: 502, text: "bad gateway" })],
+    ["PUT", "/v1/code/sessions/session_d", () => ({ status: 408, text: "timeout" })],
+    ["GET", "/v1/code/sessions/session_a", () => ({ json: { response_shape: { title: laterTitles.get("session_a") } } })],
+    ["GET", "/v1/code/sessions/session_b", () => ({ json: { response_shape: { title: laterTitles.get("session_b") } } })],
+    ["GET", "/v1/code/sessions/session_c", () => ({ json: { response_shape: { title: laterTitles.get("session_c") } } })],
+    ["GET", "/v1/code/sessions/session_d", () => { throw new Error("read-back timed out"); }],
+  ]);
+  const later = await renameAll([["cse_a", "New a"], ["cse_b", "New b"], ["cse_c", "New c"], ["cse_d", "New d"]], { fetch: laterFetch });
+  assert.equal(later.stopped, false);
+  assert.equal(later.ok, 2, "a (200) and b (500, applied and verified by read-back) both succeeded");
+  assert.equal(later.uncertain, 1, "only d (408 + failed read-back) is uncertain; c read back old title");
+  assert.deepEqual(later.failed, [
+    'cse_c: rename 502: bad gateway (read back "old c")',
+    "cse_d: rename 408: timeout, and its check failed (read-back timed out) — it may have taken; check that session",
+  ]);
 });
 
 test("a read-back MISMATCH or throw at index 0 after a 2xx PUT stops with the accepted-but-check-failed message", async () => {
@@ -325,14 +397,14 @@ test("a read-back MISMATCH or throw at index 0 after a 2xx PUT stops with the ac
   assert.equal(checkThrew.ok, 0);
 });
 
-test("a later rename with no answer or an unverified check says it may have taken; a refusal doesn't", async () => {
+test("a later rename with no answer or an unverified check says it may have taken; a 4xx error doesn't", async () => {
   const { fetch } = apiFetch([
     ["PUT", "/v1/code/sessions/session_a", () => ({})],
     ["GET", "/v1/code/sessions/session_a", () => ({ json: { response_shape: { title: "New a" } } })],
     ["PUT", "/v1/code/sessions/session_b", () => { throw new Error("network down"); }],
     ["PUT", "/v1/code/sessions/session_c", () => ({})],
     ["GET", "/v1/code/sessions/session_c", () => ({ json: { response_shape: { title: "old c" } } })],
-    ["PUT", "/v1/code/sessions/session_d", () => ({ status: 500, text: "nope" })],
+    ["PUT", "/v1/code/sessions/session_d", () => ({ status: 403, text: "nope" })],
   ]);
   const done = await renameAll([["cse_a", "New a"], ["cse_b", "New b"], ["cse_c", "New c"], ["cse_d", "New d"]], { fetch });
   assert.equal(done.stopped, false);
@@ -340,7 +412,7 @@ test("a later rename with no answer or an unverified check says it may have take
   assert.deepEqual(done.failed, [
     "cse_b: no answer (network down) — it may have taken; check that session",
     'cse_c: accepted, but its check failed (read back "old c") — it may have taken (the server can also normalise a title); check that session',
-    "cse_d: rename 500: nope",
+    "cse_d: rename 403: nope",
   ]);
   assert.equal(done.uncertain, 2);
 });
@@ -592,7 +664,7 @@ test("a DELETE with no answer is never a plain failure: it may have been deleted
   assert.deepEqual(later.failed, ["p · b: no answer (network down) — it may have been deleted"]);
 });
 
-test("later DELETEs with no answer are counted apart from the refusals", async () => {
+test("later DELETEs with no answer are counted apart from 4xx errors", async () => {
   let gone = false;
   const done = await deleteAll([session("cse_a", "p · a"), session("cse_b", "p · b"), session("cse_c", "p · c")], {
     fetch: apiFetch([
@@ -603,7 +675,7 @@ test("later DELETEs with no answer are counted apart from the refusals", async (
     ]).fetch,
   });
   assert.equal(done.failed.length, 2);
-  assert.equal(done.unanswered, 1, "only the thrown DELETE may have happened; the 403 didn't");
+  assert.equal(done.uncertain, 1, "only the thrown DELETE may have happened; the 403 didn't");
 });
 
 test("the precheck and read-back GETs cancel the body they never read", async () => {
@@ -689,18 +761,85 @@ test("a read-back that answers a status other than 404 names it: 500 stops the r
   assert.match(done.error, /answered 500, not 404/);
 });
 
-test("a first delete that fails (non-OK) stops everything", async () => {
+test("a first delete that answers 4xx stops everything with answered-with-an-error", async () => {
   const deletes = [];
   const hits = [session("cse_a", "p · a"), session("cse_b", "p · b")];
   const { fetch } = apiFetch([
     ["GET", "/v1/code/sessions/session_a", () => ({})],
-    ["DELETE", "/v1/code/sessions/session_a", () => ({ status: 500, text: "no" })],
+    ["DELETE", "/v1/code/sessions/session_a", () => ({ status: 403, text: "no" })],
     ["DELETE", "/v1/code/sessions/session_b", () => { deletes.push("b"); return {}; }],
   ]);
   const done = await deleteAll(hits, { fetch });
   assert.equal(done.stopped, true);
-  assert.match(done.error, /First delete failed/);
+  assert.equal(done.deleted, 0);
+  assert.equal(done.uncertain, 0);
+  assert.equal(done.error, "First delete answered with an error (delete 403: no): stopped, nothing else deleted.");
   assert.deepEqual(deletes, []);
+});
+
+test("TASK-77: stub applies delete then answers 500 — read-back proves it was deleted (first and later)", async () => {
+  // first delete: stub deletes then answers 500; read-back 404 -> deleted=1, stops before session_b
+  let goneA = false;
+  const deletes = [];
+  const hits = [session("cse_a", "p · a"), session("cse_b", "p · b")];
+  const { fetch: fetchFirst } = apiFetch([
+    ["GET", "/v1/code/sessions/session_a", () => goneA ? { status: 404 } : { status: 200, json: {} }],
+    ["DELETE", "/v1/code/sessions/session_a", () => { goneA = true; deletes.push("a"); return { status: 500, text: "post-delete crash" }; }],
+    ["DELETE", "/v1/code/sessions/session_b", () => { deletes.push("b"); return {}; }],
+  ]);
+  const first = await deleteAll(hits, { fetch: fetchFirst });
+  assert.equal(first.stopped, true);
+  assert.equal(first.deleted, 1);
+  assert.equal(first.uncertain, 0);
+  assert.deepEqual(first.failed, []);
+  assert.deepEqual(deletes, ["a"], "session_b was never touched");
+  assert.equal(first.error, "First delete answered 500 (post-delete crash), but the read-back returned 404 — the first session was deleted despite the error: stopped, nothing else deleted.");
+
+  // first delete answers 500 without deleting -> read-back 200 confirms didn't take
+  const { fetch: fetchFirstStill } = apiFetch([
+    ["GET", "/v1/code/sessions/session_a", () => ({ status: 200, json: {} })],
+    ["DELETE", "/v1/code/sessions/session_a", () => ({ status: 502, text: "bad gateway" })],
+  ]);
+  const firstStill = await deleteAll(hits, { fetch: fetchFirstStill });
+  assert.equal(firstStill.stopped, true);
+  assert.equal(firstStill.deleted, 0);
+  assert.equal(firstStill.uncertain, 0);
+  assert.equal(firstStill.error, "First delete answered 502 (bad gateway), and the read-back still found it (200) — it didn't take: stopped, nothing deleted.");
+
+  // first delete answers 500 and read-back ALSO answers 500 -> uncertain (may have been deleted)
+  let delCalled = false;
+  const { fetch: fetchFirstUnv } = apiFetch([
+    ["GET", "/v1/code/sessions/session_a", () => delCalled ? { status: 503 } : { status: 200, json: {} }],
+    ["DELETE", "/v1/code/sessions/session_a", () => { delCalled = true; return { status: 500, text: "boom" }; }],
+  ]);
+  const firstUnv = await deleteAll(hits, { fetch: fetchFirstUnv });
+  assert.equal(firstUnv.stopped, true);
+  assert.equal(firstUnv.deleted, 0);
+  assert.equal(firstUnv.uncertain, 1);
+  assert.equal(firstUnv.error, "First delete answered 500 (boom), and the read-back answered 503: stopped, nothing else deleted — it may have been deleted; check the session list before running again.");
+
+  // later deletes: b applied then 500 (404 -> deleted++), c not applied 504 (200 -> confirmed failure), d 500 + read-back throws (-> uncertain)
+  const gone = new Set();
+  const laterHits = [session("cse_a", "p · a"), session("cse_b", "p · b"), session("cse_c", "p · c"), session("cse_d", "p · d")];
+  const { fetch: fetchLater } = apiFetch([
+    ["DELETE", "/v1/code/sessions/session_a", () => { gone.add("a"); return {}; }],
+    ["GET", "/v1/code/sessions/session_a", () => gone.has("a") ? { status: 404 } : {}],
+    ["DELETE", "/v1/code/sessions/session_b", () => { gone.add("b"); return { status: 500, text: "post-commit 500" }; }],
+    ["GET", "/v1/code/sessions/session_b", () => gone.has("b") ? { status: 404 } : {}],
+    ["DELETE", "/v1/code/sessions/session_c", () => ({ status: 504, text: "gateway timeout" })],
+    ["GET", "/v1/code/sessions/session_c", () => ({ status: 200, json: {} })],
+    ["DELETE", "/v1/code/sessions/session_d", () => ({ status: 500, text: "err" })],
+    ["GET", "/v1/code/sessions/session_d", () => { throw new Error("read-back down"); }],
+  ]);
+  const later = await deleteAll(laterHits, { fetch: fetchLater });
+  assert.equal(later.stopped, false);
+  assert.equal(later.deleted, 2, "a (200) and b (500, verified 404) both count as deleted");
+  assert.equal(later.verifiedAfterError, 1, "b was verified gone by read-back after 500");
+  assert.equal(later.uncertain, 1, "only d is uncertain; c confirmed still present");
+  assert.deepEqual(later.failed, [
+    "p · c: delete 504: gateway timeout (still present, read back 200)",
+    "p · d: delete 500: err, and the read-back failed (read-back down) — it may have been deleted; check the session list",
+  ]);
 });
 
 test("a later delete that fails is recorded, and the rest still run", async () => {
@@ -749,8 +888,8 @@ test("onProgress for a single hit is just [1] — the verified first delete is t
 test("an empty hit list deletes nothing", async () => {
   const { calls, fetch } = apiFetch([]);
   const done = await deleteAll([], { fetch });
-  // the same shape as a run that deleted: unanswered is there, not left to a default
-  assert.deepEqual(done, { deleted: 0, failed: [], unanswered: 0, stopped: false });
+  // the same shape as a run that deleted: uncertain is there, not left to a default
+  assert.deepEqual(done, { deleted: 0, failed: [], uncertain: 0, stopped: false });
   assert.equal(calls.length, 0);
 });
 

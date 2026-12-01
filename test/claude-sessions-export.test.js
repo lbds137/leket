@@ -5,6 +5,7 @@
 // lines are discarded; the done marker is written last) are pinned here one by one.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 // a red line under every test, like claude-chat.test.js: an un-injected fetch is a bug
 globalThis.fetch = async () => { throw new Error("no network in tests: inject a fetch stand-in"); };
@@ -169,22 +170,38 @@ test("knownNote summarizes empty, loaded-file, pasted, zero-entry and invalid st
   const empty = knownNote("");
   assert.equal(empty.cls, "advice");
   assert.match(empty.text, /Empty — Export will fetch every session/);
+  assert.deepEqual(empty.known, {});
 
   const zero = knownNote("{}", "claude-sessions-known.json");
   assert.equal(zero.cls, "advice");
   assert.match(zero.text, /^Loaded 0 archived sessions from claude-sessions-known\.json/);
+  assert.deepEqual(zero.known, {});
 
   const loaded = knownNote(JSON.stringify({ a: "2026-01-01T00:00:00Z", b: "2026-01-02T00:00:00Z" }), "claude-sessions-known.json");
   assert.equal(loaded.cls, "ok");
   assert.equal(loaded.text, "Loaded 2 archived sessions from claude-sessions-known.json — Export will skip unchanged ones.");
+  assert.deepEqual(loaded.known, { a: "2026-01-01T00:00:00Z", b: "2026-01-02T00:00:00Z" });
 
   const pasted = knownNote(JSON.stringify({ a: "2026-01-01T00:00:00Z" }));
   assert.equal(pasted.cls, "ok");
   assert.equal(pasted.text, "1 archived session — Export will skip unchanged ones.");
+  assert.deepEqual(pasted.known, { a: "2026-01-01T00:00:00Z" });
 
   const bad = knownNote('{"parts": 5}', "done.json");
   assert.equal(bad.cls, "warn");
   assert.match(bad.text, /^done\.json: .*ISO timestamp/);
+  assert.equal(bad.known, null);
+});
+
+test("page.js caches the validated known map and invalidates it on edit before Export runs", () => {
+  const src = readFileSync(new URL("../src/modules/claude-sessions/page.js", import.meta.url), "utf8");
+  assert.match(src, /cachedKnownText = said\.known \? text : null;/, "syncKnownNote populates the cache from knownNote");
+  const inputFrom = src.indexOf('$("known").addEventListener("input"');
+  assert.notEqual(inputFrom, -1);
+  const inputSlice = src.slice(inputFrom, src.indexOf("});", inputFrom));
+  assert.match(inputSlice, /cachedKnown = null;/, "editing #known clears the cached map immediately");
+  assert.match(src, /\(cachedKnown && runKnownText === cachedKnownText\) \? cachedKnown : parseKnown\(runKnownText\)/,
+    "export-run reuses the cached map only when the text still matches, falling back to parseKnown otherwise");
 });
 
 // --- parseResume

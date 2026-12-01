@@ -217,18 +217,27 @@ test("renameDoneLine: all read back is ok; uncertain results are counted apart f
   });
 });
 
-test("deleteDoneLine: unanswered deletes are counted apart from failures, and a zero count says nothing", async () => {
+test("deleteDoneLine: uncertain deletes are counted apart from failures, and a zero count says nothing", async () => {
   const { deleteDoneLine } = await import("../src/modules/claude-sessions/narration.js");
-  assert.deepEqual(deleteDoneLine({ deleted: 3, failed: [], unanswered: 0 }),
+  assert.deepEqual(deleteDoneLine({ deleted: 3, failed: [], uncertain: 0 }),
     { text: "Done: 3 deleted (the first read back as gone; the rest on the server's OK).", cls: "ok" });
-  assert.deepEqual(deleteDoneLine({ deleted: 2, failed: ["b", "c"], unanswered: 1 }), {
-    text: "Done: 2 deleted (the first read back as gone; the rest on the server's OK), 1 failed, 1 got no answer (may have been deleted — check the session list).",
+  assert.deepEqual(deleteDoneLine({ deleted: 2, failed: ["b", "c"], uncertain: 1 }), {
+    text: "Done: 2 deleted (the first read back as gone; the rest on the server's OK), 1 failed, 1 may have been deleted (no answer, or unverified error — check the session list).",
     cls: "warn",
   });
-  // every failure unanswered: no "0 failed" clause
-  assert.deepEqual(deleteDoneLine({ deleted: 1, failed: ["b"], unanswered: 1 }), {
-    text: "Done: 1 deleted (the first read back as gone; the rest on the server's OK), 1 got no answer (may have been deleted — check the session list).",
+  // every failure uncertain: no "0 failed" clause
+  assert.deepEqual(deleteDoneLine({ deleted: 1, failed: ["b"], uncertain: 1 }), {
+    text: "Done: 1 deleted (the first read back as gone; the rest on the server's OK), 1 may have been deleted (no answer, or unverified error — check the session list).",
     cls: "warn",
+  });
+  // later deletes verified gone after 5xx/408 say so accurately
+  assert.deepEqual(deleteDoneLine({ deleted: 2, failed: [], uncertain: 0, verifiedAfterError: 1 }), {
+    text: "Done: 2 deleted (the first read back as gone; 1 read back as gone after an error).",
+    cls: "ok",
+  });
+  assert.deepEqual(deleteDoneLine({ deleted: 3, failed: [], uncertain: 0, verifiedAfterError: 1 }), {
+    text: "Done: 3 deleted (the first read back as gone; 1 read back as gone after an error, the rest on the server's OK).",
+    cls: "ok",
   });
 });
 

@@ -84,23 +84,27 @@ export function knownNote(text, fileName = "") {
     return {
       text: "Empty — Export will fetch every session (full export). Load claude-sessions-known.json for an incremental run.",
       cls: "advice",
+      known: {},
     };
   }
   try {
-    const n = Object.keys(parseKnown(text)).length;
+    const known = parseKnown(text);
+    const n = Object.keys(known).length;
     if (n === 0) {
       return {
         text: (fileName ? `Loaded 0 archived sessions from ${fileName}` : "0 archived sessions") + " — Export will fetch every session.",
         cls: "advice",
+        known,
       };
     }
     return {
       text: (fileName ? `Loaded ${plural(n, "archived session")} from ${fileName}` : plural(n, "archived session")) + " — Export will skip unchanged ones.",
       cls: "ok",
+      known,
     };
   } catch (err) {
     const msg = (err && err.message) || String(err);
-    return { text: fileName ? `${fileName}: ${msg}` : msg, cls: "warn" };
+    return { text: fileName ? `${fileName}: ${msg}` : msg, cls: "warn", known: null };
   }
 }
 

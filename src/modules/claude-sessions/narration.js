@@ -139,9 +139,10 @@ export function lateNote({ marker, ok, name, size, stopped, doneLine, savedMB, r
 }
 
 // The rename and delete runs' Done lines (an unstopped run; a stopped one prints its own
-// error). A result that may still have taken (no answer, or accepted but unverified) is
-// counted apart from the refusals: calling it "failed" would tell her it didn't happen.
-// A zero count gets no clause, and each line carries one parenthetical at most.
+// error). A result that may still have taken (no answer, accepted but unverified, or
+// 5xx/408 whose read-back failed) is counted apart from confirmed failures: calling it
+// "failed" would tell her it didn't happen. A zero count gets no clause, and each line
+// carries one parenthetical at most.
 export function renameDoneLine({ ok, failed, uncertain = 0 }, total) {
   if (!failed.length) return { text: `Done: ${ok}/${total} renamed, every one read back.`, cls: "ok" };
   const refused = failed.length - uncertain;
@@ -154,12 +155,17 @@ export function renameDoneLine({ ok, failed, uncertain = 0 }, total) {
   return { text: `Done: ${ok}/${total} renamed and read back; ${clauses.join(", ")} (${note}).`, cls: "warn" };
 }
 
-export function deleteDoneLine({ deleted, failed, unanswered = 0 }) {
-  const refused = failed.length - unanswered;
+export function deleteDoneLine({ deleted, failed, uncertain = 0, verifiedAfterError = 0 }) {
+  const refused = failed.length - uncertain;
+  const restNote = verifiedAfterError
+    ? (1 + verifiedAfterError >= deleted
+      ? `${verifiedAfterError} read back as gone after an error`
+      : `${verifiedAfterError} read back as gone after an error, the rest on the server's OK`)
+    : "the rest on the server's OK";
   return {
-    text: `Done: ${deleted} deleted (the first read back as gone; the rest on the server's OK)`
+    text: `Done: ${deleted} deleted (the first read back as gone; ${restNote})`
       + (refused ? `, ${refused} failed` : "")
-      + (unanswered ? `, ${unanswered} got no answer (may have been deleted — check the session list)` : "")
+      + (uncertain ? `, ${uncertain} may have been deleted (no answer, or unverified error — check the session list)` : "")
       + ".",
     cls: failed.length ? "warn" : "ok",
   };
