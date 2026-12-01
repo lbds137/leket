@@ -9,10 +9,12 @@ import { plural } from "../../lib/plural.js";
 // can't be edited: the rename run reads every target's current title first and stops
 // on one it can't read as a string (currentTitles), so its edit would stop the whole run.
 // The order compares parsed times, not strings: a time with an offset ("+05:00") sorts
-// wrong as text. A missing or unreadable time sorts last; ties keep the listing's order.
+// wrong as text. last_event_at is expected to be an ISO-8601 string from the API; a
+// non-string (such as a numeric epoch, whose unit is ambiguous) or unreadable value
+// sorts last rather than being coerced by Date.parse; ties keep the listing's order.
 export function listRows(sessions) {
   const when = (s) => {
-    const t = Date.parse(s.last_event_at ?? "");
+    const t = typeof s.last_event_at === "string" ? Date.parse(s.last_event_at) : NaN;
     return Number.isNaN(t) ? -Infinity : t;
   };
   return [...sessions.values()]

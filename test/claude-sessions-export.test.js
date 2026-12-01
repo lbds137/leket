@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 // a red line under every test, like claude-chat.test.js: an un-injected fetch is a bug
 globalThis.fetch = async () => { throw new Error("no network in tests: inject a fetch stand-in"); };
 
-const { runKey, parseKnown, parseResume, exportSessions }
+const { runKey, parseKnown, knownNote, parseResume, exportSessions }
   = await import("../src/modules/claude-sessions/export.js");
 
 // stand-in fetch keyed by full URL, remembering every call — the per-file copy of the
@@ -126,6 +126,65 @@ test("parseKnown refuses junk with a message naming the two accepted shapes", ()
   for (const junk of ["[]", "5", '"5"', "null", "window.FOO = 1", "not json"]) {
     assert.throws(() => parseKnown(junk), /CLAUDE_EXPORT_KNOWN/, junk);
   }
+});
+
+test("parseKnown normalizes session_ prefixes and refuses wrong JSON files (done.json, titles-as-of.json)", () => {
+  assert.deepEqual(
+    parseKnown(JSON.stringify({ session_abc: "2026-01-01T00:00:00Z", def: "2026-02-02T12:30:00Z" })),
+    { abc: "2026-01-01T00:00:00Z", def: "2026-02-02T12:30:00Z" },
+  );
+  // both bare and prefixed for the same id in either order: keep the newer timestamp
+  assert.deepEqual(
+    parseKnown(JSON.stringify({ abc: "2026-01-01T00:00:00Z", session_abc: "2026-03-01T00:00:00+00:00" })),
+    { abc: "2026-03-01T00:00:00+00:00" },
+  );
+  assert.deepEqual(
+    parseKnown(JSON.stringify({ session_abc: "2026-03-01T00:00:00.500Z", abc: "2026-01-01T00:00:00Z" })),
+    { abc: "2026-03-01T00:00:00.500Z" },
+  );
+  // special key "__proto__" stays an own property, never mutating Object.prototype
+  const protoKnown = parseKnown('{"__proto__":"2026-01-01T00:00:00Z"}');
+  assert.equal(Object.hasOwn(protoKnown, "__proto__"), true);
+  assert.equal(protoKnown["__proto__"], "2026-01-01T00:00:00Z");
+  // empty {} is valid (brand-new archive)
+  assert.deepEqual(parseKnown("{}"), {});
+  // wrong JSON files, timezone-less dates, and impossible calendar dates must refuse up front
+  for (const wrong of [
+    JSON.stringify({ parts: 5, sessions: 763, events: 10000, failed: 0 }),
+    JSON.stringify({ as_of: "2026-12-01T00:00:00Z", ids: ["a", "b"] }),
+    JSON.stringify({ abc: "not-a-date" }),
+    JSON.stringify({ abc: "5" }),
+    JSON.stringify({ abc: "2026-01-01" }),
+    JSON.stringify({ abc: "2026-01-01T12:00:00" }),
+    JSON.stringify({ abc: "2026-02-30T00:00:00Z" }),
+    JSON.stringify({ abc: 1700000000000 }),
+    JSON.stringify({ "": "2026-01-01T00:00:00Z" }),
+    JSON.stringify({ session_: "2026-01-01T00:00:00Z" }),
+  ]) {
+    assert.throws(() => parseKnown(wrong), /claude-sessions-known\.json|CLAUDE_EXPORT_KNOWN/, wrong);
+  }
+});
+
+test("knownNote summarizes empty, loaded-file, pasted, zero-entry and invalid states", () => {
+  const empty = knownNote("");
+  assert.equal(empty.cls, "advice");
+  assert.match(empty.text, /Empty — Export will fetch every session/);
+
+  const zero = knownNote("{}", "claude-sessions-known.json");
+  assert.equal(zero.cls, "advice");
+  assert.match(zero.text, /^Loaded 0 archived sessions from claude-sessions-known\.json/);
+
+  const loaded = knownNote(JSON.stringify({ a: "2026-01-01T00:00:00Z", b: "2026-01-02T00:00:00Z" }), "claude-sessions-known.json");
+  assert.equal(loaded.cls, "ok");
+  assert.equal(loaded.text, "Loaded 2 archived sessions from claude-sessions-known.json — Export will skip unchanged ones.");
+
+  const pasted = knownNote(JSON.stringify({ a: "2026-01-01T00:00:00Z" }));
+  assert.equal(pasted.cls, "ok");
+  assert.equal(pasted.text, "1 archived session — Export will skip unchanged ones.");
+
+  const bad = knownNote('{"parts": 5}', "done.json");
+  assert.equal(bad.cls, "warn");
+  assert.match(bad.text, /^done\.json: .*ISO timestamp/);
 });
 
 // --- parseResume

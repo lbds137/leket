@@ -399,6 +399,13 @@ test("an empty prefix matches EVERY session — so the refusal must happen at ca
   assert.equal(findHits(sessions, "").length, 2);
 });
 
+// Strip // and /* */ comments while leaving string and template literals (which may
+// contain "https://…" or "//") intact, so source-scan tests never truncate at a URL.
+const stripComments = (src) => src.replace(
+  /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,
+  (m) => (m[0] === "/" ? "" : m),
+);
+
 test("page.js captures the prefix, confirm count and storedDryRun before the first await in delete-run", () => {
   const src = readFileSync(new URL("../src/modules/claude-sessions/page.js", import.meta.url), "utf8");
   // the handler itself, not the dry run's busy([…, $("delete-run")]) argument
@@ -406,8 +413,8 @@ test("page.js captures the prefix, confirm count and storedDryRun before the fir
   assert.notEqual(from, -1, "found the delete-run handler");
   const to = src.indexOf("}));", from);
   assert.notEqual(to, -1, "found the end of the delete-run handler");
-  // line comments dropped: the handler's own comment talks about "await"
-  const slice = src.slice(from, to).replace(/\/\/.*$/gm, "");
+  // comments dropped without eating // inside strings: the handler's own comment talks about "await"
+  const slice = stripComments(src.slice(from, to));
   const firstAwait = slice.search(/\bawait\b/);
   assert.notEqual(firstAwait, -1, "the handler awaits");
   for (const expr of ['checkPrefix($("prefix").value)', '$("delete-confirm").value', "storedDryRun"]) {
@@ -768,8 +775,8 @@ test("matchNote: a prefix box edited since the dry run is named; the list stays 
 });
 
 test("page.js: only setDryRun writes storedDryRun, and the Delete list draws with textContent", () => {
-  const src = readFileSync(new URL("../src/modules/claude-sessions/page.js", import.meta.url), "utf8")
-    .replace(/\/\/.*$/gm, "");
+  assert.equal(stripComments('const u = "https://claude.ai"; // storedDryRun = 1'), 'const u = "https://claude.ai"; ');
+  const src = stripComments(readFileSync(new URL("../src/modules/claude-sessions/page.js", import.meta.url), "utf8"));
   const writes = src.match(/storedDryRun\s*=(?!=)/g) || [];
   // the declaration and setDryRun's assignment: nothing else rebinds the delete set
   assert.equal(writes.length, 2, `storedDryRun is assigned in two places only (${writes.length})`);
