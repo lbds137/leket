@@ -78,7 +78,10 @@ const exportPanel = panel("export-status", "export-bar", "export-failures");
 const resumeEl = $("export-resume");
 // TASK-76: beside the line, a button that puts it in the resume box and runs again, so a
 // stopped run resumes without a copy and paste. It shows exactly while the line does.
+// "This run" includes its incremental box: the text the stopped run read goes back into
+// #known too, so an edit made after the stop doesn't change what the resume exports.
 const resumeRun = $("export-resume-run");
+let runKnownText = ""; // the #known text the latest run read, at its click
 const showResume = (line) => {
   resumeEl.textContent = line;
   resumeEl.hidden = !line;
@@ -86,6 +89,7 @@ const showResume = (line) => {
 };
 resumeRun.addEventListener("click", () => {
   if (resumeEl.hidden || !resumeEl.textContent) return;
+  $("known").value = runKnownText;
   $("resume").value = resumeEl.textContent;
   $("export-run").click();
 });
@@ -115,7 +119,8 @@ $("export-run").addEventListener("click", () => busy([$("export-run"), resumeRun
     // every input is read once, before any await: the boxes stay editable while a run
     // is in flight, and a mid-run edit must not re-target what this run exports. A
     // parser error says what to paste and fetches nothing.
-    const known = parseKnown($("known").value);
+    runKnownText = $("known").value;
+    const known = parseKnown(runKnownText);
     const { skip, partStart } = parseResume($("resume").value);
     const run = runKey(); // the run's key, taken at click time: it names every part file
     exportPanel.say("Listing every session (active, paused, archived)…");

@@ -1021,7 +1021,8 @@ async function scenarios(cdp, downloads) {
     // page closes with the scenario, and that is what keeps them out of later ones
     const levers = await evalIn(sp, `(() => {
       const st = window.setTimeout;
-      window.setTimeout = (f, ms, ...a) => st(f, ms === ${NO_WORD_MS} ? 0 : ms, ...a);
+      window.smokeNoWord = true; // the resume below turns it off, so its rerun can finish
+      window.setTimeout = (f, ms, ...a) => st(f, ms === ${NO_WORD_MS} && window.smokeNoWord ? 0 : ms, ...a);
       const dl = chrome.downloads.download.bind(chrome.downloads);
       const held = new Promise((r) => { window.smokeRelease = r; });
       const hold = (req) => { const p = dl(req); return held.then(() => p); };
@@ -1059,14 +1060,31 @@ async function scenarios(cdp, downloads) {
       check(Object.keys(titles._titles || {}).length === 2, "sessions: the part opens with both sessions' titles");
       check(events.length === 1 && events[0]._session === NEW_SESSION, `sessions: the part holds the new session's one event (${events.length})`);
     }
-    // TASK-76: Resume this run shows beside the rebuilt line, puts it in the box and runs again
+    // TASK-76: Resume this run shows beside the rebuilt line, puts it in the box and runs
+    // again with the stopped run's own incremental box: emptied here after the stop, which
+    // would make the rerun fetch the known session if the button didn't put the text back
     const rebuilt = await evalIn(sp, resume);
+    const knownText = await evalIn(sp, `document.getElementById("known").value`);
     check(await evalIn(sp, `!document.getElementById("export-resume-run").hidden`), "sessions: Resume this run shows beside the resume line");
-    await evalIn(sp, `document.getElementById("export-resume-run").click(), true`);
+    await evalIn(sp, `window.smokeNoWord = false, document.getElementById("known").value = "", document.getElementById("export-resume-run").click(), true`);
     check(await evalIn(sp, `document.getElementById("resume").value`) === rebuilt, "sessions: Resume this run puts the line in the resume box");
-    const rerun = await waitFor(() => evalIn(sp, status).then((s) => !s.t.startsWith(silent.t) && s), "the resumed run to take the status line", 15000)
+    check(await evalIn(sp, `document.getElementById("known").value`) === knownText, "sessions: Resume this run puts the stopped run's incremental box back");
+    // the rerun is waited out to its end line, so its done marker lands inside this
+    // scenario, and what it did is checked. Both listed sessions are skipped (the new one
+    // by the resume line, the known one by the restored box: emptied, it would be fetched
+    // and fail, its events URL unserved), so the rerun fetches nothing. It still writes
+    // its titles-only part (export.js: an all-skipped run does) numbered after the
+    // stopped run's part03, then its done marker (the Done count is the chain's: parts 1-4)
+    const rerun = await waitFor(() => evalIn(sp, status).then((s) => s.t.startsWith("Done:") && s), "the resumed run to finish", 15000)
       .catch(soft((e) => ({ t: e.message })));
-    check(!rerun.t.startsWith(silent.t), `sessions: Resume this run starts a new run (it said: ${rerun.t})`);
+    check(/^Done: 2 sessions, 0 events, 4 part files, /.test(rerun.t), `sessions: the resumed run skips what the stopped run saved (it said: ${rerun.t})`);
+    check(await evalIn(sp, `document.getElementById("export-failures").children.length`) === 0, "sessions: the resumed run fetched nothing that failed");
+    const after = await waitFor(() => { const f = landed().filter((n) => n.startsWith("claude-sessions-")); return f.length === 3 && f; }, "the resumed run's part and done marker to land", 15000)
+      .catch(soft(() => landed().filter((n) => n.startsWith("claude-sessions-"))));
+    const part04 = after.find((n) => /-part04\.jsonl$/.test(n));
+    check(after.length === 3 && part04 && after.some((n) => /-done\.json$/.test(n)),
+      `sessions: the resumed run numbers its part after the stopped run's and writes its done marker (found: ${after.join(", ")})`);
+    if (part04) check(readFileSync(join(downloads, part04), "utf8").trim().split("\n").length === 1, "sessions: the resumed run's part holds only the titles line");
   });
 
   // ---- claude sessions writes (TASK-71): popup -> the module's page, whose rename and
