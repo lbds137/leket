@@ -136,6 +136,11 @@ const listing = (data) => JSON.stringify({ data, next_cursor: null });
 const RENAME_SESSION = "cse_smokerename";
 const DOOMED_SESSION = "cse_smokedoomed";
 const writes = { title: "an old title", gone: false, listDoomed: false, origins: [] };
+// TASK-76's Delete list: a pair sharing a prefix, listed only from the point the scenario
+// turns it on, so the checks before it keep their counts. The second title carries
+// markup, which the list must show as text
+const PAIR = [["cse_smokepairone", "a pair · one"], ["cse_smokepairtwo", "a pair · <b>two</b>"]];
+const pair = { listed: false, gone: new Set() };
 const sessionUrl = (id) => `${SESSIONS_API}/${id.replace(/^cse_/, "session_")}`;
 const originOf = (request) => Object.entries(request.headers || {}).find(([k]) => k.toLowerCase() === "origin")?.[1] ?? null;
 const jsonOut = (status, body) => ({ type: "application/json", status, body: JSON.stringify(body) });
@@ -423,7 +428,11 @@ const WEB = new Map([
       // the session to rename is listed too while the writes run, for the Rename list
       { id: RENAME_SESSION, title: writes.title, last_event_at: "2021-01-04T00:00:00Z" },
       ...(writes.gone ? [] : [{ id: DOOMED_SESSION, title: "a doomed session", last_event_at: "2021-01-05T00:00:00Z" }]),
+      ...(pair.listed ? PAIR.filter(([id]) => !pair.gone.has(id)).map(([id, title], i) => ({ id, title, last_event_at: `2021-01-0${6 + i}T00:00:00Z` })) : []),
     ] : []) })],
+  ...PAIR.map(([id, title]) => [sessionUrl(id), (request) => (request.method === "DELETE"
+    ? write(request, () => { pair.gone.add(id); })
+    : jsonOut(pair.gone.has(id) ? 404 : 200, pair.gone.has(id) ? {} : { response_shape: { title } }))]),
   [sessionUrl(RENAME_SESSION), (request) => (request.method === "PUT"
     ? write(request, () => { writes.title = JSON.parse(request.postData).title; })
     : jsonOut(200, { response_shape: { title: writes.title } }))],
@@ -1154,7 +1163,7 @@ async function scenarios(cdp, downloads) {
           && q("rename-load").disabled && q("rename-run").disabled && q("rename-list-run").disabled); })
         .observe(document.getElementById("rename-rows"), { childList: true });
       document.getElementById("rename-list-run").click(); return true; })()`);
-    const listRenamed =await waitFor(() => evalIn(sp, line("rename-status")), "the list rename's end line", 15000).catch(soft((e) => ({ t: e.message })));
+    const listRenamed = await waitFor(() => evalIn(sp, line("rename-status")), "the list rename's end line", 15000).catch(soft((e) => ({ t: e.message })));
     check(listRenamed.t === "Done: 1/1 renamed, every one read back." && writes.title === "a listed title" && writes.origins.at(-1) === "PUT https://claude.ai",
       `sessions-writes: Rename edited sends the hidden row's edit from the claude.ai tab (it said: ${listRenamed.t}; title now: ${writes.title})`);
     const relisted = await waitFor(() => evalIn(sp, `(() => { const n = document.getElementById("rename-list-note").textContent;
@@ -1164,6 +1173,43 @@ async function scenarios(cdp, downloads) {
     check(/^\[true(,true)*\]$/.test(redraws), `sessions-writes: the redraw inside the run wakes no input or button (${redraws})`);
     check(await evalIn(sp, `[...document.querySelectorAll("#rename-rows input")].every((i) => !i.disabled) && !document.getElementById("rename-load").disabled`),
       "sessions-writes: the run's end wakes the inputs and Load sessions");
+
+    // TASK-76: the Delete list. The dry run lists the pair; a search showing one of them
+    // leaves the delete set at two, so typing the shown count refuses and sends nothing,
+    // and typing the full count deletes both, from the claude.ai tab
+    pair.listed = true;
+    const clearDelete = `(() => { const p = document.getElementById("delete-status"); p.textContent = ""; p.className = ""; return true; })()`;
+    const matchText = `(() => { const p = document.getElementById("delete-list-note"); return p.hidden ? "" : p.textContent; })()`;
+    await evalIn(sp, clearDelete);
+    await evalIn(sp, `document.getElementById("prefix").value = "a pair"; document.getElementById("dry-run").click(), true`);
+    const pairNote = await waitFor(() => evalIn(sp, `(() => { const t = ${matchText}; return t.includes('titled with "a pair"') && t; })()
+      || (document.getElementById("delete-status").className === "warn" && document.getElementById("delete-status").textContent)`),
+    "the Delete list to load", 15000).catch(soft((e) => e.message));
+    check(pairNote === '5 sessions listed; 2 titled with "a pair", and Delete deletes all 2, whether the search shows them or not. 2 shown.',
+      `sessions-writes: the dry run lists the pair and says Delete takes both (${pairNote})`);
+    const rows = await evalIn(sp, `JSON.stringify([...document.querySelectorAll("#delete-rows li")].map((li) => li.textContent))
+      + "|" + document.querySelectorAll("#delete-rows b").length`);
+    check(rows === JSON.stringify([`a pair · <b>two</b> (${PAIR[1][0]})`, `a pair · one (${PAIR[0][0]})`]) + "|0",
+      `sessions-writes: the list draws both matches, newest first, markup as text (${rows})`);
+    const searched = await evalIn(sp, `(() => { const s = document.getElementById("delete-search"); s.value = "one"; s.dispatchEvent(new Event("input"));
+      return document.querySelectorAll("#delete-rows li").length + "|" + ${matchText}; })()`);
+    check(searched === '1|5 sessions listed; 2 titled with "a pair", and Delete deletes all 2, whether the search shows them or not. 1 shown.',
+      `sessions-writes: the search narrows what's shown, not the delete set (${searched})`);
+    const sentBefore = writes.origins.length;
+    await evalIn(sp, clearDelete);
+    await evalIn(sp, `document.getElementById("delete-confirm").value = "1"; document.getElementById("delete-run").click(), true`);
+    const shownCount = await waitFor(() => evalIn(sp, line("delete-status")), "the shown count's refusal", 15000).catch(soft((e) => ({ t: e.message })));
+    check(shownCount.t.startsWith('The confirm count reads "1" but 2 sessions match now: nothing deleted.') && pair.gone.size === 0 && writes.origins.length === sentBefore,
+      `sessions-writes: typing the shown count deletes nothing (it said: ${shownCount.t})`);
+    await evalIn(sp, clearDelete);
+    await evalIn(sp, `document.getElementById("delete-confirm").value = "2"; document.getElementById("delete-run").click(), true`);
+    const pairDeleted = await waitFor(() => evalIn(sp, line("delete-status")), "the pair's delete", 15000).catch(soft((e) => ({ t: e.message })));
+    check(pairDeleted.t === "Done: 2 deleted (the first read back as gone; the rest on the server's OK)." && pair.gone.size === 2
+      && JSON.stringify(writes.origins.slice(sentBefore)) === JSON.stringify(["DELETE https://claude.ai", "DELETE https://claude.ai"]),
+    `sessions-writes: the full count deletes both, the hidden one included, from the claude.ai tab (it said: ${pairDeleted.t})`);
+    const cleared = await evalIn(sp, `document.querySelectorAll("#delete-rows li").length + "|" + ${matchText} + "|" + document.getElementById("delete-search").disabled`);
+    check(cleared === "0|The delete ran, so its dry run's list is cleared: click Dry run to list what matches now.|true",
+      `sessions-writes: the delete clears the dry run's list (${cleared})`);
 
     // the bare page (no tab id): rename refuses before sending anything
     const before = writes.origins.length;
@@ -1182,7 +1228,13 @@ async function scenarios(cdp, downloads) {
     check(loadRefused.t.startsWith("Renames and deletes go out from a claude.ai tab")
       && await evalIn(bare, `document.getElementById("rename-list-note").hidden && document.getElementById("rename-rows").children.length === 0`),
     `sessions-writes: the bare page refuses Load sessions and lists nothing (it said: ${loadRefused.t})`);
-  }, async () => { writes.listDoomed = false; });
+    // and its Delete dry run refuses before listing: no list of sessions it can't delete
+    await evalIn(bare, `document.getElementById("prefix").value = "a"; document.getElementById("dry-run").click(), true`);
+    const dryRefused = await waitFor(() => evalIn(bare, line("delete-status")), "the bare page's dry run refusal", 15000).catch(soft((e) => ({ t: e.message })));
+    check(dryRefused.t.startsWith("Renames and deletes go out from a claude.ai tab")
+      && await evalIn(bare, `document.getElementById("delete-list-note").hidden && document.getElementById("delete-rows").children.length === 0`),
+    `sessions-writes: the bare page refuses the dry run and lists nothing (it said: ${dryRefused.t})`);
+  }, async () => { writes.listDoomed = false; pair.listed = false; });
 
   // ---- claude chat: popup -> the module's page, which parses a pasted whole file, then
   // runs a real list: org probe on the tab, list, download, two failed chats, the file ----

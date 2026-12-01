@@ -12,7 +12,7 @@ globalThis.fetch = async () => { throw new Error("no network in tests: inject a 
 
 const { parseRenames, sid, orderRenames, renameAll, currentTitles } = await import("../src/modules/claude-sessions/rename.js");
 const { listSessions } = await import("../src/modules/claude-sessions/listing.js");
-const { checkPrefix, findHits, deleteGuard, confirmHits, deleteAll } = await import("../src/modules/claude-sessions/delete.js");
+const { checkPrefix, findHits, deleteGuard, confirmHits, deleteAll, matchNote } = await import("../src/modules/claude-sessions/delete.js");
 
 // a stand-in fetch that routes on method + pathname, and remembers every call. A route
 // answers with { status?, json?, text? }; no status means 200 OK.
@@ -744,4 +744,36 @@ test("an empty hit list deletes nothing", async () => {
   // the same shape as a run that deleted: unanswered is there, not left to a default
   assert.deepEqual(done, { deleted: 0, failed: [], unanswered: 0, stopped: false });
   assert.equal(calls.length, 0);
+});
+
+test("matchNote says Delete takes every match, shown by the search or not, with the full count", () => {
+  const note = matchNote({ listed: 40, matches: 3, shown: 1, cap: 200, prefix: "Test · ", boxPrefix: "Test · " });
+  assert.equal(note, '40 sessions listed; 3 titled with "Test · ", and Delete deletes all 3, whether the search shows them or not. 1 shown.');
+  assert.equal(matchNote({ listed: 1, matches: 1, shown: 1, cap: 200, prefix: "a", boxPrefix: "a" }),
+    '1 session listed; 1 titled with "a", and Delete deletes it, whether the search shows it or not. 1 shown.');
+  assert.equal(matchNote({ listed: 5, matches: 0, shown: 0, cap: 200, prefix: "zz", boxPrefix: "zz" }),
+    '5 sessions listed; 0 titled with "zz": nothing to delete.');
+});
+
+test("matchNote: past the drawing cap the full count still stands; the cap is named", () => {
+  const note = matchNote({ listed: 900, matches: 450, shown: 450, cap: 200, prefix: "p", boxPrefix: "p" });
+  assert.match(note, /Delete deletes all 450,/);
+  assert.match(note, /450 shown \(the first 200 drawn: search to narrow\)\.$/);
+});
+
+test("matchNote: a prefix box edited since the dry run is named; the list stays the dry run's", () => {
+  const note = matchNote({ listed: 2, matches: 1, shown: 1, cap: 200, prefix: "old", boxPrefix: "older" });
+  assert.match(note, /titled with "old"/);
+  assert.match(note, /The prefix box now reads "older": this list is the dry run's — click Dry run to list that prefix\.$/);
+});
+
+test("page.js: only setDryRun writes storedDryRun, and the Delete list draws with textContent", () => {
+  const src = readFileSync(new URL("../src/modules/claude-sessions/page.js", import.meta.url), "utf8")
+    .replace(/\/\/.*$/gm, "");
+  const writes = src.match(/storedDryRun\s*=(?!=)/g) || [];
+  // the declaration and setDryRun's assignment: nothing else rebinds the delete set
+  assert.equal(writes.length, 2, `storedDryRun is assigned in two places only (${writes.length})`);
+  assert.match(src, /let storedDryRun = null;/);
+  assert.match(src, /const setDryRun = [^]*?storedDryRun = result &&/);
+  assert.doesNotMatch(src, /innerHTML|insertAdjacentHTML/, "the page never parses text as markup");
 });
