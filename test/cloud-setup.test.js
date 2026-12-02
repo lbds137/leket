@@ -49,26 +49,38 @@ test("root env file: no provision renders the comment-only file", () => {
   );
 });
 
-test("user env file: browser dir, PATH filter, optional node line", () => {
+test("user env file: browser dir, pinned chrome, PATH filter, optional node line", () => {
   assert.equal(
-    lib('leket_render_user_env "" /home/cloudtest/cloud/pw-browsers cloudtest'),
+    lib('leket_render_user_env "" /var/lib/leket-cloud-smoke/pw-browsers cloudtest /var/lib/leket-cloud-smoke/pw-browsers/chromium-1248/chrome-linux64/chrome'),
     "# written by .claude/cloud/setup.sh for cloudtest; source before running repo tools\n" +
-      "export PLAYWRIGHT_BROWSERS_PATH=/home/cloudtest/cloud/pw-browsers\n" +
+      "export PLAYWRIGHT_BROWSERS_PATH=/var/lib/leket-cloud-smoke/pw-browsers\n" +
+      "export LEKET_CHROME=/var/lib/leket-cloud-smoke/pw-browsers/chromium-1248/chrome-linux64/chrome\n" +
       '_p=; IFS=: read -ra _ds <<< "$PATH"; for _d in "${_ds[@]}"; do [ -n "$_d" ] && [ -x "$_d" ] && _p="${_p:+$_p:}$_d"; done; PATH=$_p; unset _p _d _ds\n',
   );
   assert.equal(
-    lib(`leket_render_user_env 'export PATH="/usr/local/lib/leket-cloud-node24/bin:$PATH"' /home/cloudtest/cloud/pw-browsers cloudtest`)
+    lib(`leket_render_user_env 'export PATH="/usr/local/lib/leket-cloud-node24/bin:$PATH"' /var/lib/leket-cloud-smoke/pw-browsers cloudtest /var/lib/leket-cloud-smoke/pw-browsers/chromium-1248/chrome-linux64/chrome`)
       .split("\n")[1],
     'export PATH="/usr/local/lib/leket-cloud-node24/bin:$PATH"',
   );
 });
 
-test("no .gitattributes (the smoke snapshot's exact-tracked-files claim rides on it)", () => {
+test("launcher render: the exact command the smoke runs through", () => {
+  assert.equal(
+    lib('leket_render_launcher cloudtest /var/lib/leket-cloud-smoke/repo /var/lib/leket-cloud-smoke/env.user'),
+    "# written by .claude/cloud/setup.sh; the run's smoke step goes through this launcher\n" +
+      "runuser -u cloudtest -- bash -c cd\\ /var/lib/leket-cloud-smoke/repo\\ \\&\\&\\ .\\ /var/lib/leket-cloud-smoke/env.user\\ \\&\\&\\ node\\ test/smoke/smoke.mjs\n",
+  );
+});
+
+test("no .gitattributes anywhere tracked (the smoke snapshot's exact-tracked-files claim rides on it)", () => {
   // setup.sh snapshots HEAD with `git archive`, which honors export-ignore and
   // export-subst — either would silently break suite.md's "the snapshot carries
-  // exactly HEAD's tracked files". This repo deliberately keeps no .gitattributes;
-  // adding one means revisiting that claim (and this tripwire) first.
-  assert.throws(
-    () => execFileSync("git", ["cat-file", "-e", "HEAD:.gitattributes"], { cwd: join(SETUP, "..", "..") }),
-  );
+  // exactly HEAD's tracked files" (a nested .gitattributes counts too). This repo
+  // deliberately keeps none; adding one means revisiting that claim (and this
+  // tripwire) first. The rev-parse first: outside a git repo the throws-assertions
+  // below would pass without checking anything.
+  const repo = join(SETUP, "..", "..");
+  execFileSync("git", ["-C", repo, "rev-parse", "HEAD"]);
+  assert.throws(() => execFileSync("git", ["-C", repo, "cat-file", "-e", "HEAD:.gitattributes"]));
+  assert.equal(execFileSync("git", ["-C", repo, "ls-files", "*.gitattributes"], { encoding: "utf8" }), "");
 });

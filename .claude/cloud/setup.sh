@@ -7,13 +7,15 @@
 # 12-02 browser tier (Lila 12-02: the Deck runs no local suites or gate runs — the smoke
 # gates on the VM now, beside the unit suite). The smoke needs no playwright API (it
 # spawns Chromium itself over CDP) and no node_modules, so the tier adds no npm installs:
-# a test user (CLOUD_TEST_USER, default cloudtest) gets a copy of this exact tree, the
-# system libraries come from the locked playwright release's own dep installer, and the
-# Chromium binary is pinned to the build ci.yml validates — playwright@1.64.1's revision
-# 1248, Chrome for Testing 156.0.8078.4 — fetched from Google's CF bucket because the VM
-# proxy blocks Playwright's CDN (machloket-client DP TASK-406), unpacked into the user's
-# own browser dir in the layout smoke's auto-discovery reads (chromium-<rev>/chrome-linux64),
-# and launch-checked as that user (Chromium refuses a root sandbox; smoke.mjs passes no
+# a git-archive snapshot of this exact tree is materialized into the root-owned
+# /var/lib/leket-cloud-smoke and handed to a test user (CLOUD_TEST_USER, default
+# cloudtest); the system libraries come from the locked playwright release's own dep
+# installer; and the Chromium binary is pinned to the build ci.yml validates —
+# playwright@1.64.1's revision 1248, Chrome for Testing 156.0.8078.4 — fetched from
+# Google's CF bucket because the VM proxy blocks Playwright's CDN (machloket-client DP
+# TASK-406), unpacked into a root-owned browser dir (chromium-<rev>/chrome-linux64; the
+# user execs it but cannot rewrite it), and launch-checked as that user (Chromium
+# refuses a root sandbox; smoke.mjs passes no
 # --no-sandbox). The unit suite still runs as root; only the smoke tier is unprivileged.
 # The zip and
 # build tests shell out to python3, the guarded-fetch test to openssl (slim images carry
@@ -40,7 +42,7 @@
 # node 24 provision failed);
 # 2 = refused (the local host's hostname). Every failure inside exit 0 prints a line the
 # report must carry: MISSING / STILL MISSING, install FAILED,
-# npm ci FAILED, oracle warmup FAILED.
+# npm ci FAILED, oracle warmup FAILED, test user FAILED.
 set -u
 
 # --- test seam (TASK-218 round 2 low): the pure helpers, defined before anything runs ---
@@ -64,17 +66,22 @@ leket_render_root_env() {   # $1 = nodepathline ("" when the system node is the 
   # with the fleet's suites. The browser-side exports live in the test user's own file.
   [ -z "$1" ] || printf '%s\n' "$1"
 }
-leket_render_user_env() {   # $1 = nodepathline, $2 = browser dir, $3 = test user
+leket_render_user_env() {   # $1 = nodepathline, $2 = browser dir, $3 = test user, $4 = pinned chrome binary
   printf '%s\n' "# written by .claude/cloud/setup.sh for $3; source before running repo tools"
   [ -z "$1" ] || printf '%s\n' "$1"
-  # Playwright-style browser lookup resolves here: the install below put the pinned
-  # Chromium in this user's own dir; without the export smoke's discovery would default
-  # to the root-owned ~/.cache/ms-playwright it cannot read.
   printf 'export PLAYWRIGHT_BROWSERS_PATH=%q\n' "$2"
+  # smoke.mjs honors LEKET_CHROME before any auto-discovery, so this names the exact
+  # binary the launch check validated — a stray higher-revision chromium-* dir sharing
+  # the browser dir could otherwise win discovery (it sorts by highest revision first).
+  [ -z "$4" ] || printf 'export LEKET_CHROME=%q\n' "$4"
   # runuser keeps root's PATH; an entry this user can't search (under /root) turns a
   # missing command's ENOENT into EACCES (machloket-client r4). Keep only the entries
   # it can search.
   printf '%s\n' '_p=; IFS=: read -ra _ds <<< "$PATH"; for _d in "${_ds[@]}"; do [ -n "$_d" ] && [ -x "$_d" ] && _p="${_p:+$_p:}$_d"; done; PATH=$_p; unset _p _d _ds'
+}
+leket_render_launcher() {   # $1 = test user, $2 = snapshot repo dir, $3 = user env file
+  printf '%s\n' "# written by .claude/cloud/setup.sh; the run's smoke step goes through this launcher"
+  printf 'runuser -u %q -- bash -c %q\n' "$1" "cd $(printf %q "$2") && . $(printf %q "$3") && node test/smoke/smoke.mjs"
 }
 if [ -n "${LEKET_CLOUD_SETUP_LIB:-}" ]; then return 0 2>/dev/null || exit 0; fi
 
@@ -88,7 +95,7 @@ uname -n; nproc
 . /etc/os-release 2>/dev/null && echo "${PRETTY_NAME:-unknown os}"
 echo "node: $(command -v node >/dev/null && node --version 2>&1 || echo MISSING)"
 echo "npm: $(command -v npm >/dev/null && npm --version 2>&1 || echo MISSING)"
-for t in git python3 openssl pgrep free; do
+for t in git python3 openssl pgrep free unzip curl; do
   printf '%s: %s\n' "$t" "$(command -v "$t" || echo MISSING)"
 done
 nv=$(command -v node >/dev/null && node --version 2>/dev/null) || nv=
@@ -199,7 +206,7 @@ fi
 # The checks above ran before the installs, so a MISSING line can be resolved a few lines
 # later; this re-check states the outcome, and step 2 of step0.md treats "STILL MISSING"
 # as the line that must not be ignored.
-for t in python3 openssl pgrep free; do
+for t in python3 openssl pgrep free unzip curl; do
   command -v "$t" >/dev/null || echo "$t: STILL MISSING after installs"
 done
 
@@ -208,9 +215,9 @@ leket_render_root_env "$nodepathline" > "$tmp" && mv -f "$tmp" "$envf" || { rm -
 echo "user $(id -un) (uid $(id -u))"
 echo "== env file $envf"; cat "$envf"
 
-# npm ci in place: the VM checkout is root-owned and the suite runs as root, so no copy
-# to a test user is needed (machloket-client copies only for its unprivileged browser
-# tier). The repo keeps no runtime deps and no test imports node_modules, so a FAILED
+# npm ci in place: the VM checkout is root-owned and the suite runs as root (the smoke's
+# unprivileged tree below is cut with git archive, not npm ci, so no copy is needed).
+# The repo keeps no runtime deps and no test imports node_modules, so a FAILED
 # line still leaves exit 0 — the suite would pass, and the FAILED line in the report is
 # what marks the run. timeout 300: a registry hang must not eat the Bash call's cap
 # before the FAILED tail lands in cloud-setup.out.
@@ -237,7 +244,7 @@ fi
 # exits 0 — the unit suite runs as root regardless; the run's smoke step is what fails).
 # The tier publishes its launcher ($tbase/leket-smoke.sh) ONLY when the browser is fully
 # validated; a missing launcher is the run's signal that the tier failed (suite.md).
-[ "$(id -u)" = 0 ] || exit 0
+if [ "$(id -u)" != 0 ]; then echo "test user FAILED: setup is not root (uid $(id -u)); the browser tier did not run (the run's smoke step will fail)"; exit 0; fi
 echo "== test user (browser tier)"
 tbase=/var/lib/leket-cloud-smoke
 launcher=$tbase/leket-smoke.sh
@@ -356,13 +363,22 @@ fi
 # setup-written file.
 if [ -n "$cft_ok" ]; then
   uenv="$envf.user"
-  tmpu=$(mktemp) || user_fail "temp file for the user env"
-  leket_render_user_env "$nodepathline" "$bdir" "$tuser" > "$tmpu" \
-    && mv -f "$tmpu" "$uenv" && chmod 644 "$uenv" || { rm -f "$tmpu"; user_fail "write $uenv"; }
+  tmpu=$(mktemp) && chmod 644 "$tmpu" || user_fail "temp file for the user env"
+  leket_render_user_env "$nodepathline" "$bdir" "$tuser" "$dest/$exe" > "$tmpu" \
+    || { rm -f "$tmpu"; user_fail "render $uenv"; }
+  # The smoke user must find and run node through THIS env before anything publishes:
+  # the PATH filter can drop entries the user cannot search (root-only PATH entries),
+  # and a missing node would otherwise surface only as a bare "node: command not
+  # found" deep inside the smoke run.
+  nout=
+  if ! nout=$(runuser -u "$tuser" -- bash -c '. "$1" >/dev/null 2>&1 || exit 9; node --version' _ "$tmpu" 2>&1) || [ -z "$nout" ]; then
+    rm -f "$tmpu"; user_fail "node not runnable as $tuser through the user env: ${nout:-<none>}"
+  fi
+  echo "node ok as $tuser: $nout"
+  mv -f "$tmpu" "$uenv" || user_fail "write $uenv"
   tmpl=$(mktemp "$tbase/.launcher.XXXXXX") || user_fail "staging file for the launcher"
-  { printf '%s\n' "# written by .claude/cloud/setup.sh; the run's smoke step goes through this launcher"
-    printf 'runuser -u %q -- bash -c %q\n' "$tuser" "cd $(printf %q "$trepo") && . $(printf %q "$uenv") && node test/smoke/smoke.mjs"
-  } > "$tmpl" && chmod 755 "$tmpl" && mv -f "$tmpl" "$launcher" || { rm -f "$tmpl"; user_fail "write $launcher"; }
+  leket_render_launcher "$tuser" "$trepo" "$uenv" > "$tmpl" && chmod 755 "$tmpl" \
+    && mv -f "$tmpl" "$launcher" || { rm -f "$tmpl"; user_fail "write $launcher"; }
   echo "smoke as $tuser: bash $launcher"
 else
   rm -f "$launcher" "$envf.user"
