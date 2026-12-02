@@ -288,16 +288,22 @@ const nonPanelClicks = [];
 const fiberReads = {};
 // message id -> how many descendant walks read the row's text subtree
 const textWalks = {};
+const statusAnnouncements = [];
 const makeEl = (tag, props = {}) => {
   const node = {
     tag: String(tag).toLowerCase(),
     tagName: String(tag).toUpperCase(),
     style: {},
     dataset: {},
+    attrs: {},
     children: [],
     parentElement: null,
-    textContent: "",
-    ...props,
+    _text: "",
+    get textContent() { return this._text; },
+    set textContent(v) {
+      this._text = String(v);
+      if (this.id === "leket-messenger-status-live" && this._text !== "") statusAnnouncements.push(this._text);
+    },
     appendChild(child) {
       child.parentElement = this;
       this.children.push(child);
@@ -315,10 +321,12 @@ const makeEl = (tag, props = {}) => {
       if (attr === "data-scope") return this.dataset.scope || null;
       if (attr === "href") return this.href || null;
       if (attr === "role") return this.role || null;
-      return null;
+      return Object.prototype.hasOwnProperty.call(this.attrs, attr) ? this.attrs[attr] : null;
     },
     setAttribute(attr, value) {
-      if (attr === "role") this.role = String(value);
+      const s = String(value);
+      this.attrs[attr] = s;
+      if (attr === "role") this.role = s;
     },
     // element listeners are never fired in the fake
     addEventListener() {},
@@ -343,6 +351,10 @@ const makeEl = (tag, props = {}) => {
       if (typeof this.onclick === "function") return this.onclick();
     },
   };
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "textContent") node._text = String(v);
+    else node[k] = v;
+  }
   return node;
 };
 
@@ -1364,9 +1376,20 @@ const panel = document.getElementById("leket-messenger-panel");
 const panelCount = bodyEl.querySelectorAll("*").filter((el) => el.id === "leket-messenger-panel").length;
 const getButtons = () => (panel ? panel.children.filter((c) => c.tag === "button") : []);
 const findButton = (label) => getButtons().find((b) => b.textContent === label) || null;
-// the panel's visible lines; the Close ask's screen-reader region (role status) is apart
+// the panel's visible lines; the screen-reader regions (role status) are apart
 const getPanelDivs = () => (panel ? panel.children.filter((c) => c.tag === "div" && c.role !== "status") : []);
-const getSpokenAsk = () => (panel ? panel.children.find((c) => c.tag === "div" && c.role === "status") : null);
+const getSpokenAsk = () => (panel ? panel.children.find((c) => c.id === "leket-messenger-close-ask") : null);
+const getStatusEl = () => (panel ? panel.children.find((c) => c.id === "leket-messenger-status") : null);
+const getStatusLive = () => (panel ? panel.children.find((c) => c.id === "leket-messenger-status-live") : null);
+const liveReport = () => {
+  const st = getStatusEl();
+  const live = getStatusLive();
+  return {
+    statusAttrs: st ? { ...st.attrs } : null,
+    statusLiveAttrs: live ? { ...live.attrs } : null,
+    statusAnnouncements: [...statusAnnouncements],
+  };
+};
 
 const getStatusText = () => {
   const divs = getPanelDivs();
@@ -1503,6 +1526,7 @@ const isSweepTerminal = (s) =>
       postCount,
       statusAfterRestart,
       heading: getPanelDivs()[0].textContent,
+      ...liveReport(),
     }));
     return;
   } else if (["move-fetch", "move-fetch-throw", "move-fetch-photo", "move-fetch-photo-throw", "move-wait", "move-wait-empty", "move-save-noack", "move-save-midsweep", "move-start", "move-stop"].includes(scenario)) {
@@ -1606,6 +1630,7 @@ const isSweepTerminal = (s) =>
       mountedAfterSecondClose: Boolean(document.getElementById("leket-messenger-panel")),
       posted: Boolean(posted),
       downloaded: Boolean(downloadedFile),
+      ...liveReport(),
     }));
     return;
   } else if (scenario === "save-close") {
@@ -1653,6 +1678,7 @@ const isSweepTerminal = (s) =>
       scrollsAfterHiddenWait,
       statusAfterSweep: getStatusText(),
       countsAfterSweep: getCountsText(),
+      ...liveReport(),
     }));
     return;
   } else if (scenario === "hidden-save") {
@@ -1796,6 +1822,7 @@ const isSweepTerminal = (s) =>
       nonPanelClicks,
       posted: Boolean(posted),
       downloaded: Boolean(downloadedFile),
+      ...liveReport(),
     }));
     return;
   }
@@ -1884,5 +1911,6 @@ const isSweepTerminal = (s) =>
     fiberReads,
     textWalks,
     rowVisits: Object.fromEntries(rowSpecs.map((r) => [r.id, r.visits])),
+    ...liveReport(),
   }));
 })();

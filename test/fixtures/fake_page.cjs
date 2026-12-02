@@ -132,23 +132,35 @@ const modules = {
 };
 if (scenario !== "guild-guildstore-roles") modules[7] = { exports: { default: new GuildRoleStore() } };
 
-const el = (props = {}) => ({
-  style: {}, children: [], textContent: "", value: "",
-  appendChild(c) { if (c && typeof c === "object") c.parentElement = this; this.children.push(c); return c; },
-  contains(node) { for (let p = node; p; p = p.parentElement) if (p === this) return true; return false; },
-  remove() { this.removed = true; },
-  // a disabled button ignores clicks, as a browser's does
-  click() {
-    if (this.disabled) return undefined;
-    if (this.onClickHook) this.onClickHook(this);
-    return this.onclick ? this.onclick() : undefined;
-  },
-  attrs: {}, setAttribute(k, v) { this.attrs = { ...this.attrs, [k]: String(v) }; },
-  focus() { this.focused = true; },
-  removeAttribute(k) { const { [k]: _, ...rest } = this.attrs; this.attrs = rest; },
-  listeners: {}, addEventListener(type, fn) { this.listeners = { ...this.listeners, [type]: [...(this.listeners[type] || []), fn] }; },
-  ...props,
-});
+const statusAnnouncements = [];
+const el = (props = {}) => {
+  const obj = {
+    style: {}, children: [], _text: "", value: "",
+    get textContent() { return this._text; },
+    set textContent(v) {
+      this._text = String(v);
+      if (this.id === "leket-status-live" && this._text !== "") statusAnnouncements.push(this._text);
+    },
+    appendChild(c) { if (c && typeof c === "object") c.parentElement = this; this.children.push(c); return c; },
+    contains(node) { for (let p = node; p; p = p.parentElement) if (p === this) return true; return false; },
+    remove() { this.removed = true; },
+    // a disabled button ignores clicks, as a browser's does
+    click() {
+      if (this.disabled) return undefined;
+      if (this.onClickHook) this.onClickHook(this);
+      return this.onclick ? this.onclick() : undefined;
+    },
+    attrs: {}, setAttribute(k, v) { this.attrs = { ...this.attrs, [k]: String(v) }; },
+    focus() { this.focused = true; },
+    removeAttribute(k) { const { [k]: _, ...rest } = this.attrs; this.attrs = rest; },
+    listeners: {}, addEventListener(type, fn) { this.listeners = { ...this.listeners, [type]: [...(this.listeners[type] || []), fn] }; },
+  };
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "textContent") obj._text = String(v);
+    else obj[k] = v;
+  }
+  return obj;
+};
 const created = [];
 // a date field as Chromium holds one typed only in part: no value, validity.badInput
 const dateBox = (name) => created.find((e) => e.tag === "input" && e.name === name);
@@ -179,10 +191,20 @@ const fixDate = (name, val = process.env.DATE_FIX_VAL || "") => {
 const dateReport = () => ({ dateError: created.find((e) => e.id === "leket-date-error").textContent,
   invalid: ["start-at", "stop-at"].map((n) => dateBox(n).attrs["aria-invalid"] || null),
   focused: ["start-at", "stop-at"].filter((n) => dateBox(n).focused) });
-// the panel's status line, found by its initial words ("N messages, oldest …"), then cached
-// so lookups still find it after Save replaces its text
+// the panel's status line and live region
 let statusEl = null;
-const statusLine = () => (statusEl ||= created.find((e) => e.tag === "div" && /^\d+ messages, oldest/.test(e.textContent)));
+const statusLine = () => (statusEl ||= created.find((e) => e.id === "leket-status"));
+const statusLiveEl = () => created.find((e) => e.id === "leket-status-live");
+const liveReport = () => {
+  const live = statusLiveEl();
+  const st = statusLine();
+  return {
+    statusAttrs: st ? st.attrs : null,
+    statusLiveAttrs: live ? live.attrs : null,
+    statusLiveText: live ? live.textContent : null,
+    statusAnnouncements: [...statusAnnouncements],
+  };
+};
 const autoButton = () => created.find((e) => e.tag === "button" && (e.textContent === "Auto-scroll" || e.textContent === "Stop"));
 let saved = null;
 const lis = msgs.map((m) => el({
@@ -195,7 +217,7 @@ const lis = msgs.map((m) => el({
 // Time is virtual (each timer moves the clock by its delay and fires at once), and the
 // delay before each Auto-scroll step is recorded in `paces`.
 const AUTO = scenario === "auto";
-const AUTO_LOADS = 25;
+const AUTO_LOADS = Number(process.env.AUTO_LOADS_COUNT) || 25;
 let loads = 0, vnow = Date.UTC(2021, 1, 1);
 const paces = [], restNotes = [], restLoads = [];
 // AUTO_QUOTE=1: the third older message quotes the header's wording ("Welcome to #rules"),
@@ -474,6 +496,7 @@ const document = {
     return sel !== ROW || process.env.CLOSE === "empty" ? [] : scenario.startsWith("guild-hidden") ? list.querySelectorAll(ROW) : lis;
   },
   querySelector: (sel) => (AUTO && sel === ROW ? lis[0]
+    : process.env.AUTO_DURING_BAR_WAIT === "1" && sel === ROW ? list.querySelectorAll(ROW)[0]
     : scenario.startsWith("guild-hidden") && sel === '[data-list-id="chat-messages"]' ? list : null),
   getElementById: (id) => {
     const m = id.match(/^message-username-(\d+)$/);
@@ -520,7 +543,15 @@ const sandbox = {
     posted = { data, origin };
     postCount++;
     if (process.env.BRIDGE_ACK !== "0") {
-      setTimeout(() => listeners.forEach((f) => f({ source: vm.runInContext("window", sandbox), data: { type: "leket:ack", id: data.id, ok: true } })), 10);
+      const ackMs = process.env.BRIDGE_HARVEST_MID_HANDOVER === "1" ? 50 : 10;
+      if (process.env.BRIDGE_HARVEST_MID_HANDOVER === "1") {
+        // harvest a newer message while handOver() is still waiting for the bridge ack
+        const midMsg = { id: snowflake(98), author: users.alice, content: "mid handover" };
+        lis.push(el({ id: `chat-messages-${CHANNEL}-${midMsg.id}`, parentElement: null,
+          "__reactFiber$x": { memoizedProps: { message: midMsg }, return: null } }));
+        observed.forEach((cb) => cb([{ target: document.body }]));
+      }
+      setTimeout(() => listeners.forEach((f) => f({ source: vm.runInContext("window", sandbox), data: { type: "leket:ack", id: data.id, ok: true } })), ackMs);
     }
   },
   addEventListener: (type, f) => { if (type === "message") listeners.push(f); },
@@ -528,7 +559,7 @@ const sandbox = {
   document,
   alert: (s) => { throw new Error("alert: " + s); },
   console,
-  getComputedStyle: (e) => ({ overflowY: AUTO && e === scrollEl ? "auto" : "visible" }),
+  getComputedStyle: (e) => ({ overflowY: (AUTO && e === scrollEl) || (process.env.AUTO_DURING_BAR_WAIT === "1" && e === list) ? "auto" : "visible" }),
   requestAnimationFrame: (f) => {
     if (process.env.AUTO_HIDE_IN_WAIT || process.env.AUTO_HIDE_AFTER_RAF) {
       const id = ++rafSeq;
@@ -620,7 +651,7 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
     const countsStyle = statusLine().style.cssText;
     // the panel's own heading line, which src/lib/panel-move.js finds by its "Leket:" start
     const heading = created.find((e) => e.tag === "div" && e.style.cssText && /font-weight:bold/.test(e.style.cssText)).textContent;
-    const spoken = created.find((e) => e.tag === "div" && e.attrs.role === "status");
+    const spoken = created.find((e) => e.id === "leket-close-ask");
     const spokenBefore = spoken ? spoken.textContent : null;
     close.click();
     const asking = { close: close.textContent, background: close.style.background, removed: !!panelEl.removed };
@@ -634,7 +665,7 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
     close.click();
     const panelStyle = created.find((e) => e.tag === "style").textContent;
     return void process.stdout.write(JSON.stringify({ saveOff, collected, heading, spokenBefore, asking, spokenAsking,
-      grown, panelStyle, countsStyle, removedAfterSecond: !!panelEl.removed }));
+      grown, panelStyle, countsStyle, removedAfterSecond: !!panelEl.removed, ...liveReport() }));
   }
   // CLOSE=midsave (with BRIDGE=1 BRIDGE_ACK=0): Save posts to an export tab that never
   // answers, and Close is confirmed while Save waits for that answer
@@ -709,7 +740,34 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
     return void process.stdout.write(JSON.stringify({
       paces, restNotes, restLoads, loads, status: st.textContent, ...dateReport(), blocked,
       statusWhileHidden, loadsAtHide, loadsAfterHiddenWait, statusAfterStopWhileHidden, statusOnResume,
-      statusAfterMidSave, statusAfterPreSave, statusOnRestart, rafCancelled, mutReport,
+      statusAfterMidSave, statusAfterPreSave, statusOnRestart, rafCancelled, mutReport, ...liveReport(),
+    }));
+  }
+  if (process.env.AUTO_DURING_BAR_WAIT === "1") {
+    // #294 low + review: starting Auto-scroll (and even having it finish on stop-at) during
+    // Save's 1 s blocked-bar wait keeps "Opening blocked/ignored messages…" visible until the
+    // wait ends, without losing Auto-scroll's terminal announcement or Save's final result
+    fillDates();
+    list.scrollHeight = 2000;
+    list.clientHeight = 500;
+    list.scrollTop = 0;
+    list.dispatchEvent = () => {};
+    const st = statusLine();
+    const auto = autoButton();
+    const savingP = save.onclick();
+    const statusDuringWait = st.textContent;
+    auto.onclick();
+    const statusAfterAutoStart = st.textContent;
+    let statusAfterAutoFinishDuringWait = null;
+    if (process.env.STOP_AT) {
+      while (auto.textContent !== "Auto-scroll") await new Promise((r) => setTimeout(r, 1));
+      statusAfterAutoFinishDuringWait = st.textContent;
+    }
+    await savingP;
+    const statusAfterSave = st.textContent;
+    if (auto.textContent === "Stop") auto.onclick();
+    return void process.stdout.write(JSON.stringify({
+      statusDuringWait, statusAfterAutoStart, statusAfterAutoFinishDuringWait, statusAfterSave, ...liveReport(),
     }));
   }
   if (returning) {
@@ -766,7 +824,14 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
     await mutated([{ target: document.body }]);
     const qsaExtDelta = qsaCalls - q1;
     const afterExtMut = status.textContent;
-    out.mutReport = { beforeMut, qsaPanelDelta, afterPanelMut, qsaExtDelta, afterExtMut };
+    // #294 low: once a new unsaved message is harvested (unsaved() > 0), the held Save status
+    // releases back to live counts so updated counts and warnings are never hidden
+    const newer = { id: snowflake(99), author: users.alice, content: "after save" };
+    lis.push(el({ id: `chat-messages-${CHANNEL}-${newer.id}`, parentElement: null,
+      "__reactFiber$x": { memoizedProps: { message: newer }, return: null } }));
+    await mutated([{ target: document.body }]);
+    const afterNewMsg = status.textContent;
+    out.mutReport = { beforeMut, qsaPanelDelta, afterPanelMut, qsaExtDelta, afterExtMut, afterNewMsg };
   }
-  process.stdout.write(JSON.stringify({ ...out, status: status.textContent, panel, downloaded: !!link, fieldLabels, ...dateReport() }));
+  process.stdout.write(JSON.stringify({ ...out, status: status.textContent, panel, downloaded: !!link, fieldLabels, ...dateReport(), ...liveReport() }));
 })();

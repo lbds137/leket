@@ -112,7 +112,11 @@ const WARM = [
   ["auto", [], { AUTO_RESTART_AFTER_SAVE: "1" }],
   ["dm", [], { MUTATE_AFTER_SAVE: "1" }],
   ["dm", [], { MUTATE_AFTER_SAVE: "1", BRIDGE: "1" }],
+  ["dm", [], { BRIDGE: "1", BRIDGE_HARVEST_MID_HANDOVER: "1" }],
   ["dm", [], { CLOSE: "hide-idle" }],
+  ["guild-hidden", [], { AUTO_DURING_BAR_WAIT: "1" }],
+  ["guild-hidden", [], { AUTO_DURING_BAR_WAIT: "1", STOP_AT: "2022-01-01" }],
+  ["auto", [], { AUTO_LOADS_COUNT: "45" }],
 ];
 const POOL = 8;
 const warmQueue = [...WARM];
@@ -651,6 +655,7 @@ test("terminal and Save statuses survive panel-only and external DOM mutations, 
   }
 
   // Save statuses (download fallback and bridge handoff) survive panel-only and external mutations
+  // while unsaved() === 0, then release back to live counts once new unsaved messages arrive (#294 low)
   for (const [env, pattern] of [
     [{ MUTATE_AFTER_SAVE: "1" }, /^Saved to Downloads\/discord-someone-600\.json/],
     [{ MUTATE_AFTER_SAVE: "1", BRIDGE: "1" }, /^Handed to the export tab/],
@@ -661,10 +666,40 @@ test("terminal and Save statuses survive panel-only and external DOM mutations, 
     assert.equal(page.mutReport.afterPanelMut, page.mutReport.beforeMut);
     assert.ok(page.mutReport.qsaExtDelta > 0, "external DOM mutation still runs harvest");
     assert.equal(page.mutReport.afterExtMut, page.mutReport.beforeMut, "external harvest must not erase Save status");
+    assert.match(page.mutReport.afterNewMsg, /^8 messages, oldest 2021-01-01$/,
+      "new unsaved messages after Save must release the held Save status back to live counts");
   }
 
+  // #294 low: starting Auto-scroll during Save's 1 s blocked-bar wait keeps
+  // "Opening blocked/ignored messages…" visible until Save finishes its wait
+  const barAuto = await runPage("guild-hidden", [], { AUTO_DURING_BAR_WAIT: "1" });
+  assert.equal(barAuto.statusDuringWait, "Opening blocked/ignored messages…");
+  assert.equal(barAuto.statusAfterAutoStart, "Opening blocked/ignored messages…");
+  assert.match(barAuto.statusAfterSave, /^Saved to Downloads\/discord-_general_Test_Server-600\.json/);
+  assert.equal(barAuto.statusAnnouncements[0], "Opening blocked/ignored messages…");
+  assert.match(barAuto.statusAnnouncements[1], /^Saved to Downloads\/discord-_general_Test_Server-600\.json/);
+  assert.match(barAuto.statusAnnouncements[2], /^Auto-scroll stopped, \d+ messages?\.$/);
+
+  // Auto-scroll finishing during Save's 1 s blocked-bar wait neither hides Save progress
+  // early nor drops the terminal Auto-scroll announcement or Save's final result
+  const barAutoFinish = await runPage("guild-hidden", [], { AUTO_DURING_BAR_WAIT: "1", STOP_AT: "2022-01-01" });
+  assert.equal(barAutoFinish.statusDuringWait, "Opening blocked/ignored messages…");
+  assert.equal(barAutoFinish.statusAfterAutoFinishDuringWait, "Opening blocked/ignored messages…");
+  assert.match(barAutoFinish.statusAfterSave, /\(from 2022-01-01 on, as asked\)/);
+  assert.equal(barAutoFinish.statusAnnouncements[0], "Opening blocked/ignored messages…");
+  assert.match(barAutoFinish.statusAnnouncements[1], / — reached 2022-01-01$/);
+  assert.match(barAutoFinish.statusAnnouncements[2], /^Saved to Downloads\/discord-_general_Test_Server-600\.json.*\(from 2022-01-01 on, as asked\)/);
+
+  // New message harvested while bridge handOver() is in flight: render() releases the
+  // held Save status back to live counts without throwing, and the Save result still announces
+  const midHandover = await runPage("dm", [], { BRIDGE: "1", BRIDGE_HARVEST_MID_HANDOVER: "1" });
+  assert.equal(midHandover.export.messages.length, 7);
+  assert.match(midHandover.status, /^8 messages, oldest 2021-01-01$/);
+  assert.equal(midHandover.statusAnnouncements.length, 1);
+  assert.match(midHandover.statusAnnouncements[0], /^Handed to the export tab \(it opens next to this one\): 7 messages/);
+
   // Auto-scroll active alongside an earlier Save message: pauseHidden()/resumeHidden() keep
-  // the Save message intact (appending/clearing only the paused note) until Auto-scroll finishes
+  // the Save message intact (appending/clearing only the paused note) until new messages arrive
   const midSave = await runPage("auto", [], { AUTO_SAVE_THEN_HIDE: "1" });
   assert.match(midSave.statusAfterMidSave, /^Saved to Downloads\/discord-_general_Test_Server-600\.json/);
   assert.match(midSave.statusWhileHidden, /^Saved to Downloads\/discord-_general_Test_Server-600\.json.* — paused while this tab is in the background: switch back to continue$/);
@@ -679,6 +714,69 @@ test("terminal and Save statuses survive panel-only and external DOM mutations, 
   assert.match(restart.statusOnRestart, /^7 messages, oldest 2021-01-01$/);
   assert.equal(restart.loads, 25);
   assert.match(restart.status, / — reached the start of the channel$/);
+});
+
+test("status live region announces terminal, Save, and pause/resume transitions without spamming counts (TASK-88)", async () => {
+  // Initial mount: visible status div has no live-region role/aria-live, and dedicated live region starts empty
+  const ask = await runPage("dm", [], { CLOSE: "ask" });
+  assert.equal(ask.statusAttrs.role, undefined);
+  assert.equal(ask.statusAttrs["aria-live"], undefined);
+  assert.deepEqual(ask.statusLiveAttrs, { role: "status", "aria-live": "polite", "aria-atomic": "true" });
+  assert.equal(ask.statusLiveText, "");
+  assert.deepEqual(ask.statusAnnouncements, [], "initial harvest and count growth must not spam live region");
+
+  // 25-step Auto-scroll with 1 long rest + reached start: only resting and terminal outcome announced
+  const full = await runPage("auto");
+  assert.equal(full.statusAnnouncements.length, 2, `expected only rest + terminal, got ${JSON.stringify(full.statusAnnouncements)}`);
+  assert.match(full.statusAnnouncements[0], /^Resting for up to a minute/);
+  assert.match(full.statusAnnouncements[1], / — reached the start of the channel$/);
+
+  // 45-step Auto-scroll with 2 distinct long rests (steps 20 and 40): both rests announce
+  const twoRests = await runPage("auto", [], { AUTO_LOADS_COUNT: "45" });
+  assert.deepEqual(twoRests.restLoads, [20, 40]);
+  assert.equal(twoRests.statusAnnouncements.length, 3, `expected 2 rests + terminal, got ${JSON.stringify(twoRests.statusAnnouncements)}`);
+  assert.match(twoRests.statusAnnouncements[0], /^Resting for up to a minute/);
+  assert.match(twoRests.statusAnnouncements[1], /^Resting for up to a minute/);
+  assert.match(twoRests.statusAnnouncements[2], / — reached the start of the channel$/);
+
+  // STALLED, reached stop-at day, and stopped on unreadable stop-at
+  const stalled = await runPage("auto", [], { AUTO_QUOTE: "1" });
+  assert.equal(stalled.statusAnnouncements.length, 2);
+  assert.match(stalled.statusAnnouncements[1], / — STALLED, not at the start/);
+
+  const stoppedDay = await runPage("auto", [], { STOP_AT: "2021-01-01" });
+  assert.equal(stoppedDay.statusAnnouncements.length, 1);
+  assert.match(stoppedDay.statusAnnouncements[0], / — reached 2021-01-01$/);
+
+  const badStop = await runPage("auto", [], { DATE_BAD_AT_STEP: "3" });
+  assert.equal(badStop.statusAnnouncements.length, 1);
+  assert.match(badStop.statusAnnouncements[0], / — stopped: The "stop at" date can't be read/);
+
+  // Manual Stop announces once
+  const manualStop = await runPage("auto", [], { AUTO_STOP_REST: "1" });
+  assert.match(manualStop.statusAnnouncements.at(-1), /^Auto-scroll stopped, \d+ messages?\.$/);
+
+  // Hidden pause & resume transitions (mid-step, during rest, and start-while-hidden)
+  const hiddenStep = await runPage("auto", [], { AUTO_HIDE_AT_STEP: "10" });
+  assert.ok(hiddenStep.statusAnnouncements.includes("Auto-scroll paused while this tab is in the background: switch back to continue."));
+  assert.ok(hiddenStep.statusAnnouncements.includes("Auto-scroll resumed."));
+  assert.match(hiddenStep.statusAnnouncements.at(-1), / — reached the start of the channel$/);
+
+  const hiddenRest = await runPage("auto", [], { AUTO_HIDE_AT_STEP: "rest", AUTO_HIDE_MS: "5000" });
+  assert.ok(hiddenRest.statusAnnouncements.some((a) => a.startsWith("Auto-scroll resumed — resting for up to a minute")));
+
+  const startHidden = await runPage("auto", [], { AUTO_START_HIDDEN: "1" });
+  assert.equal(startHidden.statusAnnouncements[0], "Auto-scroll paused while this tab is in the background: switch back to continue.");
+  assert.equal(startHidden.statusAnnouncements[1], "Auto-scroll resumed.");
+
+  // Save results (download fallback and bridge handoff) announce via live region
+  const savedDownload = await runPage("dm");
+  assert.equal(savedDownload.statusAnnouncements.length, 1);
+  assert.match(savedDownload.statusAnnouncements[0], /^Saved to Downloads\/discord-someone-600\.json/);
+
+  const savedBridge = await runPage("dm", [], { BRIDGE: "1" });
+  assert.equal(savedBridge.statusAnnouncements.length, 1);
+  assert.match(savedBridge.statusAnnouncements[0], /^Handed to the export tab/);
 });
 
 test("panel controls (TASK-59): Save is off until a message is collected; Close with unsaved messages asks in place, and closes at once when nothing is unsaved", async () => {

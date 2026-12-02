@@ -2127,27 +2127,40 @@ async function scenarios(cdp, downloads) {
       "the Messenger panel to mount", 15000);
     await evalIn(thread.sessionId, `[...document.querySelectorAll("#leket-messenger-panel button")].find((b) => b.textContent === "Start").click(), true`);
     await waitFor(
-      () => evalIn(thread.sessionId, `(() => { const divs = [...document.querySelectorAll("#leket-messenger-panel > div:not([role])")]; return (divs.at(-1)?.textContent || "").startsWith("Going up:"); })()`),
+      () => evalIn(thread.sessionId, `(() => (document.getElementById("leket-messenger-status")?.textContent || "").startsWith("Going up:"))()`),
       "Messenger sweep to enter Going up", 10000,
     );
+    const mLiveGoingUp = await evalIn(thread.sessionId, `(() => {
+      const st = document.getElementById("leket-messenger-status");
+      const live = document.getElementById("leket-messenger-status-live");
+      return { statusLiveAttr: st?.getAttribute("aria-live"), role: live?.getAttribute("role"), ariaLive: live?.getAttribute("aria-live"), text: live?.textContent ?? null };
+    })()`);
+    check(mLiveGoingUp.statusLiveAttr === null && mLiveGoingUp.role === "status" && mLiveGoingUp.ariaLive === "polite" && mLiveGoingUp.text === "",
+      `collector-visibility: Messenger live region silent during Going up (${JSON.stringify(mLiveGoingUp)})`);
     await cdp.send("Target.activateTarget", { targetId: other.targetId });
     const mPaused = await waitFor(
-      () => evalIn(thread.sessionId, `(() => { const divs = [...document.querySelectorAll("#leket-messenger-panel > div:not([role])")]; const s = divs.at(-1)?.textContent || ""; return document.visibilityState === "hidden" && s.includes("Paused while this tab is in the background") && s; })()`),
+      () => evalIn(thread.sessionId, `(() => { const s = document.getElementById("leket-messenger-status")?.textContent || ""; return document.visibilityState === "hidden" && s.includes("Paused while this tab is in the background") && s; })()`),
       "Messenger panel to show paused-while-hidden note", 5000,
     ).catch(soft((e) => e.message));
     check(typeof mPaused === "string" && mPaused.includes("Paused while this tab is in the background: switch back to continue."),
       `collector-visibility: Messenger pauses on tab switch (${mPaused})`);
+    const mLivePaused = await evalIn(thread.sessionId, `document.getElementById("leket-messenger-status-live")?.textContent || ""`);
+    check(mLivePaused.includes("Paused while this tab is in the background: switch back to continue."),
+      `collector-visibility: Messenger live region announces pause (${mLivePaused})`);
     const mTopAtHide = await evalIn(thread.sessionId, `(() => { const s = document.querySelector('[role="main"] div[style*="overflow"]'); return s ? s.scrollTop : -1; })()`);
     await sleep(1100);
     const mTopAfterWait = await evalIn(thread.sessionId, `(() => { const s = document.querySelector('[role="main"] div[style*="overflow"]'); return s ? s.scrollTop : -1; })()`);
     check(mTopAfterWait === mTopAtHide, `collector-visibility: Messenger does not scroll while hidden (${mTopAtHide} -> ${mTopAfterWait})`);
     await cdp.send("Target.activateTarget", { targetId: thread.targetId });
     const mDone = await waitFor(
-      () => evalIn(thread.sessionId, `(() => { const divs = [...document.querySelectorAll("#leket-messenger-panel > div:not([role])")]; const s = divs.at(-1)?.textContent || ""; return s.startsWith("Done: 12 messages from the start of the conversation. Press Save.") && s; })()`),
+      () => evalIn(thread.sessionId, `(() => { const s = document.getElementById("leket-messenger-status")?.textContent || ""; return s.startsWith("Done: 12 messages from the start of the conversation. Press Save.") && s; })()`),
       "Messenger sweep to resume and finish after tab returns", 25000,
     ).catch(soft((e) => e.message));
     check(typeof mDone === "string" && mDone.startsWith("Done: 12 messages"),
       `collector-visibility: Messenger resumes and finishes on return (${mDone})`);
+    const mLiveDone = await evalIn(thread.sessionId, `document.getElementById("leket-messenger-status-live")?.textContent || ""`);
+    check(mLiveDone.startsWith("Done: 12 messages from the start of the conversation. Press Save."),
+      `collector-visibility: Messenger live region announces Done (${mLiveDone})`);
 
     // 2. Discord: mount collector on a synthetic scrollable DM, verify Save button's top
     // stays put across rest and paused notes (TASK-83 / #284 low), then start Auto-scroll,
@@ -2189,7 +2202,7 @@ async function scenarios(cdp, downloads) {
     // #284 low: Save button's top stays put across short count, rest note, and real paused render
     const tops = await evalIn(dm.sessionId, `(() => {
       const p = document.getElementById("leket-panel");
-      const st = p.querySelectorAll("div")[1];
+      const st = document.getElementById("leket-status");
       const save = [...p.querySelectorAll("button")].find((b) => b.textContent === "Save");
       const prev = st.textContent;
       const tShort = save.getBoundingClientRect().top;
@@ -2201,17 +2214,28 @@ async function scenarios(cdp, downloads) {
     check(Math.abs(tops.tShort - tops.tRest) < 0.5,
       `collector-visibility: Discord Save button top stays put across rest note (${JSON.stringify(tops)})`);
 
+    const dLiveInit = await evalIn(dm.sessionId, `(() => {
+      const st = document.getElementById("leket-status");
+      const live = document.getElementById("leket-status-live");
+      return { statusLiveAttr: st?.getAttribute("aria-live"), role: live?.getAttribute("role"), ariaLive: live?.getAttribute("aria-live"), text: live?.textContent ?? null };
+    })()`);
+    check(dLiveInit.statusLiveAttr === null && dLiveInit.role === "status" && dLiveInit.ariaLive === "polite" && dLiveInit.text === "",
+      `collector-visibility: Discord live region mounted and silent initially (${JSON.stringify(dLiveInit)})`);
+
     // Start Auto-scroll, then switch to another tab immediately so it hides while running
     await evalIn(dm.sessionId, `[...document.querySelectorAll("#leket-panel button")].find((b) => b.textContent === "Auto-scroll").click(), true`);
     await waitFor(() => evalIn(dm.sessionId, `[...document.querySelectorAll("#leket-panel button")].some((b) => b.textContent === "Stop")`),
       "Discord Auto-scroll to start", 5000);
     await cdp.send("Target.activateTarget", { targetId: other.targetId });
     const dPaused = await waitFor(
-      () => evalIn(dm.sessionId, `(() => { const st = document.getElementById("leket-panel")?.querySelectorAll("div")[1]?.textContent || ""; return document.visibilityState === "hidden" && st.includes("paused while this tab is in the background: switch back to continue") && st; })()`),
+      () => evalIn(dm.sessionId, `(() => { const st = document.getElementById("leket-status")?.textContent || ""; return document.visibilityState === "hidden" && st.includes("paused while this tab is in the background: switch back to continue") && st; })()`),
       "Discord panel to show paused-while-hidden note", 5000,
     ).catch(soft((e) => e.message));
     check(typeof dPaused === "string" && dPaused.includes("paused while this tab is in the background: switch back to continue"),
       `collector-visibility: Discord pauses on tab switch (${dPaused})`);
+    const dLivePaused = await evalIn(dm.sessionId, `document.getElementById("leket-status-live")?.textContent || ""`);
+    check(dLivePaused.includes("paused while this tab is in the background: switch back to continue"),
+      `collector-visibility: Discord live region announces pause (${dLivePaused})`);
     const tPausedLive = await evalIn(dm.sessionId, `[...document.querySelectorAll("#leket-panel button")].find((b) => b.textContent === "Save").getBoundingClientRect().top`);
     check(Math.abs(tops.tShort - tPausedLive) < 0.5,
       `collector-visibility: Discord Save button top stays put during live paused render (${tops.tShort} -> ${tPausedLive})`);
@@ -2224,15 +2248,19 @@ async function scenarios(cdp, downloads) {
     // Switch back: paused note clears and Auto-scroll resumes wheeling
     await cdp.send("Target.activateTarget", { targetId: dm.targetId });
     const dResumed = await waitFor(
-      () => evalIn(dm.sessionId, `(() => { const st = document.getElementById("leket-panel")?.querySelectorAll("div")[1]?.textContent || ""; return !st.includes("paused while this tab") && window.__smokeWheels > ${wheelsAtHide} && st; })()`),
+      () => evalIn(dm.sessionId, `(() => { const st = document.getElementById("leket-status")?.textContent || ""; return !st.includes("paused while this tab") && window.__smokeWheels > ${wheelsAtHide} && st; })()`),
       "Discord Auto-scroll to resume wheeling on tab return", 10000,
     ).catch(soft((e) => e.message));
     check(typeof dResumed === "string" && !dResumed.includes("paused while this tab"),
       `collector-visibility: Discord resumes on return (${dResumed})`);
+    const dLiveResumed = await evalIn(dm.sessionId, `document.getElementById("leket-status-live")?.textContent || ""`);
+    check(dLiveResumed === "Auto-scroll resumed.",
+      `collector-visibility: Discord live region announces resume (${dLiveResumed})`);
     await evalIn(dm.sessionId, `[...document.querySelectorAll("#leket-panel button")].find((b) => b.textContent === "Stop")?.click(), true`);
 
-    // TASK-87: terminal Auto-scroll status ("reached <day>") survives both #leket-panel's own
-    // childList mutation (>300 ms debounce) and an external document.body DOM mutation
+    // TASK-87 / TASK-88: terminal Auto-scroll status ("reached <day>") announces via live region
+    // and survives both an explicit #leket-panel childList mutation (>300 ms debounce) and an
+    // external document.body DOM mutation
     await evalIn(dm.sessionId, `(() => {
       const stop = document.querySelector('#leket-panel input[name="stop-at"]');
       stop.value = "2024-01-01";
@@ -2240,20 +2268,24 @@ async function scenarios(cdp, downloads) {
       return true;
     })()`);
     const dReached = await waitFor(
-      () => evalIn(dm.sessionId, `(() => { const st = document.getElementById("leket-panel")?.querySelectorAll("div")[1]?.textContent || ""; return st.includes("reached 2024-01-01") && st; })()`),
+      () => evalIn(dm.sessionId, `(() => { const st = document.getElementById("leket-status")?.textContent || ""; return st.includes("reached 2024-01-01") && st; })()`),
       "Discord Auto-scroll to stop with reached 2024-01-01", 10000,
     ).catch(soft((e) => e.message));
     check(typeof dReached === "string" && dReached.includes(" — reached 2024-01-01"),
       `collector-visibility: Discord stops at stop-at date (${dReached})`);
-    // Wait past the 300 ms MutationObserver debounce (which used to erase terminal status)
+    const dLiveReached = await evalIn(dm.sessionId, `document.getElementById("leket-status-live")?.textContent || ""`);
+    check(dLiveReached.includes(" — reached 2024-01-01"),
+      `collector-visibility: Discord live region announces terminal reached date (${dLiveReached})`);
+    // Trigger an explicit #leket-panel childList mutation and wait past the 300 ms debounce
+    await evalIn(dm.sessionId, `(() => { const p = document.getElementById("leket-panel"); const s = document.createElement("span"); p.appendChild(s); s.remove(); return true; })()`);
     await sleep(600);
-    const dAfterPanelMut = await evalIn(dm.sessionId, `document.getElementById("leket-panel")?.querySelectorAll("div")[1]?.textContent || ""`);
+    const dAfterPanelMut = await evalIn(dm.sessionId, `document.getElementById("leket-status")?.textContent || ""`);
     check(dAfterPanelMut.includes(" — reached 2024-01-01"),
-      `collector-visibility: Discord terminal status survives 600 ms after panel mutation (${dAfterPanelMut})`);
+      `collector-visibility: Discord terminal status survives 600 ms after explicit panel mutation (${dAfterPanelMut})`);
     // Trigger an external document.body childList mutation (tooltip/typing/download <a>) and wait >300 ms
     await evalIn(dm.sessionId, `(() => { const d = document.createElement("div"); document.body.appendChild(d); d.remove(); return true; })()`);
     await sleep(600);
-    const dAfterExtMut = await evalIn(dm.sessionId, `document.getElementById("leket-panel")?.querySelectorAll("div")[1]?.textContent || ""`);
+    const dAfterExtMut = await evalIn(dm.sessionId, `document.getElementById("leket-status")?.textContent || ""`);
     check(dAfterExtMut.includes(" — reached 2024-01-01"),
       `collector-visibility: Discord terminal status survives 600 ms after external DOM mutation (${dAfterExtMut})`);
   });
