@@ -3,10 +3,11 @@ id: TASK-75
 title: >-
   Etsy page: lead with 'open the conversation, click Save'; then probe a
   read-only inbox list for a conversation checklist
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - leket
 created_date: '2026-11-30T19:03:00Z'
-updated_date: '2026-12-02T22:42:26Z'
+updated_date: '2026-12-02T22:54:40Z'
 labels: []
 dependencies: []
 priority: medium
@@ -16,7 +17,7 @@ ordinal: 90000
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Lila 11-30 (friend UX; Fable advice). Step 1, cheap: README/page text lead with the open-tab path (page.js:25-35 already prefills the open conversation's id), paste box under 'More options'. Step 2: measure whether Etsy exposes a read-only conversation-list endpoint (unverified; code only calls the per-conversation list, messages.js:73-75), else read /messages/<id> links from the open inbox tab; show a checklist (other party + last date), saying 'N shown; scroll the inbox for more'. Mirror rule applies.
+Lila 11-30 (friend UX; Fable advice). Step 1, cheap: README/page text lead with the open-tab path (page.js:25-35 already prefills the open conversation's id), paste box under 'More options' — shipped in 0.20.28. Step 2 (probe answered 12-02): build the checklist from background fetches of etsy.com/messages/?page=N, parsing conversation ids — once the field probe confirms them, plus other party and last date — out of each page's embedded initial-state JSON (rows are client-rendered; the raw HTML carries no /messages/<id> links); stop when a page yields 0 new ids; say 'N shown; scroll the inbox for more'. Mirror rule applies.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Implementation Notes
@@ -30,7 +31,7 @@ Lila 11-30: the inbox is paged, 20 per page; page 2 holds 17, so 37 conversation
 
 Lila 11-30: page 2's address is etsy.com/messages/?page=2, so pages are addressable. Unverified: whether a background fetch of ?page=N returns the rows in its HTML or they render client-side (then open each page in the tab, or find the JSON the page calls).
 
-Step 1 implemented (0.20.28): Etsy page and README lead with the open-tab path, tucking the paste box under More options (closed on a conversation tab with a Ready note, auto-opened with guidance on non-conversation tabs or refused runs). Step 2 remains blocked on probing whether fetch('/messages/?page=2') returns server-rendered /messages/<id> links or client-side JSON.
+Step 1 implemented (0.20.28): Etsy page and README lead with the open-tab path, tucking the paste box under More options (closed on a conversation tab with a Ready note, auto-opened with guidance on non-conversation tabs or refused runs). Step 2's open question — server-rendered links or client-side JSON — was answered 12-02 (22:55Z note below): neither; each page embeds its state as JSON.
 
-12-02 fleet check: Step 1 shipped in a60715c (0.20.28) — page and README lead with the open-tab path, paste box under More options. Step 2 (inbox conversation checklist) stays open, blocked on Lila's logged-in Etsy tab: run this count-only console line on etsy.com/messages (inbox) — (async()=>{const r=await fetch('/messages/?page=2',{credentials:'same-origin'});const t=await r.text();const ids=new Set([...t.matchAll(/\/messages\/(\d+)/g)].map(m=>m[1]));const apis=[...new Set(performance.getEntriesByType('resource').map(e=>new URL(e.name).pathname).filter(p=>p.includes('conversation')||p.includes('message')))];console.log({status:r.status,len:t.length,page2Links:ids.size,apis});})() — page2Links>0 with matching ids says server-rendered HTML (checklist feasible); conversation-bearing paths in apis say client-fetched JSON. Promote back to In Progress only when that answer lands.
+12-02 22:55Z (run by Deck in Lila's signed-in Chrome, count-only, per Deck's relay): the probe is answered — neither guess on record was right. fetch('/messages/?page=2') returns 200 with zero /messages/<id> links in the raw HTML (page 1 too): rows are client-rendered, and each page embeds its state as JSON — page 1 carries 20 conversation_id/conversationId keys, page 2 has 17; 20+17=37 matches the 11-30 count. No separate list XHR was seen (only /api/v3/ajax/member/conversations/unread-tag-counts). The checklist is therefore feasible from background fetches of ?page=N parsed out of the embedded state, stopping when a page yields 0 new ids. Claimed for implementation (assignee leket); next input: a count-only field-name probe of the keys beside conversation_id, handed to Deck to run.
 <!-- SECTION:NOTES:END -->
