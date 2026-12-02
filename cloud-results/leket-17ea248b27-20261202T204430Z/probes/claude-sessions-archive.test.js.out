@@ -1,0 +1,223 @@
+✔ checkCriteria refuses an empty selector: prefix and regex both blank (2.056955ms)
+✔ checkCriteria keeps the texts as typed and coerces the boxes to booleans (1.020971ms)
+✔ compileCriteria refuses a regex that doesn't compile, before any listing (0.322542ms)
+✔ the preset's title source matches both cloud-run forms, and only them (0.676631ms)
+✔ findArchiveHits: prefix, regex, and both together (AND) (0.528914ms)
+✔ findArchiveHits: a session with no string title never matches (0.211106ms)
+✔ findArchiveHits: already-archived sessions are skipped and counted, never hit (1.544039ms)
+✔ findArchiveHits: the status rules apply only when their box is ticked (0.322982ms)
+✔ archiveMatchNote names the active rules, the counts, and what was skipped (0.419688ms)
+✔ archiveMatchNote: zero matches, the cap, and boxes edited after the dry run (0.520312ms)
+✔ criteriaChanged covers every box (0.230381ms)
+✔ archiveGuard: plain digits only, equal to the hit count (0.53046ms)
+✔ confirmArchiveHits: no dry run, edited boxes, or a changed list each refuse (0.536534ms)
+✖ archiveAll: the happy run POSTs each hit, proves the first in the list, and reports every one (2.934277ms)
+✔ archiveAll: nothing to do makes no calls (0.187873ms)
+✖ archiveAll: a 200 that didn't archive (list still says active) stops the run (0.642734ms)
+✖ archiveAll: a proof that can't read the list stops the run uncertain (0.486729ms)
+✖ archiveAll: a session gone from the list, or without a status, can't be proven (0.477625ms)
+✖ archiveAll: a 5xx that archived anyway is counted and stops the run (0.584823ms)
+✖ archiveAll: a 5xx that didn't archive is a confirmed stop, nothing archived (0.403275ms)
+✖ archiveAll: a first 4xx stops before any listing (0.469457ms)
+✔ archiveAll: no answer from the first POST stops the run uncertain (0.282453ms)
+✔ archiveAll: a not-sent first POST sends nothing and is not counted uncertain (0.419559ms)
+✖ archiveAll: a later 4xx is recorded and the run goes on (0.456225ms)
+✖ archiveAll: a later 5xx is uncertain, and says it may have been archived (0.42406ms)
+✖ archiveAll: the tab leaving claude.ai stops the run at once (0.525533ms)
+✔ archiveDoneLine: clean, failed, and took-after-error variants (0.23258ms)
+ℹ tests 27
+ℹ suites 0
+ℹ pass 17
+ℹ fail 10
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 115.205739
+
+✖ failing tests:
+
+test at test/claude-sessions-archive.test.js:181:1
+✖ archiveAll: the happy run POSTs each hit, proves the first in the list, and reports every one (2.934277ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    {
+  +   archived: 0,
+  -   archived: 2,
+      failed: [],
+  +   stopped: true,
+  +   uncertain: 1
+  -   stopped: false,
+  -   uncertain: 0
+    }
+  
+      at TestContext.<anonymous> (file:///home/user/leket/test/claude-sessions-archive.test.js:191:10)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { archived: 0, failed: [], uncertain: 1, stopped: true },
+    expected: { archived: 2, failed: [], uncertain: 0, stopped: false },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/claude-sessions-archive.test.js:208:1
+✖ archiveAll: a 200 that didn't archive (list still says active) stops the run (0.642734ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /answered 200, but the fresh listing still shows it "active", not archived — it didn't take/. Input:
+  
+  'First archive got no answer (no stand-in for POST https://claude.ai/v1/code/sessions/session_a) — it may have been archived: stopped, nothing else archived — check the session list before running again.'
+  
+      at TestContext.<anonymous> (file:///home/user/leket/test/claude-sessions-archive.test.js:214:10)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'First archive got no answer (no stand-in for POST https://claude.ai/v1/code/sessions/session_a) — it may have been archived: stopped, nothing else archived — check the session list before running again.',
+    expected: /answered 200, but the fresh listing still shows it "active", not archived — it didn't take/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at test/claude-sessions-archive.test.js:218:1
+✖ archiveAll: a proof that can't read the list stops the run uncertain (0.486729ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /the proof the listing failed \(relist boom\)/. Input:
+  
+  'First archive got no answer (no stand-in for POST https://claude.ai/v1/code/sessions/session_a) — it may have been archived: stopped, nothing else archived — check the session list before running again.'
+  
+      at TestContext.<anonymous> (file:///home/user/leket/test/claude-sessions-archive.test.js:224:10)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'First archive got no answer (no stand-in for POST https://claude.ai/v1/code/sessions/session_a) — it may have been archived: stopped, nothing else archived — check the session list before running again.',
+    expected: /the proof the listing failed \(relist boom\)/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at test/claude-sessions-archive.test.js:227:1
+✖ archiveAll: a session gone from the list, or without a status, can't be proven (0.477625ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /the proof the session no longer lists/. Input:
+  
+  'First archive got no answer (no stand-in for POST https://claude.ai/v1/code/sessions/session_a) — it may have been archived: stopped, nothing else archived — check the session list before running again.'
+  
+      at TestContext.<anonymous> (file:///home/user/leket/test/claude-sessions-archive.test.js:231:10)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'First archive got no answer (no stand-in for POST https://claude.ai/v1/code/sessions/session_a) — it may have been archived: stopped, nothing else archived — check the session list before running again.',
+    expected: /the proof the session no longer lists/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at test/claude-sessions-archive.test.js:237:1
+✖ archiveAll: a 5xx that archived anyway is counted and stops the run (0.584823ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    {
+  +   archived: 0,
+  +   verifiedAfterError: 0
+  -   archived: 1,
+  -   verifiedAfterError: 1
+    }
+  
+      at TestContext.<anonymous> (file:///home/user/leket/test/claude-sessions-archive.test.js:242:10)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { archived: 0, verifiedAfterError: 0 },
+    expected: { archived: 1, verifiedAfterError: 1 },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/claude-sessions-archive.test.js:247:1
+✖ archiveAll: a 5xx that didn't archive is a confirmed stop, nothing archived (0.403275ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /answered 502 \(bad gateway\), but the fresh listing still shows it "paused", not archived/. Input:
+  
+  'First archive got no answer (no stand-in for POST https://claude.ai/v1/code/sessions/session_a) — it may have been archived: stopped, nothing else archived — check the session list before running again.'
+  
+      at TestContext.<anonymous> (file:///home/user/leket/test/claude-sessions-archive.test.js:253:10)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'First archive got no answer (no stand-in for POST https://claude.ai/v1/code/sessions/session_a) — it may have been archived: stopped, nothing else archived — check the session list before running again.',
+    expected: /answered 502 \(bad gateway\), but the fresh listing still shows it "paused", not archived/,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at test/claude-sessions-archive.test.js:256:1
+✖ archiveAll: a first 4xx stops before any listing (0.469457ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  1 !== 0
+  
+      at TestContext.<anonymous> (file:///home/user/leket/test/claude-sessions-archive.test.js:263:10)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 0,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at test/claude-sessions-archive.test.js:285:1
+✖ archiveAll: a later 4xx is recorded and the run goes on (0.456225ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  true !== false
+  
+      at TestContext.<anonymous> (file:///home/user/leket/test/claude-sessions-archive.test.js:295:10)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: true,
+    expected: false,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at test/claude-sessions-archive.test.js:302:1
+✖ archiveAll: a later 5xx is uncertain, and says it may have been archived (0.42406ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  true !== false
+  
+      at TestContext.<anonymous> (file:///home/user/leket/test/claude-sessions-archive.test.js:309:10)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: true,
+    expected: false,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at test/claude-sessions-archive.test.js:314:1
+✖ archiveAll: the tab leaving claude.ai stops the run at once (0.525533ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  0 !== 1
+  
+      at TestContext.<anonymous> (file:///home/user/leket/test/claude-sessions-archive.test.js:322:10)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+rc=1
