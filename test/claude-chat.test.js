@@ -451,17 +451,23 @@ test("onProgress fires after each chat with (done, total, fileCount)", async () 
   assert.equal(done.failed, 1);
 });
 
-// --- outputsName: the UTC date slice, the script's behavior
+// --- outputsName: UTC date and time to the second, so same-day runs don't collide
 
-test("outputsName slices the UTC date, not the local one", () => {
-  // 2026-11-04 22:50 in -05:00 is already 2026-11-05 UTC — the name carries the UTC day
-  assert.equal(outputsName(new Date("2026-11-04T22:50:00-05:00")), "claude-chat-outputs-2026-11-05.json");
-  assert.equal(outputsName(new Date("2026-11-04T12:00:00Z")), "claude-chat-outputs-2026-11-04.json");
+test("outputsName carries UTC date and time to the second (YYYY-MM-DD-HHMMSSZ)", () => {
+  // 2026-11-04 22:50:05 in -05:00 is already 2026-11-05 03:50:05 UTC
+  assert.equal(outputsName(new Date("2026-11-04T22:50:05-05:00")), "claude-chat-outputs-2026-11-05-035005Z.json");
+  assert.equal(outputsName(new Date("2026-11-04T12:00:00Z")), "claude-chat-outputs-2026-11-04-120000Z.json");
+  assert.equal(outputsName(new Date("2026-01-31T00:05:09.999Z")), "claude-chat-outputs-2026-01-31-000509Z.json");
+  // two runs a second apart on the same day get distinct, ascending names
+  const a = outputsName(new Date("2026-11-04T12:00:00Z"));
+  const b = outputsName(new Date("2026-11-04T12:00:01Z"));
+  assert.notEqual(a, b);
+  assert.ok(b > a, `${b} sorts after ${a}`);
 });
 
-test("page.js saves with conflictAction overwrite: a same-day re-save replaces the day's file", async () => {
+test("page.js saves with conflictAction overwrite: only a same-second re-save collides", async () => {
   // the page is DOM wiring, so its request is pinned at the source, as etsy.test.js does;
-  // the smoke's second chat run proves the overwrite in a real Chrome
+  // the smoke's second chat run proves two same-day runs land in separate timestamped files
   const { readFileSync } = await import("node:fs");
   const src = readFileSync(new URL("../src/modules/claude-chat/page.js", import.meta.url), "utf8");
   assert.match(src, /trackDownload\(chrome\.downloads, \{ url: blobUrl, filename, conflictAction: "overwrite" \}/);

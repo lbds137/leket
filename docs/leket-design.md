@@ -67,7 +67,7 @@ evidence.
     delete verified gone by read-back before the rest.
 - **Claude chat outputs** (claude.ai/chat pages) — paste the generated chat list
   (`window.CLAUDE_OUTPUT_CHATS` line); lists and downloads each chat's
-  /mnt/user-data/outputs/ files, text inline, the rest base64, into one dated JSON.
+  /mnt/user-data/outputs/ files, text inline, the rest base64, into one timestamped JSON.
 - **Reddit** (post pages) — fetch `/comments/<id>.json?raw_json=1&limit=500`, save
   `reddit-<id>.json`. The save runs in the module's offscreen document, not the popup
   (owner call 11-04, after review rounds 1–2: a popup dies on focus loss, and a
@@ -84,7 +84,7 @@ evidence.
   (`/api/v3/ajax/member/conversations/detail/<id>/message-list` with `offset` +
   `fetch_older=true`), dedupes on `conversation_message_id`, stops only after two
   consecutive pages bring nothing new (offset pages overlap), keeps the script's flat
-  400 ms pause between pages, and downloads one `etsy-conversations-<date>.json`.
+  400 ms pause between pages, and downloads one `etsy-conversations-<date>-<time>Z.json`.
   Conversation ids come from a popup input, else the open `/messages/<id>` address.
   No redaction: the file holds the messages as Etsy returned them, and hiding a name is
   the reader's job (Lila 2026-11-09: it belongs on the consumer, not the producer; the
@@ -129,8 +129,8 @@ one converter at a time as TASK-32 moves the one-off scripts in.
 | `discord-<name>-<channel id>.zip` (or `-partN.zip`; the messages are in part 1), or the `.json` inside it | `leket convert discord` (Markdown transcript; TASK-32.1) |
 | `reddit-<post id>.json` | `leket reddit --from-json` (the same .md, plus the images saved to disk; TASK-32.2) |
 | `reddit-<post id>.md` | opens directly |
-| `claude-chat-outputs-<date>.json` | read directly (no tool wired yet) |
-| `etsy-conversations-<date>.json` | Jackalope's archive tooling (filename kept identical; a same-day save overwrites it; unredacted, so the reader's guard hides any name) |
+| `claude-chat-outputs-<date>-<time>Z.json` | read directly (no tool wired yet; UTC to the second so same-day runs don't overwrite each other) |
+| `etsy-conversations-<date>-<time>Z.json` | external archive tooling (UTC to the second since 0.20.32 so same-day saves don't overwrite each other; unredacted, so the reader's guard hides any name) |
 
 `chrome.downloads.download` with `saveAs: false` lands in ~/Downloads under the given
 filename — the same place the scripts' Blob-plus-click put it. (Chrome's own

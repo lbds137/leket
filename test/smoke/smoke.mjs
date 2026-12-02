@@ -1353,7 +1353,9 @@ async function scenarios(cdp, downloads) {
     console.log("smoke: claude chat outputs");
     const chatTab = await open(CLAUDE_CHAT);
     await clickPopup("Save chat outputs");
-    const cp = (await target((s) => s.type === "page" && /\/src\/modules\/claude-chat\/page\.html\?tab=\d+$/.test(s.url), "the chat outputs page (with its tab id)")).sessionId;
+    const cpTarget = await target((s) => s.type === "page" && /\/src\/modules\/claude-chat\/page\.html\?tab=\d+$/.test(s.url), "the chat outputs page (with its tab id)");
+    const cp = cpTarget.sessionId;
+    const chatTabId = new URL(cpTarget.url).searchParams.get("tab");
     await wired(cp, "outputs-run", "chat");
     // TASK-76: opened from a claude.ai/chat/<uuid> tab, the box pre-fills with that chat
     // and shows the prefill note; editing/pasting hides the note.
@@ -1394,7 +1396,8 @@ async function scenarios(cdp, downloads) {
       `chat: the run probes the org, saves one output and names the failed chats (it said: ${end.t} [${end.cls}])`);
     check(JSON.stringify(end.fails) === JSON.stringify([`a gone chat (${CHAT_GONE}): 404 list-files?prefix=`, `${CHAT_NAMELESS}: 404 list-files?prefix=`]),
       `chat: the failure list names the gone chat by its name and id, the nameless one by its id (${JSON.stringify(end.fails)})`);
-    if (check(/^claude-chat-outputs-\d{4}-\d{2}-\d{2}\.json$/.test(name || ""), `chat: the dated file is on disk (${name})`)) {
+    const chatFileRe = /^claude-chat-outputs-\d{4}-\d{2}-\d{2}-\d{6}Z\.json$/;
+    if (check(chatFileRe.test(name || ""), `chat: the timestamped file is on disk (${name})`)) {
       const saved = JSON.parse(readFileSync(join(downloads, name), "utf8"));
       const [ok, gone, nameless] = saved;
       check(saved.length === 3, `chat: the file holds all three chats (${saved.length})`);
@@ -1405,7 +1408,10 @@ async function scenarios(cdp, downloads) {
       check(gone?.chat === CHAT_GONE && gone.error === "404 list-files?prefix=" && gone.files.length === 0, `chat: the gone chat's entry carries its error (${gone?.error})`);
     }
 
-    // a same-day re-save replaces the day's file: no "(1)" copy beside it
+    // TASK-15: a same-day re-save in a later UTC second lands in a second timestamped file
+    // rather than overwriting the first (and never creates a "(1)" copy)
+    const firstChatSec = Math.floor(Date.now() / 1000);
+    await waitFor(() => Math.floor(Date.now() / 1000) > firstChatSec && true, "the next UTC second", 3000);
     await evalIn(cp, `(() => { const p = document.getElementById("outputs-status"); p.textContent = ""; p.className = "";
       document.getElementById("outputs-run").click(); return true; })()`);
     const again = await waitFor(() => evalIn(cp, `(() => { const p = document.getElementById("outputs-status"); const t = p.hidden ? "" : p.textContent;
@@ -1417,14 +1423,63 @@ async function scenarios(cdp, downloads) {
     const settled = await extEval(`chrome.downloads.search({ filenameRegex: "claude-chat-outputs-" }).then((d) => d.length)`);
     check(settled === 2, `chat: no further chat download started (${settled} in Chrome's list)`);
     const files = landed().filter((f) => f.startsWith("claude-chat-outputs-"));
-    // one file, or two when a UTC midnight fell between the runs — never a "(1)" copy
-    check(files.length >= 1 && files.length <= 2 && files.every((f) => /^claude-chat-outputs-\d{4}-\d{2}-\d{2}\.json$/.test(f)) && (files.length === 1 || files[1] > files[0]),
-      `chat: the second run replaced the day's file, no renamed copy (found: ${files.join(", ")})`);
+    check(files.length === 2 && files.every((f) => chatFileRe.test(f)) && files[1] > files[0],
+      `chat: the second run landed beside the first in a newer timestamped file, no renamed copy (found: ${files.join(", ")})`);
+
+    // #290 lows: (1) a late chrome.tabs.get resolution must not overwrite an edited #chats
+    // box; (2) clicking #outputs-run before tabs.get resolves blocks the late prefill;
+    // (3) clicking #outputs-run without editing #chats hides #outputs-prefill
+    await extEval(`chrome.tabs.create({ url: chrome.runtime.getURL("src/modules/claude-chat/page.html") }), true`);
+    const lateTarget = await target((s) => s.type === "page" && s.targetId !== cpTarget.targetId && /\/src\/modules\/claude-chat\/page\.html$/.test(s.url), "the bare chat outputs page");
+    const lp = lateTarget.sessionId;
+    await wired(lp, "outputs-run", "chat-late");
+    await cdp.send("Page.enable", {}, lp);
+    const { identifier: lateScriptId } = await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
+      source: `if (location.search.includes("tab=") && typeof chrome !== "undefined" && chrome.tabs) {
+        const origGet = chrome.tabs.get.bind(chrome.tabs);
+        chrome.tabs.get = (id) => new Promise((resolve, reject) => {
+          window.__releaseTabsGet = () => origGet(id).then(
+            (t) => { resolve(t); return true; },
+            (e) => { reject(e); throw e; },
+          );
+        });
+      }`,
+    }, lp);
+    await evalIn(lp, `location.replace(location.pathname + "?tab=${chatTabId}"), true`);
+    await waitFor(() => evalIn(lp, `typeof window.__releaseTabsGet === "function"`), "delayed chrome.tabs.get in prefill", 10000);
+    const editedValue = JSON.stringify([[CHAT_OK, "edited before prefill", "smoke"]]);
+    await evalIn(lp, `(() => { const box = document.getElementById("chats");
+      box.value = ${JSON.stringify(editedValue)};
+      box.dispatchEvent(new Event("input")); return true; })()`);
+    const afterLate = await evalIn(lp, `(async () => { await window.__releaseTabsGet(); await Promise.resolve(); await Promise.resolve();
+      return { value: document.getElementById("chats").value, hidden: document.getElementById("outputs-prefill").hidden }; })()`);
+    check(afterLate.value === editedValue && afterLate.hidden === true,
+      `chat: a late tabs.get resolution does not overwrite edited #chats (${JSON.stringify(afterLate)})`);
+
+    // click before prefill resolves: runSeq > 0 blocks the late fill and keeps the note hidden
+    await evalIn(lp, `location.replace(location.pathname + "?tab=${chatTabId}"), true`);
+    await waitFor(() => evalIn(lp, `typeof window.__releaseTabsGet === "function"`), "delayed chrome.tabs.get before click", 10000);
+    await evalIn(lp, `document.getElementById("outputs-run").click(), true`);
+    await waitFor(() => evalIn(lp, `!document.getElementById("outputs-status").hidden`), "click-before-prefill status line", 5000);
+    const afterClickRace = await evalIn(lp, `(async () => { await window.__releaseTabsGet(); await Promise.resolve(); await Promise.resolve();
+      return { value: document.getElementById("chats").value, hidden: document.getElementById("outputs-prefill").hidden }; })()`);
+    check(afterClickRace.value === "" && afterClickRace.hidden === true,
+      `chat: clicking #outputs-run before tabs.get resolves blocks late prefill (${JSON.stringify(afterClickRace)})`);
+
+    await cdp.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: lateScriptId }, lp);
+    await evalIn(lp, `location.replace(location.pathname + "?tab=${chatTabId}"), true`);
+    await waitFor(() => evalIn(lp, `!document.getElementById("outputs-prefill").hidden && !!document.getElementById("chats").value`),
+      "the second chat page to prefill", 10000);
+    await evalIn(lp, `(() => { chrome.tabs.get = () => Promise.reject(new Error("gone"));
+      document.getElementById("outputs-run").click(); return true; })()`);
+    const hidOnClick = await waitFor(() => evalIn(lp, `document.getElementById("outputs-prefill").hidden && !document.getElementById("outputs-status").hidden`),
+      "prefill note to hide on outputs-run click", 5000).catch(soft(() => false));
+    check(hidOnClick === true, "chat: clicking #outputs-run without editing #chats hides #outputs-prefill");
   });
 
   // ---- etsy: popup -> the module's page, prefilled from the tab, which pages the synthetic
-  // message-list endpoint and saves over one file four times: twice from the prefilled
-  // box, then from an emptied box, then with a second id that fails ----
+  // message-list endpoint and saves timestamped files: twice from the prefilled box across
+  // distinct seconds, then from an emptied box, then with a second id that fails ----
   await scenario("etsy", async () => {
     console.log("smoke: etsy save");
     await open(ETSY_CONVO);
@@ -1437,10 +1492,19 @@ async function scenarios(cdp, downloads) {
     check(prefilled === ETSY_ID, `etsy: the ids box prefills from the tab's address (${prefilled})`);
     const convoLead = await evalIn(ep, `(() => {
       const m = document.getElementById("etsy-more"), n = document.getElementById("etsy-prefill");
-      return { open: m.open, note: n.textContent };
+      return { open: m.open, note: n.textContent, role: n.getAttribute("role"),
+        hasLabel: !!m.querySelector('label[for="ids"]'), hasBox: !!m.querySelector('textarea#ids') };
     })()`);
-    check(convoLead.open === false && convoLead.note === `Ready to save conversation ${ETSY_ID} from your open Etsy tab.`,
-      `etsy: conversation tab keeps More options closed and shows the open-tab note (${JSON.stringify(convoLead)})`);
+    check(convoLead.open === false && convoLead.role === "status" && convoLead.hasLabel && convoLead.hasBox
+      && convoLead.note === `Ready to save conversation ${ETSY_ID} from your open Etsy tab.`,
+      `etsy: conversation tab keeps More options closed with status role and tucked paste box (${JSON.stringify(convoLead)})`);
+    // keyboard focus on More options summary shows the :focus-visible ring
+    await evalIn(ep, `document.querySelector("#etsy-more > summary").focus(), true`);
+    await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "Shift", code: "ShiftLeft", windowsVirtualKeyCode: 16 }, ep);
+    await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Shift", code: "ShiftLeft", windowsVirtualKeyCode: 16 }, ep);
+    const etsyRing = await evalIn(ep, `(() => { const s = document.querySelector("#etsy-more > summary");
+      const c = s && getComputedStyle(s); const r = c && [c.outlineStyle, c.outlineWidth, c.outlineOffset].join(" "); s?.blur(); return r; })()`);
+    check(etsyRing === "solid 2px 2px", `etsy: keyboard focus on More options shows the focus ring (${etsyRing})`);
     const etsyState = `(() => { const s = document.getElementById("etsy-status"), b = document.getElementById("etsy-bar");
       return { t: s.hidden ? "" : s.textContent, cls: s.className,
         bar: b.hidden ? null : [b.value, b.max], fails: [...document.getElementById("etsy-fails").children].map((li) => li.textContent) }; })()`;
@@ -1448,43 +1512,60 @@ async function scenarios(cdp, downloads) {
     // click — a round's "Saved" stays up until the next run's first progress line, and
     // each round must read its own end — then its end line, Chrome's finished count and
     // the file on disk
-    const first = {}; // round 1's file name and extracted_at
-    const save = async (round, ids) => {
-      await evalIn(ep, `(() => { const p = document.getElementById("etsy-status"); p.textContent = ""; p.className = "";
-        ${ids === null ? "" : `document.getElementById("ids").value = ${JSON.stringify(ids)};`}
-        document.getElementById("etsy-run").click(); return true; })()`);
-      // progress lines ("Conversation 1/1 …", "Saving…") carry no class, so any warn line is an end
-      const end = await waitFor(() => evalIn(ep, etsyState).then((s) => (s.t.startsWith("Saved") || s.t.startsWith("The download") || s.cls === "warn") && s),
-        `etsy save ${round}'s end line`, 20000).catch(soft((e) => ({ t: e.message, fails: [] })));
-      const done = await waitFor(() => extEval(`chrome.downloads.search({ filenameRegex: "etsy-conversations-", state: "complete" }).then((d) => d.length)`)
-        .then((n) => n >= round && n), `etsy round ${round}'s finished download`).catch(soft((e) => e.message));
-      check(done === round, `etsy save ${round}: Chrome finished ${round} Etsy download(s) so far (${done})`);
-      await sleep(200); // a renamed copy would have a moment to land: Chrome's count, read again, still matches
-      const settled = await extEval(`chrome.downloads.search({ filenameRegex: "etsy-conversations-" }).then((d) => d.length)`);
-      check(settled === round, `etsy save ${round}: no further Etsy download started (${settled} in Chrome's list)`);
-      // one dated file, overwritten each round. Named by the UTC date, so a midnight UTC
-      // between rounds puts the later rounds' file beside round 1's; the name is read
-      // from disk, not recomputed here, so a midnight between the page's naming and this
-      // check can't redden it (sorted, a later date sorts after round 1's)
-      const files = landed().filter((f) => f.startsWith("etsy-"));
-      const name = files[files.length - 1];
-      const shapeOk = round === 1 ? files.length === 1
-        : files[0] === first.name && (files.length === 1 || (files.length === 2 && name > first.name));
-      let saved = null, text = "";
-      if (check(shapeOk && files.every((f) => /^etsy-conversations-\d{4}-\d{2}-\d{2}\.json$/.test(f)),
-        `etsy save ${round}: one dated file on disk, no renamed copy (found: ${files.join(", ") || "none"})`)) {
-        text = readFileSync(join(downloads, name), "utf8");
-        saved = JSON.parse(text);
-        // each round's file is that round's: the overwrite replaced the content, not just ran
-        if (round === 1) Object.assign(first, { name, at: saved.extracted_at });
-        else check(typeof saved.extracted_at === "string" && saved.extracted_at !== first.at,
-          `etsy save ${round}: the file is this save's (extracted_at ${first.at} -> ${saved.extracted_at})`);
-        first.at = saved.extracted_at;
+    const etsyFileRe = /^etsy-conversations-\d{4}-\d{2}-\d{2}-\d{6}Z\.json$/;
+    const prev = { count: 0, name: "", at: "" }; // previous round's file count, latest name and extracted_at
+    const save = async (round, ids, { distinctSecond = false, sameSecondAs = null } = {}) => {
+      if (distinctSecond) {
+        const curSec = Math.floor(Date.now() / 1000);
+        await waitFor(() => Math.floor(Date.now() / 1000) > curSec && true, "the next UTC second", 3000);
       }
-      // the later rounds compare against round 1's file: without it each would fail for
-      // round 1's reason, so the scenario stops here with that reason alone
-      if (round === 1 && !first.name) throw new Error("etsy save 1 landed no file, so the overwrite rounds have nothing to compare against");
-      return { end, saved, text };
+      if (sameSecondAs) {
+        // pin Date.prototype.toISOString to the target file's UTC second so outputName()
+        // deterministically collides with it and proves conflictAction: "overwrite"
+        const m = /^etsy-conversations-(\d{4}-\d{2}-\d{2})-(\d{2})(\d{2})(\d{2})Z\.json$/.exec(sameSecondAs);
+        const pinnedIso = `${m[1]}T${m[2]}:${m[3]}:${m[4]}.999Z`;
+        await evalIn(ep, `(() => { window.__origToISO = Date.prototype.toISOString;
+          Date.prototype.toISOString = () => ${JSON.stringify(pinnedIso)}; return true; })()`);
+      }
+      try {
+        await evalIn(ep, `(() => { const p = document.getElementById("etsy-status"); p.textContent = ""; p.className = "";
+          ${ids === null ? "" : `document.getElementById("ids").value = ${JSON.stringify(ids)};`}
+          document.getElementById("etsy-run").click(); return true; })()`);
+        // progress lines ("Conversation 1/1 …", "Saving…") carry no class, so any warn line is an end
+        const end = await waitFor(() => evalIn(ep, etsyState).then((s) => (s.t.startsWith("Saved") || s.t.startsWith("The download") || s.cls === "warn") && s),
+          `etsy save ${round}'s end line`, 20000).catch(soft((e) => ({ t: e.message, fails: [] })));
+        const done = await waitFor(() => extEval(`chrome.downloads.search({ filenameRegex: "etsy-conversations-", state: "complete" }).then((d) => d.length)`)
+          .then((n) => n >= round && n), `etsy round ${round}'s finished download`).catch(soft((e) => e.message));
+        check(done === round, `etsy save ${round}: Chrome finished ${round} Etsy download(s) so far (${done})`);
+        await sleep(200); // a renamed copy would have a moment to land: Chrome's count, read again, still matches
+        const settled = await extEval(`chrome.downloads.search({ filenameRegex: "etsy-conversations-" }).then((d) => d.length)`);
+        check(settled === round, `etsy save ${round}: no further Etsy download started (${settled} in Chrome's list)`);
+        // timestamped UTC files: distinct seconds land beside earlier saves; same-second
+        // reruns overwrite cleanly without a "(1)" copy
+        const files = landed().filter((f) => f.startsWith("etsy-"));
+        const name = files[files.length - 1];
+        const countOk = round === 1 ? files.length === 1
+          : sameSecondAs ? files.length === prev.count && name === sameSecondAs
+          : distinctSecond ? files.length === prev.count + 1 && name > prev.name
+          : files.length >= prev.count && files.length <= prev.count + 1 && name >= prev.name;
+        let saved = null, text = "";
+        if (check(countOk && files.every((f) => etsyFileRe.test(f)),
+          `etsy save ${round}: timestamped file(s) on disk, no renamed copy (found: ${files.join(", ") || "none"})`)) {
+          text = readFileSync(join(downloads, name), "utf8");
+          saved = JSON.parse(text);
+          if (round > 1 && !sameSecondAs) {
+            check(typeof saved.extracted_at === "string" && saved.extracted_at !== prev.at,
+              `etsy save ${round}: the newest file is this save's (extracted_at ${prev.at} -> ${saved.extracted_at})`);
+          }
+          Object.assign(prev, { count: files.length, name, at: saved.extracted_at });
+        }
+        if (round === 1 && !prev.name) throw new Error("etsy save 1 landed no file, so later rounds have nothing to compare against");
+        return { end, saved, text };
+      } finally {
+        if (sameSecondAs) {
+          await evalIn(ep, `(() => { if (window.__origToISO) { Date.prototype.toISOString = window.__origToISO; delete window.__origToISO; } return true; })()`);
+        }
+      }
     };
 
     // the page reads this as its collectConversations pauseMs: Etsy's synthetic web
@@ -1506,9 +1587,10 @@ async function scenarios(cdp, downloads) {
     await evalIn(ep, `(() => { const s = document.getElementById("etsy-status"); s.textContent = ""; s.className = "";
       document.getElementById("ids").value = ${JSON.stringify(ETSY_ID)}; return true; })()`);
 
-    // rounds 1 and 2: the prefilled box, a clean save, the messages as Etsy returned them
+    // rounds 1 and 2: the prefilled box, a clean save, round 2 in a later UTC second so
+    // it lands beside round 1 instead of overwriting it
     for (const round of [1, 2]) {
-      const { end, saved } = await save(round, null);
+      const { end, saved } = await save(round, null, { distinctSecond: round === 2 });
       check(end.t === "Saved 1 conversation, 2 messages." && end.cls === "ok",
         `etsy save ${round}: the page reports a clean save (it said: ${end.t} [${end.cls}])`);
       check(JSON.stringify(end.bar) === "[1,1]" && end.fails.length === 0, `etsy save ${round}: the bar is full and nothing failed (bar ${JSON.stringify(end.bar)}, ${end.fails.length} failures)`);
@@ -1527,15 +1609,16 @@ async function scenarios(cdp, downloads) {
       if (saved) check(saved.conversations?.[0]?.id === ETSY_ID, `etsy save 3: the file is the tab's conversation (${saved.conversations?.[0]?.id})`);
     }
 
-    // round 4: a second id whose first page fails — named on the end line, in the
-    // failure list and in the file
+    // round 4: a second id whose first page fails — pinned to round 3's UTC second so it
+    // deterministically proves same-second overwrite replaces round 3's 1-convo file with
+    // round 4's 2-convo payload (no "(1)" copy)
     {
-      const { end, saved } = await save(4, `${ETSY_ID}, ${ETSY_GONE}`);
+      const { end, saved } = await save(4, `${ETSY_ID}, ${ETSY_GONE}`, { sameSecondAs: prev.name });
       check(end.t === "Saved 2 conversations, 2 messages, 1 with errors (listed in the file)." && end.cls === "warn",
         `etsy save 4: the failed conversation reaches the end line (it said: ${end.t} [${end.cls}])`);
       check(JSON.stringify(end.fails) === JSON.stringify([`${ETSY_GONE}: HTTP 500 at offset 0`]), `etsy save 4: the failure list names it (${JSON.stringify(end.fails)})`);
-      if (saved) check(saved.conversations?.[1]?.id === ETSY_GONE && saved.conversations[1].error === "HTTP 500 at offset 0",
-        `etsy save 4: the file carries its error (${saved.conversations?.[1]?.error})`);
+      if (saved) check(saved.conversations?.length === 2 && saved.conversations[1].id === ETSY_GONE && saved.conversations[1].error === "HTTP 500 at offset 0",
+        `etsy save 4: same-second overwrite replaced the file with 2 conversations and the error (${saved.conversations?.length}, ${saved.conversations?.[1]?.error})`);
     }
 
     // rounds 5 and 6: Chrome refuses the download, by a throw at the call (as its schema
@@ -1580,6 +1663,32 @@ async function scenarios(cdp, downloads) {
     })()`), "the inbox tab's Etsy prefill note").catch(soft((e) => ({ note: e.message })));
     check(inboxLead.open === true && inboxLead.ids === "" && /No Etsy conversation was open in that tab/.test(inboxLead.note),
       `etsy: non-conversation Etsy tab opens More options with guidance (${JSON.stringify(inboxLead)})`);
+
+    // opening the Etsy page bare (no ?tab=) opens More options with tabless wording
+    await extEval(`chrome.tabs.create({ url: chrome.runtime.getURL("src/modules/etsy/page.html") }), true`);
+    const bareEtsyPage = await target((s) => s.type === "page" && /\/src\/modules\/etsy\/page\.html$/.test(s.url), "the bare Etsy page");
+    const bp = bareEtsyPage.sessionId;
+    await wired(bp, "etsy-run", "etsy-bare");
+    const bareLead = await waitFor(() => evalIn(bp, `(() => {
+      const m = document.getElementById("etsy-more"), n = document.getElementById("etsy-prefill");
+      return n.textContent && { open: m.open, note: n.textContent, ids: document.getElementById("ids").value };
+    })()`), "the bare Etsy page's prefill note").catch(soft((e) => ({ note: e.message })));
+    check(bareLead.open === true && bareLead.ids === "" && /This page isn't linked to an Etsy tab/.test(bareLead.note),
+      `etsy: tabless open opens More options with tabless guidance (${JSON.stringify(bareLead)})`);
+
+    // opening the Etsy page with a non-Etsy tab whose pathname still looks like /messages/<id>
+    // must NOT prefill that id (validates tab origin against registry.match)
+    const foreignTabId = await extEval(`chrome.tabs.create({ url: "https://example.com/messages/777777" }).then((t) => t.id)`);
+    await extEval(`chrome.tabs.create({ url: chrome.runtime.getURL("src/modules/etsy/page.html?tab=${foreignTabId}") }), true`);
+    const foreignEtsyPage = await target((s) => s.type === "page" && s.url.endsWith(`/src/modules/etsy/page.html?tab=${foreignTabId}`), "the Etsy page for a non-Etsy tab");
+    const fp = foreignEtsyPage.sessionId;
+    await wired(fp, "etsy-run", "etsy-foreign");
+    const foreignLead = await waitFor(() => evalIn(fp, `(() => {
+      const m = document.getElementById("etsy-more"), n = document.getElementById("etsy-prefill");
+      return n.textContent && { open: m.open, note: n.textContent, ids: document.getElementById("ids").value };
+    })()`), "the non-Etsy tab's Etsy prefill note").catch(soft((e) => ({ note: e.message })));
+    check(foreignLead.open === true && foreignLead.ids === "" && /This page isn't linked to an Etsy tab/.test(foreignLead.note),
+      `etsy: non-Etsy tab with /messages/<id> path is rejected and does not prefill (${JSON.stringify(foreignLead)})`);
   });
 
   // ---- youtube: popup -> the module's page (opened inactive, so the video tab stays
