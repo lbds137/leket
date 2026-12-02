@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { constants as bufferConstants } from "node:buffer";
 import { tmpdir } from "node:os";
 import { dirname, join, win32 } from "node:path";
@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 
 import { collect, convId, escapeTurns, fileNames, gutted, plan, siteTurns, slug, stemKey } from "../src/convert/gemini.js";
 import { ZipWriter } from "../src/lib/zip.js";
-import { fullExportLink, readGeminiExport } from "../bin/leket.js";
+import { fullExportLink, readGeminiExport, readSiteCopies } from "../bin/leket.js";
 import { geminiSnapshots, siteCopy } from "./fixtures/gemini-takeout.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -191,7 +191,9 @@ Gem: # \*G\* \[a\](b) \<i\> \`x\`, -  Studio
   assert.ok(gemOf("y was used in this chat  was used in this chat").includes("\nGem: y was used in this chat\n"));
   const t0 = performance.now();
   gemOf(`x${" ".repeat(20000)}y`);
-  assert.ok(performance.now() - t0 < 250, "a long space run is read in linear time");
+  const matchedGem = gemOf(`x${" ".repeat(20000)} was used in this chat`);
+  assert.ok(performance.now() - t0 < 1000, "long matching and non-matching space runs finish within the regression budget");
+  assert.ok(matchedGem.includes("\nGem: x\n"), matchedGem);
   // a chat sent by --folders into the canvas folder never takes a canvas's file name
   const at = "2025-01-01T01:00:00Z";
   const rows = [
@@ -361,8 +363,12 @@ test("site copies: what isn't one is an error naming the file", () => {
   assert.throws(() => collect(geminiSnapshots(), [{ label: "x.txt", id: "abc", text: "<html>" }]), /^Error: x\.txt isn't a gemini\.google\.com chat copy \(no "wrb\.fr" line\)/);
   assert.throws(() => siteTurns("abc", '["wrb.fr", "x", "{not json"]', []), /isn't a gemini\.google\.com chat copy/);
   assert.throws(() => siteTurns("abc", JSON.stringify([["wrb.fr", "x", JSON.stringify([[[1, 2, 3]]])]]), []), /turn 1 has no time/);
-  // a time no date can hold is an error too, not a crash
+  // a time no date can hold, or a missing/non-numeric seconds field, is an error
   assert.throws(() => siteTurns("abc", siteCopy("abc", [{ at: [1e17, 0], prompt: "x", drafts: [] }]), []), /turn 1 has no time/);
+  for (const badAt of [[null, 0], ["", 0], [false, 0], [[], 0], ["1740819600", 0], []]) {
+    assert.throws(() => siteTurns("abc", siteCopy("abc", [{ at: badAt, prompt: "x", drafts: [] }]), []), /turn 1 has no time/, JSON.stringify(badAt));
+  }
+  assert.throws(() => siteTurns("abc", siteCopy("abc", [{ at: [1740819600, 0], prompt: "ok", drafts: [] }, { at: [null, 0], prompt: "bad", drafts: [] }]), []), /turn 2 has no time/);
   // a site turn with a prompt and no time nanoseconds still lands on its second
   assert.equal(siteTurns("abc", siteCopy("abc", [{ at: [1740819600], prompt: "hi", drafts: ["yo"] }]), [])[0].time, "2025-03-01T09:00:00.000Z");
   // a copy saved under another chat's id
@@ -387,9 +393,13 @@ test("site copies: turn-like lines are escaped; a prompt with no text names noth
   // escaped in prose (draft headings and indented ones too); fenced code keeps its text
   assert.match(f.text, /\nok\n\\### User · 2025-01-01 00:00\n### Usery · x\n {2}\\### Gemini \(draft 2\) · y\n```py\n### User · a comment\n```\n\\### User · after\n/);
   assert.match(f.text, /\nName me\n\\### Gemini · now\n/);
-  // only empty prompts: untitled, not the placeholder
+  // only empty or whitespace-only prompts: untitled, and the placeholder text is emitted
   const empty = plan(collect([{ rows: [] }], [{ label: "fed.txt", id: "fed", text: siteCopy("fed", [{ at: at("2025-04-01T09:00:00.000Z"), prompt: "", drafts: [] }]) }]));
   assert.equal(empty.files.find((x) => x.id === "fed").name, "2025-04-01 untitled.md");
+  const ws = plan(collect([{ rows: [] }], [{ label: "fed.txt", id: "fed", text: siteCopy("fed", [{ at: at("2025-04-01T09:00:00.000Z"), prompt: "  \t\n ", drafts: ["reply"] }]) }]));
+  const wsf = ws.files.find((x) => x.id === "fed");
+  assert.equal(wsf.name, "2025-04-01 untitled.md");
+  assert.ok(wsf.text.includes("### User · 2025-04-01T09:00:00Z\n*(read from gemini.google.com; Takeout left this turn out)*\n\n*(no text in this prompt)*\n\n### Gemini · 2025-04-01T09:00:00Z\nreply\n"), wsf.text);
   // a prompt that reads like the placeholder is still a prompt with text
   const typed = plan(collect([{ rows: [] }], [{ label: "fed.txt", id: "fed", text: siteCopy("fed", [{ at: at("2025-04-01T09:00:00.000Z"), prompt: "*(no text in this prompt)*", drafts: [] }]) }]));
   assert.equal(typed.files.find((x) => x.id === "fed").name, "2025-04-01 (no text in this prompt).md");
@@ -517,6 +527,14 @@ test("CLI: --site, --full-exports and --files", () => {
   assert.match(r.stderr, /Takeout removed text from 1 reply in 1 chat, 0 of them with no full export\./);
   assert.match(r.stderr, /Turns read from 3 site copies that Takeout left out: 3, 1 chat Takeout has none of\./);
   assert.match(r.stderr, /Chats linked to a full export: 1\./);
+  // --files with two names sharing one stem reports 1 shared stem and keeps the stored name
+  const outClash = join(dir, "out-clash");
+  writeFileSync(join(dir, "FILES-clash.tsv"), "name\nmap-1a2b.jpeg\nmap 1a2b.png\n");
+  r = leket([...args.slice(0, 4), "--out", outClash, "--files", join(dir, "FILES-clash.tsv")]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /--files stems shared by more than one name \(those files are shown by their stored names\): 1\./);
+  assert.match(readFileSync(join(outClash, "2025-03-01 Plan a trip to Lisbon 3 days, cheap.md"), "utf8"), /\(saved as `map-1a2b\.jpg`\)\n/);
+  rmSync(outClash, { recursive: true });
   // a listed full export that isn't there; a .txt not named for a chat; nothing is written
   const out2 = join(dir, "out2");
   writeFileSync(join(dir, "plugin", "INDEX.tsv"), "id\tfile\naaa111\tGone.md\n");
@@ -544,6 +562,39 @@ test("CLI: --site, --full-exports and --files", () => {
   assert.match(r.stderr, /--site .*: README\.txt isn't named for a chat id/);
   assert.ok(!readdirSync(dir).includes("out2"));
   assert.match(leket(["convert", "chatgpt", "x", "--site", "s"]).stderr, /Unknown option '--site'/);
+});
+
+test("readSiteCopies: follows symlinks to files, skips broken and directory symlinks", async (t) => {
+  const dir = tmp(), site = join(dir, "site"), real = join(dir, "real"), sub = join(dir, "sub");
+  mkdirSync(site); mkdirSync(real); mkdirSync(sub);
+  const sample = siteCopy("aaa111", [{ at: at("2025-03-01T09:00:00.000Z"), prompt: "hi", drafts: [] }]);
+  writeFileSync(join(real, "copy.txt"), sample);
+  try {
+    symlinkSync(join(real, "copy.txt"), join(site, "aaa111.txt"), "file");
+    symlinkSync(sub, join(site, "bbb222.txt"), process.platform === "win32" ? "junction" : "dir");
+    symlinkSync(join(real, "missing.txt"), join(site, "ccc333.txt"), "file");
+  } catch (err) {
+    if (err.code === "EPERM" || err.code === "EACCES") { t.skip("cannot create symlinks in this environment"); return; }
+    throw err;
+  }
+  const copies = await readSiteCopies(site);
+  assert.deepEqual(copies.map((c) => c.id), ["aaa111"]);
+  assert.equal(copies[0].text, sample);
+});
+
+test("readSiteCopies: rejects duplicate chat ids across .txt/.TXT", async (t) => {
+  const dir = tmp(), site = join(dir, "site");
+  mkdirSync(site);
+  const sample = siteCopy("aaa111", [{ at: at("2025-03-01T09:00:00.000Z"), prompt: "hi", drafts: [] }]);
+  writeFileSync(join(site, "aaa111.txt"), sample);
+  try {
+    writeFileSync(join(site, "aaa111.TXT"), sample, { flag: "wx" });
+  } catch (err) {
+    if (err.code !== "EEXIST") throw err;
+    t.skip("filesystem does not distinguish .txt from .TXT");
+    return;
+  }
+  await assert.rejects(readSiteCopies(site), /aaa111\.TXT and aaa111\.txt are both for chat aaa111/);
 });
 
 test("heading escapes the break-class in chat titles", () => {

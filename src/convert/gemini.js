@@ -1,8 +1,8 @@
 // `leket convert gemini`: Google Takeout's Gemini activity ("My Activity" JSON: one row per
 // prompt, Gemini's replies as HTML) → one Markdown file per chat, rebuilt from the
 // gemini.google.com/app/<id> link each row carries. Several Takeout snapshots are merged:
-// a row is the same row when its time and title match, and the first snapshot given keeps
-// it, so a later Takeout made after chats were deleted at the source loses nothing.
+// a row is the same row when its chat, time and title match, and the first snapshot given
+// keeps it, so a later Takeout made after chats were deleted at the source loses nothing.
 //
 //   # Title (the start of the first prompt: Takeout has no chat titles; --titles gives them)
 //
@@ -79,7 +79,7 @@ export function siteTurns(id, text, rows) {
   const used = new Set();
   const timed = turns.map((turn, k) => {
     const at = list(turn)[4];
-    const ms = Array.isArray(at) ? Math.floor(at[0] * 1000 + (typeof at[1] === "number" ? at[1] : 0) / 1e6) : NaN;
+    const ms = Array.isArray(at) && typeof at[0] === "number" ? Math.floor(at[0] * 1000 + (typeof at[1] === "number" ? at[1] : 0) / 1e6) : NaN;
     if (!Number.isFinite(ms) || Number.isNaN(new Date(ms).getTime())) throw bad(`turn ${k + 1} has no time`);
     return { turn, ms };
   }).sort((a, b) => a.ms - b.ms);
@@ -100,9 +100,10 @@ export function siteTurns(id, text, rows) {
     if (covered.has(i)) continue;
     const prompt = str(list(list(turn[2])[0])[0]);
     const drafts = list(list(turn[3])[0]).map((c) => str(list(list(c)[1])[0])).filter(Boolean);
+    const noText = !prompt.trim();
     out.push({
-      header: "Gemini Apps", time: new Date(ms).toISOString(), title: PROMPTED + (prompt || SITE_ONLY_PROMPT),
-      details: [{ url: `https://gemini.google.com/app/${id}` }], site: [...new Set(drafts)], noText: !prompt.trim(),
+      header: "Gemini Apps", time: new Date(ms).toISOString(), title: PROMPTED + (noText ? SITE_ONLY_PROMPT : prompt),
+      details: [{ url: `https://gemini.google.com/app/${id}` }], site: [...new Set(drafts)], noText,
     });
   }
   return out;
@@ -114,8 +115,8 @@ const bySecs = (a, b) => secs(a) - secs(b) || (a.time < b.time ? -1 : a.time > b
 
 // Snapshots in the order given ([{ label, rows }]) and site copies ([{ label, id, text }]) →
 // { rows (oldest first), other, siteTurns }: the Gemini rows of all the snapshots, each
-// (time, title) once, from the first snapshot that has it, and the site copies' turns that
-// no Takeout row covers; `other` counts rows of other Google products (a whole-account
+// (chat, time, title) once, from the first snapshot that has it, and the site copies' turns
+// that no Takeout row covers; `other` counts rows of other Google products (a whole-account
 // Takeout has those too).
 export function collect(snapshots, sites = []) {
   const seen = new Map();
