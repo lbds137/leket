@@ -77,9 +77,11 @@ test("no .gitattributes anywhere tracked (the smoke snapshot's exact-tracked-fil
   // export-subst — either would silently break suite.md's "the snapshot carries
   // exactly HEAD's tracked files" (a nested .gitattributes counts too). This repo
   // deliberately keeps none; adding one means revisiting that claim (and this
-  // tripwire) first. The rev-parse first: outside a git repo the throws-assertions
+  // tripwire) first. The root comes from rev-parse --show-toplevel — join(SETUP, "..")
+  // stops at .claude, and a pathspec given to git -C .claude would match inside
+  // .claude only. The rev-parse HEAD first: outside a git repo the throws-assertions
   // below would pass without checking anything.
-  const repo = join(SETUP, "..", "..");
+  const repo = execFileSync("git", ["-C", join(SETUP, "..", ".."), "rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
   execFileSync("git", ["-C", repo, "rev-parse", "HEAD"]);
   assert.throws(() => execFileSync("git", ["-C", repo, "cat-file", "-e", "HEAD:.gitattributes"]));
   assert.equal(execFileSync("git", ["-C", repo, "ls-files", "*.gitattributes"], { encoding: "utf8" }), "");

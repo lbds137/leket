@@ -248,12 +248,13 @@ if [ "$(id -u)" != 0 ]; then echo "test user FAILED: setup is not root (uid $(id
 echo "== test user (browser tier)"
 tbase=/var/lib/leket-cloud-smoke
 launcher=$tbase/leket-smoke.sh
+uenv=$tbase/env.user
 # A stale success signal must never survive into this run: the first thing the tier
 # does is drop the previous run's launcher and user env, and user_fail removes them
 # again on every failed validation — including the refusals below.
 tuser=${CLOUD_TEST_USER:-cloudtest}
-user_fail() { echo "test user FAILED: $1; the run's smoke step will fail (the unit suite still runs as root)"; rm -f "$launcher" /tmp/leket-smoke.sh "$envf.user"; exit 0; }
-rm -f "$launcher" /tmp/leket-smoke.sh "$envf.user"
+user_fail() { echo "test user FAILED: $1; the run's smoke step will fail (the unit suite still runs as root)"; rm -f "$launcher" /tmp/leket-smoke.sh "$uenv"; exit 0; }
+rm -f "$launcher" /tmp/leket-smoke.sh "$uenv"
 if [ "$tuser" = root ] || [ "$(id -u "$tuser" 2>/dev/null)" = 0 ]; then
   user_fail "smoke user $tuser is root (by name or by UID); refusing (the tier exists to keep root out of the browser)"
 fi
@@ -290,8 +291,10 @@ fi
 # The pinned Chromium (see the header comment for the pin's provenance), from the Chrome
 # for Testing bucket, as root (the test user gets no route through the proxy — probe-406,
 # block D), its sha256 pinned here like the node tarball's above so a bucket-side change
-# fails closed, unpacked beside the destination and renamed into place: an interrupted or
-# bad unpack never leaves a half-filled revision dir behind. A ci.yml playwright bump
+# fails closed, unpacked beside the destination and swapped in with rm+mv: a bad unpack
+# never leaves a half-filled revision dir behind, and an interruption between the rm and
+# the mv leaves the revision dir simply absent — the next run re-downloads it. A ci.yml
+# playwright bump
 # moves the three pins below deliberately, with the header and this comment updated in
 # that PR. The browser dir stays ROOT-owned (world-readable/executable): the user execs
 # the binary but can never rewrite it — an immutable test input.
@@ -334,6 +337,10 @@ else
   fi
   [ -n "$ok" ] || cft_ok=
 fi
+# A failed download or sha check cleared ok before the unpack branches, so the work
+# dir (with the ~150 MB zip) would otherwise survive every such failure — and /var/lib
+# survives re-runs. Clean it unconditionally.
+[ -z "${work:-}" ] || rm -rf -- "$work"
 # Hand the snapshot to the test user (the only chown, and only over root-created files;
 # the browser dir above stays root-owned).
 [ -z "$cft_ok" ] || chown -R "$tuser:" "$trepo" || { cft_fail "chown $trepo"; cft_ok=; }
@@ -362,8 +369,7 @@ fi
 # does not follow symlinks and is atomic, so the suite only ever sees a complete,
 # setup-written file.
 if [ -n "$cft_ok" ]; then
-  uenv="$envf.user"
-  tmpu=$(mktemp) && chmod 644 "$tmpu" || user_fail "temp file for the user env"
+  tmpu=$(mktemp "$tbase/.env.XXXXXX") && chmod 644 "$tmpu" || user_fail "temp file for the user env"
   leket_render_user_env "$nodepathline" "$bdir" "$tuser" "$dest/$exe" > "$tmpu" \
     || { rm -f "$tmpu"; user_fail "render $uenv"; }
   # The smoke user must find and run node through THIS env before anything publishes:
@@ -381,7 +387,7 @@ if [ -n "$cft_ok" ]; then
     && mv -f "$tmpl" "$launcher" || { rm -f "$tmpl"; user_fail "write $launcher"; }
   echo "smoke as $tuser: bash $launcher"
 else
-  rm -f "$launcher" "$envf.user"
+  rm -f "$launcher" "$uenv"
 fi
 echo "== browser tier done"
 exit 0
