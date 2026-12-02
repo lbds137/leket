@@ -212,8 +212,11 @@
     const mb = (totalBytes / 1048576).toFixed(1);
     const large = totalBytes > LARGE_BYTES ? LARGE_NOTE : "";
     // Start again in this panel keeps the photos it has; a new panel reads them afresh. The
-    // retry hint waits for the sweep to end: Closing mid-sweep loses what was read (TASK-70)
-    const stalled = totalStalledPhotos && !sweeping ? `, ${totalStalledPhotos} after a slow decode: Close and save again to retry them` : "";
+    // retry hint waits until idle on this thread: Closing mid-sweep or mid-save would discard
+    // work, and a moved tab can't save again from here (TASK-70, TASK-90)
+    const stalled = totalStalledPhotos && !sweeping && !saving && !moved
+      ? `, ${totalStalledPhotos} after a slow decode: Close and save again to retry them`
+      : "";
     const preview = totalPreviewPhotos ? ` (${totalPreviewPhotos} at preview size${stalled})` : "";
     countsLine.textContent = `${plural(seen.size, "message")}, oldest ${oldestDay()}, photos ${totalPhotos}${preview}, videos ${totalVideos}, ${mb} MB${large}`;
     syncButtons();
@@ -274,11 +277,27 @@
     return foundImg;
   };
 
+  const cdnPath = (src) => {
+    try {
+      const u = new URL(src);
+      return `${u.hostname}${u.pathname}`;
+    } catch {
+      return null;
+    }
+  };
+
+  // A CDN URL's signed query (?oh=..., ?stp=...) rotates across virtualization remounts;
+  // keying by normalized hostname + pathname (matching samePath) keeps a remounted photo or
+  // video from being saved twice if its full-size outcome changes (TASK-89).
   const sourceKey = (src) => {
     if (src.startsWith("data:")) {
       const head = [...src.slice(0, 64)].join("");
       const tail = [...src.slice(-64)].join("");
       return `${src.length}:${head}${tail}`;
+    }
+    if (isCdnSource(src)) {
+      const p = cdnPath(src);
+      if (p !== null) return `https://${p}`;
     }
     return src;
   };
@@ -366,16 +385,16 @@
     );
   });
   // an error page starts with markup or JSON (after any UTF-8 byte-order mark and blank
-  // space), or is plain ASCII text throughout its first bytes, whatever type it is labelled
-  // with; a heuristic, not a media validator (no photo or video format starts with 64
-  // printable bytes; a non-ASCII plain-text error is not caught)
+  // space), is all blank space, or is plain ASCII text throughout its first bytes, whatever
+  // type it is labelled with; a heuristic, not a media validator (no photo or video format
+  // starts with 64 printable bytes; a non-ASCII plain-text error is not caught)
   // (sniffed: sniffMime(head), which the caller has already read)
   const looksLikeText = (head, sniffed) => {
     const start = head[0] === 0xef && head[1] === 0xbb && head[2] === 0xbf ? 3 : 0;
     const blank = (b) => b === 0x20 || b === 0x09 || b === 0x0a || b === 0x0d;
     let i = start;
     while (i < head.length && blank(head[i])) i++;
-    if (i === head.length) return false;
+    if (i === head.length) return true;
     if (head[i] === 0x3c || head[i] === 0x7b || head[i] === 0x5b) return true;
     for (let j = start; j < head.length; j++) {
       if (!blank(head[j]) && (head[j] < 0x20 || head[j] > 0x7e)) return false;
@@ -471,13 +490,8 @@
     }
   };
   const samePath = (a, b) => {
-    try {
-      const x = new URL(a);
-      const y = new URL(b);
-      return x.hostname === y.hostname && x.pathname === y.pathname;
-    } catch {
-      return false;
-    }
+    const pa = cdnPath(a);
+    return pa !== null && pa === cdnPath(b);
   };
   // the kept photo's pixel size, read from its own bytes → { dims, late }: dims null when
   // they don't decode here, late when the decode outran its deadline (a stuck decode must
@@ -516,22 +530,29 @@
       }
     })();
   });
-  // → the photo to keep: the full-size copy when the page names one and it reads, else the
-  // preview with why (fullSize null: a data: or blob: photo, which has no size variants)
+  // → the photo to keep, or null if the panel closed or moved away mid-read (TASK-90):
+  // the full-size copy when the page names one and it reads, else the preview with why
+  // (fullSize null: a data: or blob: photo, which has no size variants)
   // (full size here means the copy the media viewer shows, not a claim about the upload;
   // stalled: kept at preview size because of a stuck decode, so a later save may get it)
   const readPhoto = async (img, src) => {
     // the row's size is read before any await: a virtualized row can be recycled meanwhile
     const rowWidth = img.naturalWidth;
     const rowHeight = img.naturalHeight;
-    const preview = async (fullSize, why, stalled = false) => ({
-      ...(await readMediaSource(src)),
-      width: rowWidth,
-      height: rowHeight,
-      fullSize,
-      why,
-      stalled,
-    });
+    const preview = async (fullSize, why, stalled = false) => {
+      if (closed || movedAway()) return null;
+      const media = await readMediaSource(src);
+      if (closed || movedAway()) return null;
+      return {
+        ...media,
+        width: rowWidth,
+        height: rowHeight,
+        fullSize,
+        why,
+        stalled,
+      };
+    };
+    if (closed || movedAway()) return null;
     if (!isCdnSource(src)) return preview(null, null);
     const { url: fullSrc, expired } = fullSizeSource(img, src);
     if (!fullSrc) {
@@ -548,6 +569,7 @@
     try {
       full = await readMediaSource(fullSrc);
     } catch (err) {
+      if (closed || movedAway()) return null;
       // the CDN refusing a link this computer's clock had passed (read only because of the
       // skew margin) is the expiry, not some other refusal
       if (err && refusedForGood(err.status) && readPastExpiry) {
@@ -555,7 +577,9 @@
       }
       return preview(false, `the full-size copy failed: ${(err && err.message) || String(err)}`);
     }
+    if (closed || movedAway()) return null;
     const { dims, late } = await decodedSize(full.blob);
+    if (closed || movedAway()) return null;
     if (late) return preview(false, "the full-size copy did not decode in time", true);
     // bytes that don't decode can't be shown to be the bigger copy (or a photo at all). Not
     // a codec this browser lacks: the page's own media viewer shows this copy in this same
@@ -887,10 +911,15 @@
   }
 
   const checkMoved = () => {
+    const wasMoved = moved;
     moved = movedAway();
-    if (!moved) return false;
+    if (!moved) {
+      if (wasMoved && !closed) renderCounts();
+      return false;
+    }
     stopRequested = true;
     cancelWait();
+    if (!closed) renderCounts();
     setStatus(MOVED_TEXT, { withGroup: false, announce: true });
     return true;
   };
@@ -995,8 +1024,9 @@
                 continue;
               }
               try {
-                const { size, head, tail, blob, mime, width, height, fullSize, why, stalled } = await readPhoto(img, src);
-                if (closed || checkMoved()) return;
+                const photo = await readPhoto(img, src);
+                if (closed || checkMoved() || !photo) return;
+                const { size, head, tail, blob, mime, width, height, fullSize, why, stalled } = photo;
                 clearNotCaptured(entry, slot, key);
                 entry.capturedKeys.add(key);
                 const sig = byteSig("photo", size, head, tail);
@@ -1342,8 +1372,7 @@
       sweeping = false;
       leaveHiddenPause(false);
       // redrawn, not only re-enabled: the counts line's retry hint shows from here on
-      if (closed) syncButtons();
-      else renderCounts();
+      if (!closed) renderCounts();
     }
   };
 
@@ -1412,7 +1441,8 @@
     if (saving || closed) return;
     saving = true;
     announceStatus("");
-    syncButtons();
+    // redrawn, not only disabled: Save hides the retry hint while the handoff runs (TASK-90)
+    renderCounts();
     try {
       // Guard (thread pin): a tab that has moved to another conversation saves nothing
       if (checkMoved()) return;
@@ -1567,7 +1597,7 @@
     } finally {
       saving = false;
       // a confirmed Close has removed the panel: nothing left to sync
-      if (!closed) syncButtons();
+      if (!closed) renderCounts();
     }
   }, true);
 

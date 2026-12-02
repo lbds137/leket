@@ -8,10 +8,13 @@ const vm = require("vm");
 
 // cdn-full-reject: cdn-full, except that the stuck decode fails when released, after its deadline
 // cdn-full-restart: cdn-full, then Start again in the same panel once the sweep is done
+// cdn-full-hint-states: cdn-full, checking counts-line retry hint during Save, moved, and return (TASK-90)
 const scenarioArg = process.argv[2] || "full";
 const lateDecodeRejects = scenarioArg === "cdn-full-reject";
 const restartAfterSweep = scenarioArg === "cdn-full-restart";
-const scenario = lateDecodeRejects || restartAfterSweep ? "cdn-full" : scenarioArg;
+const hintStatesCheck = scenarioArg === "cdn-full-hint-states";
+const scenario = lateDecodeRejects || restartAfterSweep || hintStatesCheck ? "cdn-full" : scenarioArg;
+const isReadPhotoInterrupt = /^(close|move)-readphoto-(full|full-fail|decode)$/.test(scenario);
 const customTitle = process.argv[3];
 const lateTitle = process.argv[4];
 
@@ -118,7 +121,19 @@ const cdnStore = new Map([
   ["https://scontent.xx.fbcdn.net/v/t1/busy.jpg?stp=dst-jpg_s480x480&oh=prev", { bytes: makeJpegBytes(147), type: "image/jpeg" }],
   ["https://scontent.xx.fbcdn.net/v/t1/busy.jpg", { status: 429 }],
   ["https://scontent.xx.fbcdn.net/v/t1/plain_error.jpg", { bytes: Buffer.from("URL signature expired"), type: "image/jpeg" }],
+  ["https://scontent.xx.fbcdn.net/v/t1/blank_text.jpg", { bytes: Buffer.from("   \n\t  "), type: "image/jpeg" }],
+  ["https://scontent.xx.fbcdn.net/v/t1/bom_blank.jpg", { bytes: Buffer.from("\ufeff \r\n "), type: "image/jpeg" }],
   ["https://scontent.xx.fbcdn.net/v/t1/avif.jpg", { bytes: Buffer.from([0, 0, 0, 0x1c, 0x66, 0x74, 0x79, 0x70, 0x61, 0x76, 0x69, 0x66, 1, 2, 3, 4]), type: "image/avif" }],
+  // TASK-89: remounted CDN photos on incomplete rows whose full-size outcome flips between visits
+  ["https://scontent.xx.fbcdn.net/v/t1/remount_pf.jpg?stp=dst-jpg_s480x480&oh=v1", { bytes: makeJpegBytes(148), type: "image/jpeg" }],
+  ["https://scontent.xx.fbcdn.net/v/t1/remount_pf.jpg?oh=full1", { status: 429 }],
+  ["https://scontent.xx.fbcdn.net/v/t1/remount_pf.jpg?oh=full2", { bytes: makeJpegBytes(149), type: "image/jpeg" }],
+  ["https://scontent.xx.fbcdn.net/v/t1/remount_fp.jpg?stp=dst-jpg_s480x480&oh=v1", { bytes: makeJpegBytes(150), type: "image/jpeg" }],
+  ["https://scontent.xx.fbcdn.net/v/t1/remount_fp.jpg?oh=full1", { bytes: makeJpegBytes(151), type: "image/jpeg" }],
+  ["https://scontent.xx.fbcdn.net/v/t1/remount_fp.jpg?oh=full2", { status: 429 }],
+  // TASK-90: Close or thread move interrupting readPhoto mid-fetch or mid-decode
+  ["https://scontent.xx.fbcdn.net/v/t1/interrupt.jpg?stp=dst-jpg_s480x480&oh=prev", { bytes: makeJpegBytes(152), type: "image/jpeg" }],
+  ["https://scontent.xx.fbcdn.net/v/t1/interrupt.jpg?oh=full", { bytes: makeJpegBytes(153), type: "image/jpeg" }],
 ]);
 
 const msPair = (ms) => [Math.floor(ms / 2 ** 32), ms | 0];
@@ -437,7 +452,7 @@ for (let i = 0; i < TOTAL_ROWS; i++) {
   } else if (i === 40) {
     bits = 3;
     text = "media row with small icons and one real photo";
-  } else if ((i >= 44 && i <= 48 && (scenario === "settled" || scenario === "cdn" || scenario === "cdn-full")) || (((i >= 49 && i <= 59) || i === 36 || i === 37) && scenario === "cdn-full") || (i === 48 && (scenario === "cdn-stall" || scenario === "cdn-mime"))) {
+  } else if ((i >= 44 && i <= 48 && (scenario === "settled" || scenario === "cdn" || scenario === "cdn-full")) || (((i >= 49 && i <= 59) || i === 36 || i === 37) && scenario === "cdn-full") || (i === 48 && (scenario === "cdn-stall" || scenario === "cdn-mime")) || ((i === 44 || i === 45) && scenario === "cdn-remount-outcome") || (i === 44 && isReadPhotoInterrupt)) {
     bits = 3;
     text = `https media row ${i}`;
   } else if (i === 42 || i === 43) {
@@ -472,6 +487,7 @@ function buildRowDom(spec) {
     isLateFieldRow
     || (scenario === "remint" && spec.index === 32)
     || (scenario === "remount-no-double" && (spec.index === 28 || spec.index === 34))
+    || (scenario === "cdn-remount-outcome" && (spec.index === 44 || spec.index === 45))
   ) && spec.mountCount === 1;
   // Row 15 never carries contact.name on its own fiber chain, testing resolution from `senders` map at Save time.
   const neverHasOwnContact = spec.index === 15;
@@ -779,6 +795,35 @@ function buildRowDom(spec) {
       img.__reactFiber$img = fiber;
     }
     row.appendChild(img);
+  } else if ((spec.index === 44 || spec.index === 45) && scenario === "cdn-remount-outcome") {
+    // TASK-89: incomplete CDN photo rows remount with a rotated signed query (and uppercase host
+    // on row 44) while full-size outcome flips between preview->full (44) and full->preview (45)
+    const name = spec.index === 44 ? "remount_pf" : "remount_fp";
+    const v = spec.mountCount === 1 ? 1 : 2;
+    const host = spec.index === 44 && v === 2 ? "SCONTENT.XX.FBCDN.NET" : "scontent.xx.fbcdn.net";
+    const src = `https://${host}/v/t1/${name}.jpg?stp=dst-jpg_s480x480&oh=v${v}`;
+    const full = `https://scontent.xx.fbcdn.net/v/t1/${name}.jpg?oh=full${v}`;
+    const img = makeEl("img", {
+      src,
+      complete: true,
+      naturalWidth: 480,
+      naturalHeight: 360,
+      getBoundingClientRect: () => ({ width: 480, height: 360 }),
+    });
+    img.__reactFiber$img = { memoizedProps: { src }, return: { memoizedProps: { attachment: { playableUrl: full, previewUrl: src } }, return: null } };
+    row.appendChild(img);
+  } else if (spec.index === 44 && isReadPhotoInterrupt) {
+    const src = "https://scontent.xx.fbcdn.net/v/t1/interrupt.jpg?stp=dst-jpg_s480x480&oh=prev";
+    const full = "https://scontent.xx.fbcdn.net/v/t1/interrupt.jpg?oh=full";
+    const img = makeEl("img", {
+      src,
+      complete: true,
+      naturalWidth: 480,
+      naturalHeight: 360,
+      getBoundingClientRect: () => ({ width: 480, height: 360 }),
+    });
+    img.__reactFiber$img = { memoizedProps: { src }, return: { memoizedProps: { attachment: { playableUrl: full, previewUrl: src } }, return: null } };
+    row.appendChild(img);
   } else if (spec.index === 45 && scenario === "cdn") {
     row.appendChild(makeEl("video", {
       src: "https://video-abc1-1.xx.fbcdn.net/v/t2/clip_1.mp4?oh=sig",
@@ -820,7 +865,7 @@ function buildRowDom(spec) {
     const names = {
       cdn: ["error_page", "moved", "partial"],
       "cdn-stall": ["stalled"],
-      "cdn-mime": ["labelled_html", "octet", "fake_jpeg", "bom_json", "plain_error", "avif"],
+      "cdn-mime": ["labelled_html", "octet", "fake_jpeg", "bom_json", "plain_error", "blank_text", "bom_blank", "avif"],
     }[scenario];
     for (const name of names) {
       row.appendChild(makeEl("img", {
@@ -1160,7 +1205,18 @@ const cdnFetchOpts = [];
 let cdnAborts = 0;
 let lateBitmaps = 0;
 let lateBitmapCloses = 0;
+let bitmapCalls = 0;
 let releaseHang = null;
+let interruptDone = false;
+let startDisabledAtClose = null;
+const triggerConfirmedClose = () => {
+  const cb = findButton("Close");
+  if (!cb) return;
+  cb.click();
+  if (document.getElementById("leket-messenger-panel")) cb.click();
+  const sb = findButton("Start");
+  startDisabledAtClose = sb ? sb.disabled : null;
+};
 const fakeFetch = async (url, opts) => {
   const s = String(url);
   fetchCalls.push(s);
@@ -1170,6 +1226,16 @@ const fakeFetch = async (url, opts) => {
     const cdn = cdnStore.get(s) || cdnStore.get(path);
     if (!cdn) throw new Error(`unexpected https fetch: ${path}`);
     cdnFetchOpts.push(opts);
+    if (!interruptDone && s === "https://scontent.xx.fbcdn.net/v/t1/interrupt.jpg?oh=full") {
+      if (scenario === "close-readphoto-full" || scenario === "close-readphoto-full-fail") {
+        interruptDone = true;
+        triggerConfirmedClose();
+        if (scenario === "close-readphoto-full-fail") throw new Error("network drop after close");
+      } else if (scenario === "move-readphoto-full") {
+        interruptDone = true;
+        doMove();
+      }
+    }
     // a stall answers nothing until its signal aborts (as a real fetch does)
     if (cdn.stall) {
       return new Promise((_, reject) => {
@@ -1241,6 +1307,7 @@ const fakeFetch = async (url, opts) => {
 
 let posted = null;
 let postCount = 0;
+let countsDuringSave = null;
 const messageListeners = [];
 
 const sandbox = {
@@ -1275,9 +1342,22 @@ const sandbox = {
   fetch: fakeFetch,
   // decodes a synthetic JPEG by its tag byte (makeJpegBytes puts 4 + tag at offset 4)
   async createImageBitmap(blob) {
+    bitmapCalls++;
     const [b] = new Uint8Array(await blob.slice(4, 5).arrayBuffer());
     // 127: more pixels than its 480x360 preview, but shorter
     const tag = (b - 4) & 0xff;
+    if (tag === 153 && !interruptDone) {
+      if (scenario === "close-readphoto-decode") {
+        interruptDone = true;
+        triggerConfirmedClose();
+        throw new Error("undecodable");
+      }
+      if (scenario === "move-readphoto-decode") {
+        interruptDone = true;
+        doMove();
+        throw new Error("undecodable");
+      }
+    }
     // 140: a decode that outruns the collector's 1-minute deadline; its bitmap still arrives
     // later (when the fetch stub releases it), and must be closed; cdn-full-reject: it fails then
     if (tag === 140) {
@@ -1289,7 +1369,7 @@ const sandbox = {
         };
       });
     }
-    const dims = { 121: [2048, 1536], 127: [2048, 300], 133: [1600, 1200], 135: [1600, 1200], 137: [1600, 1200], 142: [1600, 1200], 145: [1600, 1200] }[tag];
+    const dims = { 121: [2048, 1536], 127: [2048, 300], 133: [1600, 1200], 135: [1600, 1200], 137: [1600, 1200], 142: [1600, 1200], 145: [1600, 1200], 149: [2048, 1536], 151: [2048, 1536], 153: [2048, 1536] }[tag];
     if (!dims) throw new Error("undecodable");
     return { width: dims[0], height: dims[1], close() {} };
   },
@@ -1322,6 +1402,7 @@ const sandbox = {
     if (data && data.type === "leket:messenger-export") {
       postCount++;
       posted = { data, origin: targetOrigin };
+      if (hintStatesCheck && countsDuringSave === null) countsDuringSave = getCountsText();
       if (scenario === "save-close-ack") {
         // nothing is saved yet: the first press asks, the second discards
         const closeBtn = findButton("Close");
@@ -1775,6 +1856,34 @@ const isSweepTerminal = (s) =>
       statusAfterSweep: getStatusText(),
     }));
     return;
+  } else if (isReadPhotoInterrupt) {
+    await waitUntil(() => interruptDone);
+    for (let i = 0; i < 40; i++) await new Promise((r) => setImmediate(r));
+    if (scenario.startsWith("close-")) {
+      process.stdout.write(JSON.stringify({
+        mountedAfterClose: Boolean(document.getElementById("leket-messenger-panel")),
+        startDisabledAtClose,
+        startDisabledAfterClose: startBtn.disabled,
+        bitmapCalls,
+        fetchCalls,
+        posted: Boolean(posted),
+      }));
+      return;
+    }
+    const statusWhileMoved = getStatusText();
+    const bitmapCallsAfterMove = bitmapCalls;
+    const fetchCallsAfterMove = [...fetchCalls];
+    comeBack();
+    await saveBtn.click();
+    const exp = posted ? JSON.parse(posted.data.json) : null;
+    process.stdout.write(JSON.stringify({
+      statusWhileMoved,
+      bitmapCalls: bitmapCallsAfterMove,
+      fetchCalls: fetchCallsAfterMove,
+      scrollsAfterMove: scrollHistory.length - scrollsAtMove,
+      export: exp,
+    }));
+    return;
   } else {
     // Wait for sweep to finish, or cap at 60 virtual seconds so a termination bug fails the test's virtual-time bound assertion cleanly
     // (cdn-stall and cdn-full: one CDN read waits out its 5-minute deadline first, and
@@ -1806,6 +1915,27 @@ const isSweepTerminal = (s) =>
     countsAtRestart = getCountsText();
     await waitUntil(() => stopBtn.disabled === true);
     countsAfterRestart = getCountsText();
+  }
+
+  if (hintStatesCheck) {
+    await saveBtn.click();
+    const countsAfterSave = getCountsText();
+    doMove();
+    await saveBtn.click();
+    const countsWhileMoved = getCountsText();
+    const statusWhileMoved = getStatusText();
+    comeBack();
+    await saveBtn.click();
+    const countsAfterReturnSave = getCountsText();
+    process.stdout.write(JSON.stringify({
+      countsAfterSweep,
+      countsDuringSave,
+      countsAfterSave,
+      countsWhileMoved,
+      statusWhileMoved,
+      countsAfterReturnSave,
+    }));
+    return;
   }
 
   if (scenario === "pin") {

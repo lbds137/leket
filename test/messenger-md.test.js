@@ -165,6 +165,12 @@ test("notes: unsent hides media, fallback without an entry, partial capture, lin
   assert.equal(notes({ kinds: ["media"], media: [{ file: "p.jpg", kind: "photo", full_size: false,
     full_size_missing: "the full-size copy failed: HTTP 403" }] }),
   "![photo](messenger-media/p.jpg) (preview size: the full-size copy failed: HTTP 403)");
+  assert.equal(notes({ kinds: ["media"], media: [{ file: "p.jpg", kind: "photo", full_size: false,
+    full_size_missing: "line one\nline\ttwo" }] }),
+  "![photo](messenger-media/p.jpg) (preview size: line one line two)");
+  assert.equal(notes({ kinds: ["media"], media: [{ file: "p.jpg", kind: "photo", full_size: false,
+    full_size_missing: "  \n\t  " }] }),
+  "![photo](messenger-media/p.jpg) (preview size: no reason recorded)");
   for (const full_size of [true, null]) {
     assert.equal(notes({ kinds: ["media"], media: [{ file: "p.jpg", kind: "photo", full_size, full_size_missing: null }] }),
       "![photo](messenger-media/p.jpg)");
