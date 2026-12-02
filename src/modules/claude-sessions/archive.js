@@ -17,10 +17,11 @@ import { sid, diagnosticText, notSentDetail, httpDetail, isAmbiguousHttpError, o
 const DOT = String.fromCharCode(0xb7);
 
 // The preset's title rule, exactly as the regex box carries it (visible and editable):
-// the cloud-test form ("<Project> · cloud test") or the old run-name form
-// <label>-<10 hex>-<YYYYMMDDTHHMMSSZ> — bin/cloud-test names its runs
-// <label>-<sha10>-<UTC time> with label [A-Za-z0-9._-] (at most 40 chars), sha10 lower hex.
-export const CLOUD_RUNS_SOURCE = `${DOT} cloud test|^[A-Za-z0-9._-]+-[0-9a-f]{10}-\\d{8}T\\d{6}Z$`;
+// the cloud-test form ("<Project> · cloud test", anchored — a title only ending in the
+// pair matches) or the old run-name form <label>-<10 hex>-<YYYYMMDDTHHMMSSZ> —
+// bin/cloud-test names its runs <label>-<sha10>-<UTC time> with label [A-Za-z0-9._-]
+// (1 to 40 chars), sha10 lower hex.
+export const CLOUD_RUNS_SOURCE = `${DOT} cloud test$|^[A-Za-z0-9._-]{1,40}-[0-9a-f]{10}-\\d{8}T\\d{6}Z$`;
 
 // The selector: a prefix and/or a regex, refused when both are blank — an empty one
 // would match every session, and the archive runs on whatever matches. Returns the
@@ -84,7 +85,7 @@ export function criteriaChanged(a, b) {
 export function archiveMatchNote({ listed, matches, shown, cap, skippedArchived, criteria, boxCriteria }) {
   const rules = [];
   if (criteria.prefix) rules.push(`titled with "${criteria.prefix}"`);
-  if (criteria.regexSource) rules.push(`matching /${criteria.regexSource}/`);
+  if (criteria.regexSource) rules.push(`whose title matches /${criteria.regexSource}/`);
   if (criteria.onlyCompleted) rules.push("finished runs only (status_bucket completed)");
   if (criteria.excludeRunning) rules.push("running ones left (worker_status isn't running)");
   const skipped = skippedArchived ? ` ${skippedArchived} already archived: skipped.` : "";
@@ -225,7 +226,7 @@ export async function archiveAll(hits, { fetch: doFetch = fetch, list, timeoutMs
   }
   if (proof.verdict === "notTaken") {
     return { archived: 0, failed: [], uncertain: 0, verifiedAfterError: 0, stopped: true,
-      error: `First archive answered ${answered}, but the fresh listing still shows it "${proof.status}", not archived — it didn't take: stopped, nothing else archived.` };
+      error: `First archive answered ${answered}, but the fresh listing still shows it "${proof.status}", not archived: stopped, nothing else archived — it didn't take, or the list hasn't caught up; check the session list before running again.` };
   }
   if (firstErr) {
     return { archived: 1, failed: [], uncertain: 0, verifiedAfterError: 1, stopped: true,

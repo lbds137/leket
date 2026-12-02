@@ -64,9 +64,12 @@ test("the preset's title source matches both cloud-run forms, and only them", ()
   assert.match(`Tzurot ${DOT} cloud test`, re);
   assert.match("leket-d61d3af3d4-20261202T183000Z", re);
   assert.match("machloket-client-a1b2c3d4e5-20261201T091530Z", re);
-  // not the role-session titles, not near-misses of the run-name form
+  assert.match(`${"a".repeat(40)}-d61d3af3d4-20261202T183000Z`, re); // the label's top length
+  // not the role-session titles, not near-misses of either form
   assert.doesNotMatch(`Deck ${DOT} role session ${DOT} 2026-11-30 → 2026-12-01`, re);
   assert.doesNotMatch("notes from today", re);
+  assert.doesNotMatch(`Leket ${DOT} cloud testing notes`, re); // the pair form is anchored to the title's end
+  assert.doesNotMatch(`${"a".repeat(41)}-d61d3af3d4-20261202T183000Z`, re); // the label's bound: 41 chars can't come from the launcher
   assert.doesNotMatch("leket-d61d3af3d-20261202T183000Z", re); // 9 hex, not 10
   assert.doesNotMatch("leket-d61d3af3d4-20261202T183000", re); // no Z
   assert.doesNotMatch("LEKET-D61D3AF3D4-20261202T183000Z", re); // sha10 is lower hex, pinned
@@ -206,29 +209,31 @@ test("archiveAll: nothing to do makes no calls", async () => {
 });
 
 test("archiveAll: a 200 that didn't archive (list still says active) stops the run", async () => {
-  const { calls, fetch } = apiFetch([archiveRoute("cse_a", { status: 200 })]);
-  const done = await archiveAll([session("cse_a", "one")],
+  const { calls, fetch } = apiFetch([archiveRoute("cse_a", { status: 200 }), archiveRoute("cse_b", { status: 200 })]);
+  const done = await archiveAll([session("cse_a", "one"), session("cse_b", "two")],
     { fetch, list: async () => listingOf([{ id: "cse_a", status: "active" }]) });
   assert.equal(done.stopped, true);
   assert.equal(done.archived, 0);
-  assert.match(done.error, /answered 200, but the fresh listing still shows it "active", not archived — it didn't take/);
-  assert.equal(calls.length, 1); // nothing else went out
+  assert.match(done.error, /answered 200, but the fresh listing still shows it "active", not archived: stopped.*it didn't take, or the list hasn't caught up/);
+  assert.equal(calls.length, 1); // b was never sent
 });
 
 test("archiveAll: a proof that can't read the list stops the run uncertain", async () => {
-  const { fetch } = apiFetch([archiveRoute("cse_a", { status: 200 })]);
-  const done = await archiveAll([session("cse_a", "one")],
+  const { calls, fetch } = apiFetch([archiveRoute("cse_a", { status: 200 }), archiveRoute("cse_b", { status: 200 })]);
+  const done = await archiveAll([session("cse_a", "one"), session("cse_b", "two")],
     { fetch, list: async () => { throw new Error("relist boom"); } });
   assert.equal(done.stopped, true);
   assert.equal(done.uncertain, 1);
   assert.match(done.error, /the proof the listing failed \(relist boom\)/);
+  assert.equal(calls.length, 1); // b was never sent
 });
 
 test("archiveAll: a session gone from the list, or without a status, can't be proven", async () => {
-  const { fetch } = apiFetch([archiveRoute("cse_a", { status: 200 })]);
-  const gone = await archiveAll([session("cse_a", "one")], { fetch, list: async () => new Map() });
+  const { calls, fetch } = apiFetch([archiveRoute("cse_a", { status: 200 }), archiveRoute("cse_b", { status: 200 })]);
+  const gone = await archiveAll([session("cse_a", "one"), session("cse_b", "two")], { fetch, list: async () => new Map() });
   assert.equal(gone.uncertain, 1);
   assert.match(gone.error, /the proof the session no longer lists/);
+  assert.equal(calls.length, 1); // b was never sent
   const statusless = await archiveAll([session("cse_a", "one")],
     { fetch, list: async () => listingOf([{ id: "cse_a" }]) });
   assert.match(statusless.error, /the list carries no status for it/);
@@ -245,25 +250,26 @@ test("archiveAll: a 5xx that archived anyway is counted and stops the run", asyn
 });
 
 test("archiveAll: a 5xx that didn't archive is a confirmed stop, nothing archived", async () => {
-  const { fetch } = apiFetch([archiveRoute("cse_a", { status: 502, text: "bad gateway" })]);
-  const done = await archiveAll([session("cse_a", "one")],
+  const { calls, fetch } = apiFetch([archiveRoute("cse_a", { status: 502, text: "bad gateway" }), archiveRoute("cse_b", { status: 200 })]);
+  const done = await archiveAll([session("cse_a", "one"), session("cse_b", "two")],
     { fetch, list: async () => listingOf([{ id: "cse_a", status: "paused" }]) });
   assert.equal(done.stopped, true);
   assert.equal(done.archived, 0);
   assert.match(done.error, /answered 502 \(bad gateway\), but the fresh listing still shows it "paused", not archived/);
+  assert.equal(calls.length, 1); // b was never sent
 });
 
 test("archiveAll: a first 4xx stops before any listing", async () => {
-  const { calls, fetch } = apiFetch([archiveRoute("cse_a", { status: 409, text: "nope" })]);
+  const { calls, fetch } = apiFetch([archiveRoute("cse_a", { status: 409, text: "nope" }), archiveRoute("cse_b", { status: 200 })]);
   let listed = 0;
-  const done = await archiveAll([session("cse_a", "one")],
+  const done = await archiveAll([session("cse_a", "one"), session("cse_b", "two")],
     { fetch, list: async () => { listed++; return new Map(); } });
   assert.equal(done.stopped, true);
   assert.equal(done.archived, 0);
   assert.equal(done.uncertain, 0);
   assert.match(done.error, /First archive answered with an error \(archive 409: nope\)/);
   assert.equal(listed, 0); // a refused 4xx proves itself; no listing was spent on it
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 1); // b was never sent
 });
 
 test("archiveAll: no answer from the first POST stops the run uncertain", async () => {
@@ -313,30 +319,31 @@ test("archiveAll: a later 5xx is uncertain, and says it may have been archived",
 
 test("archiveAll: the tab leaving claude.ai stops the run at once", async () => {
   const refused = async () => ({ ok: false, status: 0, refused: true, originRefused: true, text: async () => "not sent: the tab is on example.com" });
+  const probed = [];
   const { calls, fetch } = apiFetch([archiveRoute("cse_a", { status: 200 })]);
   const done = await archiveAll(
     [session("cse_a", "one"), session("cse_b", "two"), session("cse_c", "three")],
-    { fetch: async (url, opts) => (new URL(url).pathname.endsWith("/session_a/archive") ? fetch(url, opts) : refused()), list: async () => listingOf([{ id: "cse_a", status: "archived" }]) },
+    { fetch: async (url, opts) => (new URL(url).pathname.endsWith("/session_a/archive") ? fetch(url, opts) : (probed.push(url), refused())), list: async () => listingOf([{ id: "cse_a", status: "archived" }]) },
   );
   assert.equal(done.stopped, true);
   assert.equal(done.archived, 1);
   assert.match(done.error, /Stopped after 1 archived: the tab left claude\.ai on "two"/);
   assert.match(done.error, / 1 later session was not sent\./);
-  assert.equal(calls.length, 1); // a was routed; b's refusal came from the stand-in wrapper, c was never probed
+  assert.equal(calls.length, 1); // a was routed; b's refusal came from the wrapper
+  assert.equal(probed.length, 1); // only b was probed before the stop — c was never touched
 });
 
 // --- the done line ---
 
-test("archiveDoneLine: clean, failed, and took-after-error variants", () => {
+test("archiveDoneLine: clean, single, and mixed-failure variants", () => {
   assert.equal(archiveDoneLine({ archived: 2, failed: [], uncertain: 0 }).text,
     "Done: 2 archived (the first proven in a fresh listing; the rest on the server's OK).");
   assert.equal(archiveDoneLine({ archived: 2, failed: [], uncertain: 0 }).cls, "ok");
+  // a single archived session has no "rest": the clause is dropped, not lied about
+  assert.equal(archiveDoneLine({ archived: 1, failed: [], uncertain: 0 }).text,
+    "Done: 1 archived (the first proven in a fresh listing).");
   const mixed = archiveDoneLine({ archived: 3, failed: ["x: archive 409: no", "y: no answer"], uncertain: 1 });
   assert.equal(mixed.text,
     "Done: 3 archived (the first proven in a fresh listing; the rest on the server's OK), 1 failed, 1 may have been archived (no answer, or unverified error — check the session list).");
   assert.equal(mixed.cls, "warn");
-  assert.equal(archiveDoneLine({ archived: 2, failed: [], uncertain: 0, verifiedAfterError: 1 }).text,
-    "Done: 2 archived (the first proven in a fresh listing; 1 read back as archived after an error).");
-  assert.equal(archiveDoneLine({ archived: 4, failed: [], uncertain: 0, verifiedAfterError: 1 }).text,
-    "Done: 4 archived (the first proven in a fresh listing; 1 read back as archived after an error, the rest on the server's OK).");
 });
