@@ -1100,3 +1100,45 @@ test("40. hidden tab pauses Messenger sweep without stalling or timing out rows 
   assert.equal(harv.scrollsAfterHarvestWhileHidden, harv.scrollsAtHarvestHide, "must not scroll after harvest while still hidden");
   assert.match(harv.statusAfterSweep, /^Done: 60 messages from the start of the conversation\. Press Save\./);
 });
+
+test("41. status live region announces terminal, Save, and pause/resume transitions without spamming Going up/down steps (TASK-88)", async () => {
+  const full = await runPage("full");
+  assert.equal(full.statusAttrs.role, undefined);
+  assert.equal(full.statusAttrs["aria-live"], undefined);
+  assert.deepEqual(full.statusLiveAttrs, { role: "status", "aria-live": "polite", "aria-atomic": "true" });
+  assert.equal(full.statusAnnouncements.length, 2, `expected only Done + Save, got ${JSON.stringify(full.statusAnnouncements)}`);
+  assert.match(full.statusAnnouncements[0], /^Done: 60 messages from the start of the conversation\. Press Save\./);
+  assert.match(full.statusAnnouncements[1], /^Handed to the export tab/);
+
+  const stalled = await runPage("stalled");
+  assert.equal(stalled.statusAnnouncements.length, 2);
+  assert.match(stalled.statusAnnouncements[0], /^STALLED, not at the start:/);
+  assert.match(stalled.statusAnnouncements[1], /^Handed to the export tab/);
+
+  const stopped = await runPage("control-stop-save");
+  assert.equal(stopped.statusAnnouncements.length, 2);
+  assert.match(stopped.statusAnnouncements[0], /^Stopped:/);
+  assert.match(stopped.statusAnnouncements[1], /^Handed to the export tab/);
+
+  const pin = await runPage("pin");
+  assert.equal(pin.statusAnnouncements.length, 1);
+  assert.match(pin.statusAnnouncements[0], /^No messages are showing\./);
+
+  const mid = await runPage("hidden-mid-sweep");
+  assert.deepEqual(mid.statusAnnouncements.slice(0, 4), [
+    "Paused while this tab is in the background: switch back to continue.",
+    "Sweep resumed.",
+    "Paused while this tab is in the background: switch back to continue.",
+    "Sweep resumed.",
+  ]);
+  assert.equal(mid.statusAnnouncements.length, 5);
+  assert.match(mid.statusAnnouncements[4], /^Done: 60 messages from the start of the conversation\. Press Save\./);
+
+  const moved = await runPage("move-thread");
+  const MOVED = "This tab moved to another conversation. Go back to the conversation this panel was opened on, or close this panel.";
+  assert.equal(moved.statusAnnouncements[0], MOVED, "announced once when sweep detects tab navigation");
+  assert.equal(moved.statusAnnouncements[1], MOVED, "announced again when Save is explicitly pressed while moved away");
+  assert.match(moved.statusAnnouncements[2], /^Handed to the export tab/);
+  assert.match(moved.statusAnnouncements[3], /^Done: 60 messages from the start of the conversation\. Press Save\./);
+  assert.equal(moved.statusAnnouncements.length, 4);
+});

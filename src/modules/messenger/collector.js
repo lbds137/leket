@@ -103,8 +103,24 @@
   panel.appendChild(countsLine);
 
   const statusLine = document.createElement("div");
+  statusLine.id = "leket-messenger-status";
   statusLine.style.cssText = "margin-top:4px";
   panel.appendChild(statusLine);
+
+  const srOnly = "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap";
+  // polite live region for meaningful state transitions only (Done, STALLED, Stopped,
+  // ERROR, Save results, hidden pause/resume, moved away, PIN prompt); statusLine also
+  // updates on every Going up/down scroll step, so putting aria-live on it would spam
+  // screen readers (TASK-88).
+  const statusLive = document.createElement("div");
+  statusLive.id = "leket-messenger-status-live";
+  statusLive.setAttribute("role", "status");
+  statusLive.setAttribute("aria-live", "polite");
+  statusLive.setAttribute("aria-atomic", "true");
+  statusLive.style.cssText = srOnly;
+  const announceStatus = (text) => {
+    if (statusLive.textContent !== text) statusLive.textContent = text;
+  };
 
   // messageId -> { msg, capturedKeys, capturedSigs, capturedSlots, notCaptured, everSawMedia, captureSeq }
   const seen = new Map();
@@ -170,9 +186,11 @@
 
   const GROUP_WARN_TEXT = "This looks like a group conversation; groups aren't checked yet.";
 
-  const setStatus = (text, withGroup = true) => {
+  const setStatus = (text, { withGroup = true, announce = false } = {}) => {
     const warn = withGroup && isGroup() && !text.includes(GROUP_WARN_TEXT) ? ` ${GROUP_WARN_TEXT}` : "";
-    statusLine.textContent = `${text}${warn}`;
+    const full = `${text}${warn}`;
+    statusLine.textContent = full;
+    if (announce) announceStatus(full);
     syncButtons();
   };
 
@@ -817,7 +835,7 @@
     if (!sweeping || stopRequested || closed || moved || pausedHidden) return;
     pausedHidden = true;
     statusBeforePause = statusLine.textContent;
-    setStatus(PAUSED_HIDDEN_TEXT);
+    setStatus(PAUSED_HIDDEN_TEXT, { announce: true });
   };
 
   const leaveHiddenPause = (restore = true) => {
@@ -827,6 +845,7 @@
     statusBeforePause = null;
     if (restore && !closed && !stopRequested && !moved && prev !== null) {
       setStatus(prev);
+      announceStatus("Sweep resumed.");
     }
     if (resumeVisible) resumeVisible();
   };
@@ -872,7 +891,7 @@
     if (!moved) return false;
     stopRequested = true;
     cancelWait();
-    setStatus(MOVED_TEXT, false);
+    setStatus(MOVED_TEXT, { withGroup: false, announce: true });
     return true;
   };
 
@@ -1157,7 +1176,7 @@
   const finishStopped = () => {
     sweeping = false;
     if (!closed && !checkMoved()) {
-      setStatus(`Stopped: press Save to keep what was collected, or Start to go on.${skipNote()}`);
+      setStatus(`Stopped: press Save to keep what was collected, or Start to go on.${skipNote()}`, { announce: true });
     }
   };
 
@@ -1180,7 +1199,7 @@
       }
       if (stopRequested) return finishStopped();
       if (getRows().length === 0) {
-        setStatus("No messages are showing. If Messenger is asking for your PIN to restore chats, enter it there, then press Start again.", false);
+        setStatus("No messages are showing. If Messenger is asking for your PIN to restore chats, enter it there, then press Start again.", { withGroup: false, announce: true });
         return;
       }
 
@@ -1195,9 +1214,9 @@
         if (closed || checkMoved()) return;
         const root = document.querySelector('[role="main"]') || document.body;
         if (hasHeaderImg(root)) {
-          setStatus(`Done: ${plural(seen.size, "message")} from the start of the conversation. Press Save.${skipNote()}`);
+          setStatus(`Done: ${plural(seen.size, "message")} from the start of the conversation. Press Save.${skipNote()}`, { announce: true });
         } else {
-          setStatus(`STALLED, not at the start: ${plural(seen.size, "message")} collected. Press Save to keep them, or Start to try again.${skipNote()}`);
+          setStatus(`STALLED, not at the start: ${plural(seen.size, "message")} collected. Press Save to keep them, or Start to try again.${skipNote()}`, { announce: true });
         }
         return;
       }
@@ -1309,14 +1328,14 @@
       if (closed || checkMoved()) return;
 
       if (stalled) {
-        setStatus(`STALLED, not at the start: ${plural(seen.size, "message")} collected. Press Save to keep them, or Start to try again.${skipNote()}`);
+        setStatus(`STALLED, not at the start: ${plural(seen.size, "message")} collected. Press Save to keep them, or Start to try again.${skipNote()}`, { announce: true });
       } else {
-        setStatus(`Done: ${plural(seen.size, "message")} from the start of the conversation. Press Save.${skipNote()}`);
+        setStatus(`Done: ${plural(seen.size, "message")} from the start of the conversation. Press Save.${skipNote()}`, { announce: true });
       }
     } catch (err) {
       if (!closed) {
         const msg = (err && err.message) || String(err);
-        setStatus(`ERROR: ${msg}. Press Save to keep what was collected.`);
+        setStatus(`ERROR: ${msg}. Press Save to keep what was collected.`, { announce: true });
       }
       throw err;
     } finally {
@@ -1333,6 +1352,7 @@
     sweeping = true;
     stopRequested = false;
     moved = false;
+    announceStatus("");
     // redrawn, not only disabled: Start again hides the last sweep's retry hint at once
     renderCounts();
     const p = runSweep();
@@ -1391,6 +1411,7 @@
   const saveBtn = btn("Save", async () => {
     if (saving || closed) return;
     saving = true;
+    announceStatus("");
     syncButtons();
     try {
       // Guard (thread pin): a tab that has moved to another conversation saves nothing
@@ -1410,7 +1431,7 @@
       if (closed) return;
       if (checkMoved()) return;
       if (seen.size === 0) {
-        setStatus("Nothing collected yet: press Start.", false);
+        setStatus("Nothing collected yet: press Start.", { withGroup: false, announce: true });
         return;
       }
 
@@ -1499,17 +1520,17 @@
           const big = totalBytes > LARGE_BYTES
             ? ` This is a large save (${(totalBytes / 1073741824).toFixed(1)} GB): keep this tab and the export tab open until the export tab finishes.`
             : "";
-          setStatus(`Handed to the export tab (it opens next to this one): ${plural(messages.length, "message")}, ${plural(totalPhotos, "photo")}, ${plural(totalVideos, "video")}.${unreadNote(unreadParts(textNotRead))}${big}`);
+          setStatus(`Handed to the export tab (it opens next to this one): ${plural(messages.length, "message")}, ${plural(totalPhotos, "photo")}, ${plural(totalVideos, "video")}.${unreadNote(unreadParts(textNotRead))}${big}`, { announce: true });
           return;
         }
         // Guard (handoff not-a-thread): the worker refused because this tab left the conversation's page; do not download
         if (ack.reason === "not-a-thread") {
-          setStatus("This tab is no longer on the conversation's page. Go back to the conversation and press Save again.");
+          setStatus("This tab is no longer on the conversation's page. Go back to the conversation and press Save again.", { announce: true });
           return;
         }
         // Guard (handoff too-soon): wait and do not download when the bridge throttles a repeat save
         if (ack.reason === "too-soon") {
-          setStatus("Saved less than 10 seconds ago: wait a moment and press Save again.");
+          setStatus("Saved less than 10 seconds ago: wait a moment and press Save again.", { announce: true });
           return;
         }
       }
@@ -1539,9 +1560,9 @@
       savedCount = messages.length;
 
       if (hasBridge) {
-        setStatus(`The extension didn't answer (reload this tab and click Leket's button again for photos and videos); saved ${plural(messages.length, "message")} to Downloads/${file}.${unreadNote(unreadParts(textNotRead))}`);
+        setStatus(`The extension didn't answer (reload this tab and click Leket's button again for photos and videos); saved ${plural(messages.length, "message")} to Downloads/${file}.${unreadNote(unreadParts(textNotRead))}`, { announce: true });
       } else {
-        setStatus(`Saved ${plural(messages.length, "message")} to Downloads/${file}.${unreadNote(unreadParts(textNotRead))}`);
+        setStatus(`Saved ${plural(messages.length, "message")} to Downloads/${file}.${unreadNote(unreadParts(textNotRead))}`, { announce: true });
       }
     } finally {
       saving = false;
@@ -1569,9 +1590,11 @@
   });
   // the ask in words for a screen reader, which needn't announce a focused button's new text
   const closeAsk = document.createElement("div");
+  closeAsk.id = "leket-messenger-close-ask";
   closeAsk.setAttribute("role", "status");
-  closeAsk.style.cssText = "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap";
+  closeAsk.style.cssText = srOnly;
   panel.appendChild(closeAsk);
+  panel.appendChild(statusLive);
 
   // The buttons carry the run state: Start is off during a run, Stop off when idle, Save off
   // until something is collected (and during a save). Native disabled carries it to assistive
@@ -1600,6 +1623,6 @@
   }
 
   renderCounts();
-  setStatus("Press Start to collect this conversation.", false);
+  setStatus("Press Start to collect this conversation.", { withGroup: false });
   document.body.appendChild(panel);
 })();
