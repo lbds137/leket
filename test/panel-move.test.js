@@ -18,17 +18,21 @@ class El {
     this.children = [];
     this.listeners = {};
     this.parent = null;
+    this.connected = true;
     this.textContent = "";
     this.rect = { left: 0, top: 0, width: 200, height: 100 };
   }
   setAttribute(k, v) { this.attrs[k] = String(v); }
   getAttribute(k) { return this.attrs[k] ?? null; }
   hasAttribute(k) { return k in this.attrs; }
-  addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
+  addEventListener(type, fn, opts = false) {
+    const capture = Boolean(typeof opts === "boolean" ? opts : opts?.capture);
+    (this.listeners[type] ||= []).push({ fn, capture });
+  }
   fire(type, init = {}) {
-    const e = { type, defaultPrevented: false, currentTarget: this, button: 0, pointerId: 1,
-      preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, ...init };
-    for (const fn of this.listeners[type] || []) fn(e);
+    const e = { type, defaultPrevented: false, propagationStopped: false, currentTarget: this, button: 0, pointerId: 1,
+      preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.propagationStopped = true; }, ...init };
+    for (const { fn } of [...(this.listeners[type] || [])]) fn(e);
     return e;
   }
   appendChild(c) { c.parent = this; this.children.push(c); return c; }
@@ -38,7 +42,7 @@ class El {
     if (sel !== "[data-leket-move]") throw new Error(`fake DOM: unexpected selector ${sel}`);
     return this.children.find((c) => "leketMove" in c.dataset) || null;
   }
-  get isConnected() { return true; }
+  get isConnected() { return this.connected; }
   get offsetWidth() { return this.rect.width; }
   get offsetHeight() { return this.rect.height; }
   // the panel's box follows its inline left/top during a drag
@@ -59,12 +63,13 @@ async function load({ panels = {}, stored = {}, noChrome = false, gate = null, r
     get: async (key) => { if (gate) await gate; return key in stored ? { [key]: stored[key] } : {}; },
     set: async (obj) => { writes.push(obj); Object.assign(stored, obj); },
   };
-  // the document holds the Escape listener a drag adds while it lasts
+  // the document holds the Escape and drag-end listeners a drag adds while it lasts
   const document = new El("html");
   document.createElement = (tag) => new El(tag);
   document.getElementById = (id) => panels[id] || null;
-  document.removeEventListener = (type, fn) => {
-    document.listeners[type] = (document.listeners[type] || []).filter((f) => f !== fn);
+  document.removeEventListener = (type, fn, opts = false) => {
+    const capture = Boolean(typeof opts === "boolean" ? opts : opts?.capture);
+    document.listeners[type] = (document.listeners[type] || []).filter((l) => l.fn !== fn || l.capture !== capture);
   };
   const ctx = { document, innerWidth: 1000, innerHeight: 800, matchMedia: (q) => ({ matches: reduce && q === "(prefers-reduced-motion: reduce)" }), ...(noChrome ? {} : { chrome: { storage: { local } } }) };
   ctx.globalThis = ctx;
@@ -82,7 +87,10 @@ const panelWithHeading = (id = "leket-messenger-panel") => {
   return { panel, heading };
 };
 const grip = (panel) => panel.querySelector("[data-leket-move]");
+const live = (panel) => panel.children.find((c) => c.tagName === "SPAN" && c.getAttribute("aria-live") === "polite") || null;
 const corner = (panel) => [panel.style.top, panel.style.right, panel.style.bottom, panel.style.left].join(" ");
+const docDragListeners = (doc) => ["keydown", "lostpointercapture", "pointerup", "pointercancel"]
+  .reduce((n, t) => n + (doc.listeners[t] || []).length, 0);
 
 test("the corner arithmetic: nearest by the panel's centre, next clockwise, arrows keep the other axis", async () => {
   const { api } = await load();
@@ -414,6 +422,158 @@ test("the grabbing cursor shows on the handle being dragged, and goes back to gr
   g.fire("pointermove", { clientX: 900, clientY: 690 });
   g.fire("pointercancel", { clientX: 900, clientY: 690 });
   assert.equal(g.style.cursor, "grab", "a cancel left Move grabbing");
+});
+
+test("a panel detached mid-drag cleans up document listeners via lostpointercapture without settling (drag.on false and true)", async () => {
+  // drag.on === false: panel removed between pointerdown and movement (e.g. YouTube fadeOut)
+  const a = panelWithHeading("leket-youtube-panel");
+  const slidesA = [];
+  a.panel.animate = () => { const s = { cancelled: false, cancel() { this.cancelled = true; } }; slidesA.push(s); return s; };
+  const loadA = await load({ panels: { "leket-youtube-panel": a.panel } });
+  grip(a.panel).fire("pointerdown", { clientX: 800, clientY: 70 });
+  assert.equal(docDragListeners(loadA.document), 4, "active drag should listen on document for keydown and pointer end events");
+  a.panel.connected = false;
+  loadA.document.fire("lostpointercapture");
+  assert.equal(docDragListeners(loadA.document), 0, "detached lostpointercapture leaked document listeners (drag.on false)");
+  const escA = loadA.document.fire("keydown", { key: "Escape" });
+  assert.equal(escA.defaultPrevented, false, "leaked Escape listener swallowed Escape");
+  assert.equal(slidesA.length, 0);
+  assert.deepEqual(loadA.writes, []);
+
+  // drag.on === true: panel removed mid-drag; lostpointercapture fires on document, cleans up, and skips settle()
+  const b = panelWithHeading("leket-messenger-panel");
+  b.panel.rect = { left: 788, top: 64, width: 200, height: 100 };
+  const slidesB = [];
+  b.panel.animate = () => { const s = { cancelled: false, cancel() { this.cancelled = true; } }; slidesB.push(s); return s; };
+  const loadB = await load({ panels: { "leket-messenger-panel": b.panel } });
+  b.heading.fire("pointerdown", { clientX: 800, clientY: 70 });
+  b.heading.fire("pointermove", { clientX: 100, clientY: 600 });
+  assert.equal(b.heading.style.cursor, "grabbing");
+  assert.equal(b.panel.style.left, "88px");
+  b.panel.connected = false;
+  loadB.document.fire("lostpointercapture");
+  assert.equal(docDragListeners(loadB.document), 0, "detached lostpointercapture leaked document listeners (drag.on true)");
+  assert.equal(b.heading.style.cursor, "grab", "cursor was left grabbing after detach");
+  assert.equal(b.panel.style.left, "88px", "settle() ran on a detached panel");
+  assert.equal(slidesB.length, 0, "detached panel started a slide");
+  assert.deepEqual(loadB.writes, []);
+  const escB = loadB.document.fire("keydown", { key: "Escape" });
+  assert.equal(escB.defaultPrevented, false, "leaked Escape listener swallowed Escape after mid-drag detach");
+
+  // detached panel with no lostpointercapture (e.g. setPointerCapture threw): Escape cleans up without swallowing the key
+  for (const moved of [false, true]) {
+    const c = panelWithHeading("leket-messenger-panel");
+    c.panel.rect = { left: 788, top: 64, width: 200, height: 100 };
+    c.heading.setPointerCapture = () => { throw new Error("NotFoundError"); };
+    const loadC = await load({ panels: { "leket-messenger-panel": c.panel } });
+    c.heading.fire("pointerdown", { clientX: 800, clientY: 70 });
+    if (moved) c.heading.fire("pointermove", { clientX: 100, clientY: 600 });
+    c.panel.connected = false;
+    const escC = loadC.document.fire("keydown", { key: "Escape" });
+    assert.equal(escC.defaultPrevented, false, `detached Escape swallowed key (moved=${moved})`);
+    assert.equal(escC.propagationStopped, false, `detached Escape stopped propagation (moved=${moved})`);
+    assert.equal(docDragListeners(loadC.document), 0, `detached Escape leaked listeners (moved=${moved})`);
+    assert.equal(c.heading.style.cursor, "grab");
+  }
+});
+
+test("a thrown setPointerCapture ends cleanly via document pointerup and does not wedge drag", async () => {
+  const { panel, heading } = panelWithHeading();
+  panel.rect = { left: 788, top: 64, width: 200, height: 100 };
+  heading.setPointerCapture = () => { throw new Error("NotFoundError"); };
+  const { document, writes } = await load({ panels: { "leket-messenger-panel": panel } });
+
+  // pointer leaves handle after throw without dragging past threshold, then releases on page
+  heading.fire("pointerdown", { clientX: 800, clientY: 70 });
+  assert.equal(docDragListeners(document), 4);
+  // another pointer releasing does not end this drag
+  document.fire("pointerup", { pointerId: 2, clientX: 100, clientY: 600 });
+  assert.equal(docDragListeners(document), 4, "unrelated pointerId ended the active drag");
+  document.fire("pointerup", { clientX: 100, clientY: 600 });
+  assert.equal(docDragListeners(document), 0, "document pointerup did not clean up listeners");
+  assert.equal(corner(panel), "64px 12px auto auto");
+  assert.deepEqual(writes, []);
+
+  // drag is not wedged: a new drag starts, moves, and settles via document pointerup
+  heading.fire("pointerdown", { clientX: 800, clientY: 70 });
+  heading.fire("pointermove", { clientX: 100, clientY: 600 });
+  document.fire("pointerup", { clientX: 100, clientY: 600 });
+  assert.equal(docDragListeners(document), 0);
+  assert.equal(heading.style.cursor, "grab");
+  assert.equal(corner(panel), "auto auto 12px 12px");
+  assert.equal(JSON.stringify(writes), JSON.stringify([{ "panelCorner:leket-messenger-panel": "bottom-left" }]));
+
+  // document pointercancel also ends an active drag cleanly
+  panel.rect = { left: 12, top: 688, width: 200, height: 100 };
+  heading.fire("pointerdown", { clientX: 20, clientY: 700 });
+  heading.fire("pointermove", { clientX: 900, clientY: 70 });
+  document.fire("pointercancel", { clientX: 900, clientY: 70 });
+  assert.equal(docDragListeners(document), 0);
+  assert.equal(heading.style.cursor, "grab");
+  assert.equal(corner(panel), "auto auto 12px 12px");
+});
+
+test("modified Arrow keys on Move pass through to the browser without moving the panel", async () => {
+  const { panel } = panelWithHeading("leket-panel");
+  const { writes } = await load({ panels: { "leket-panel": panel } });
+  const g = grip(panel);
+  for (const mod of [{ altKey: true }, { ctrlKey: true }, { metaKey: true }, { shiftKey: true }]) {
+    const e = g.fire("keydown", { key: "ArrowLeft", ...mod });
+    assert.equal(e.defaultPrevented, false, `modified ArrowLeft was prevented (${Object.keys(mod)[0]})`);
+    assert.equal(e.propagationStopped, false, `modified ArrowLeft stopped propagation (${Object.keys(mod)[0]})`);
+    assert.equal(corner(panel), "64px 12px auto auto");
+  }
+  assert.deepEqual(writes, []);
+  // unmodified ArrowLeft still moves the panel and claims the event
+  const plain = g.fire("keydown", { key: "ArrowLeft" });
+  assert.equal(plain.defaultPrevented, true);
+  assert.equal(plain.propagationStopped, true);
+  assert.equal(corner(panel), "64px auto auto 12px");
+});
+
+test("user-initiated moves announce via a visually hidden polite live <span> without role=status", async () => {
+  const { panel, heading } = panelWithHeading();
+  panel.rect = { left: 788, top: 64, width: 200, height: 100 };
+  const { document } = await load({ panels: { "leket-messenger-panel": panel } });
+  const region = live(panel);
+  assert.ok(region, "no polite live <span> on panel");
+  assert.equal(region.tagName, "SPAN");
+  assert.equal(region.getAttribute("aria-live"), "polite");
+  assert.equal(region.getAttribute("aria-atomic"), "true");
+  assert.equal(region.hasAttribute("role"), false, "live <span> must not set role=status");
+  assert.match(region.style.cssText, /position:absolute/);
+  assert.match(region.style.cssText, /overflow:hidden/);
+  assert.equal(region.textContent, "", "initial placement must stay silent");
+
+  // stored-corner restore also stays silent
+  const restored = panelWithHeading("leket-panel");
+  await load({ panels: { "leket-panel": restored.panel }, stored: { "panelCorner:leket-panel": "bottom-left" } });
+  assert.equal(corner(restored.panel), "auto auto 12px 12px");
+  assert.equal(live(restored.panel).textContent, "", "stored-corner restore must stay silent");
+
+  // cancelled drag (save === false) stays silent
+  heading.fire("pointerdown", { clientX: 800, clientY: 70 });
+  heading.fire("pointermove", { clientX: 100, clientY: 600 });
+  document.fire("keydown", { key: "Escape" });
+  assert.equal(region.textContent, "", "cancelled drag must not announce a move");
+
+  // keyboard Arrow move announces
+  grip(panel).fire("keydown", { key: "ArrowLeft" });
+  assert.equal(region.textContent, "Panel moved to top left");
+
+  // click move announces
+  grip(panel).fire("click");
+  assert.equal(region.textContent, "Panel moved to top right");
+
+  // drag release announces
+  heading.fire("pointerdown", { clientX: 800, clientY: 70 });
+  heading.fire("pointermove", { clientX: 100, clientY: 600 });
+  heading.fire("pointerup", { clientX: 100, clientY: 600 });
+  assert.equal(region.textContent, "Panel moved to bottom left");
+
+  // re-attaching does not add a duplicate live <span>
+  await load({ panels: { "leket-messenger-panel": panel } });
+  assert.equal(panel.children.filter((c) => c.tagName === "SPAN" && c.getAttribute("aria-live") === "polite").length, 1);
 });
 
 test("the manifest asks for storage exactly when src/ uses chrome.storage", () => {

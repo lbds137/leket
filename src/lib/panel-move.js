@@ -87,6 +87,13 @@
     // to this panel's Move button
     const ring = document.createElement("style");
     ring.textContent = `#${panel.id} [data-leket-move]:focus-visible{outline:2px solid #b6beff;outline-offset:2px}`;
+    // visually hidden polite live region for user-initiated moves; <span> without role=status
+    // so YouTube's [role="status"] log and Messenger's div:not([role]) status stay untouched
+    const live = document.createElement("span");
+    live.dataset.leketMoveLive = "";
+    live.setAttribute("aria-live", "polite");
+    live.setAttribute("aria-atomic", "true");
+    live.style.cssText = "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap";
 
     // the slide in flight, if any: a new move or a drag starts from where it is drawn now
     let sliding = null;
@@ -94,6 +101,7 @@
     // `animate`: a move she made (a click, a key, a drag let go or called off) slides;
     // the first placement and a stored corner arriving at load just land
     const settle = (to, save = true, animate = save) => {
+      if (!panel.isConnected) { stopSlide(); return; }
       corner = to;
       // measured with any slide still applied, so the next one starts where the panel is seen
       const from = animate ? panel.getBoundingClientRect() : null;
@@ -104,6 +112,7 @@
       grip.setAttribute("aria-label", `Move panel, now ${words(corner)}`);
       if (save) {
         moved = true;
+        live.textContent = `Panel moved to ${words(corner)}`;
         storage()?.set({ [storageKey(panel)]: corner }).catch(() => {});
       }
     };
@@ -116,6 +125,7 @@
       settle(next(corner));
     });
     grip.addEventListener("keydown", (e) => {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
       const to = toward(corner, e.key);
       if (!to) return;
       e.preventDefault();
@@ -133,6 +143,16 @@
       && /^Leket:/.test(c.textContent || "")) || null;
     // the cursor shows "grabbing" on whichever handle the drag started from
     const grabbed = (el, on) => { el.style.cursor = on ? "grabbing" : "grab"; };
+    // the heading never holds focus, so Escape is heard on the document while a drag lasts;
+    // the pointer end events are heard there too so a detached panel (which delivers
+    // lostpointercapture to document) or a thrown setPointerCapture cannot leak listeners
+    // or wedge `drag` non-null
+    const DRAG_END_EVENTS = ["lostpointercapture", "pointerup", "pointercancel"];
+    const listenDrag = (on) => {
+      const fn = on ? "addEventListener" : "removeEventListener";
+      document[fn]("keydown", cancelOnEscape, true);
+      for (const type of DRAG_END_EVENTS) document[fn](type, end, true);
+    };
     const start = (e) => {
       if (e.button !== 0 || drag) return;
       // a drag that ended without its click (a cancel) leaves no suppression behind
@@ -140,11 +160,10 @@
       // where the panel is picked up is read once the press becomes a drag (move, below)
       drag = { id: e.pointerId, x: e.clientX, y: e.clientY, left: 0, top: 0, on: false, el: e.currentTarget };
       try { drag.el.setPointerCapture(e.pointerId); } catch { /* the pointer is already gone */ }
-      // the heading never holds focus, so Escape is heard on the document while a drag lasts
-      document.addEventListener("keydown", cancelOnEscape, true);
+      listenDrag(true);
     };
     const move = (e) => {
-      if (!drag || e.pointerId !== drag.id) return;
+      if (!drag || e.pointerId !== drag.id || !panel.isConnected) return;
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       if (!drag.on && Math.hypot(dx, dy) < DRAG_PX) return;
       if (!drag.on) {
@@ -170,10 +189,10 @@
       if (!drag || e.pointerId !== drag.id) return;
       const was = drag;
       drag = null;
-      document.removeEventListener("keydown", cancelOnEscape, true);
+      listenDrag(false);
       grabbed(was.el, false);
       try { was.el.releasePointerCapture(e.pointerId); } catch { /* released already */ }
-      if (!was.on) return;
+      if (!was.on || !panel.isConnected) return;
       // the click that follows a drag on the Move button is the drag's, not a "next corner"
       if (was.el === grip) suppressClick = true;
       // a cancel, or capture lost (the panel left the page mid-drag), puts it back
@@ -182,10 +201,18 @@
     };
     function cancelOnEscape(e) {
       // a press that hasn't moved yet is still a click in the making: pointerup ends it
-      if (e.key !== "Escape" || !drag || !drag.on) return;
+      if (e.key !== "Escape" || !drag) return;
+      if (!panel.isConnected) {
+        const was = drag;
+        drag = null;
+        listenDrag(false);
+        grabbed(was.el, false);
+        return;
+      }
+      if (!drag.on) return;
       const was = drag;
       drag = null;
-      document.removeEventListener("keydown", cancelOnEscape, true);
+      listenDrag(false);
       e.preventDefault();
       e.stopPropagation();
       grabbed(was.el, false);
@@ -207,6 +234,7 @@
       header.style.userSelect = "none";
     }
     panel.insertBefore(grip, panel.firstChild);
+    panel.appendChild(live);
     panel.appendChild(ring);
 
     const store = storage();
