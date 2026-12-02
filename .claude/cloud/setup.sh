@@ -235,30 +235,39 @@ fi
 
 # ---- browser tier (best effort: every failure prints a FAILED line and setup still
 # exits 0 — the unit suite runs as root regardless; the run's smoke step is what fails).
-# The tier publishes its launcher (/tmp/leket-smoke.sh) ONLY when the browser is fully
+# The tier publishes its launcher ($tbase/leket-smoke.sh) ONLY when the browser is fully
 # validated; a missing launcher is the run's signal that the tier failed (suite.md).
 [ "$(id -u)" = 0 ] || exit 0
 echo "== test user (browser tier)"
+tbase=/var/lib/leket-cloud-smoke
+launcher=$tbase/leket-smoke.sh
+# A stale success signal must never survive into this run: the first thing the tier
+# does is drop the previous run's launcher and user env, and user_fail removes them
+# again on every failed validation — including the refusals below.
 tuser=${CLOUD_TEST_USER:-cloudtest}
-if [ "$tuser" = root ]; then echo "test user FAILED: CLOUD_TEST_USER=root; refusing (the tier exists to keep root out of the browser)"; exit 0; fi
-user_fail() { echo "test user FAILED: $1; the run's smoke step will fail (the unit suite still runs as root)"; rm -f /tmp/leket-smoke.sh "$envf.user"; exit 0; }
+user_fail() { echo "test user FAILED: $1; the run's smoke step will fail (the unit suite still runs as root)"; rm -f "$launcher" /tmp/leket-smoke.sh "$envf.user"; exit 0; }
+rm -f "$launcher" /tmp/leket-smoke.sh "$envf.user"
+if [ "$tuser" = root ] || [ "$(id -u "$tuser" 2>/dev/null)" = 0 ]; then
+  user_fail "smoke user $tuser is root (by name or by UID); refusing (the tier exists to keep root out of the browser)"
+fi
 id "$tuser" >/dev/null 2>&1 || useradd -m "$tuser" >/dev/null 2>&1 || user_fail "useradd $tuser"
 # Root provisions into its OWN parent and hands the finished snapshot over — root never
 # copies, unpacks, or writes inside a path the user controls, and a prior run's
 # user-owned tree is never trusted input (machloket-client provisions under the user's
 # home; this deviates from that deliberately). /var/lib is not wiped by the re-runs, so
 # the browser install below persists across runs while the snapshot is rebuilt fresh.
-tbase=/var/lib/leket-cloud-smoke
 trepo=$tbase/repo
 # Snapshot of the exact commit, not a working-tree copy: git archive carries the tracked
 # files of HEAD only — no .git (a copied worktree's .git is a pointer into the SOURCE
 # checkout), no dirty or untracked carryover, nothing machine-local, and a re-run cannot
-# leave a file that the commit deleted behind. The unit tier's head.txt names this same
+# leave a file that the commit deleted behind. This repo keeps no .gitattributes, so
+# git archive's export-ignore/export-subst rewriting cannot apply (a tripwire test in
+# test/cloud-setup.test.js holds that line). The unit tier's head.txt names this same
 # commit, and suite.md fails the run when they differ.
 srch=$(git rev-parse HEAD) || user_fail "read the source checkout's HEAD"
 rm -rf -- "$trepo" || user_fail "clear $trepo"
 mkdir -p "$trepo" || user_fail "create $trepo"
-( set -o pipefail; git archive --format=tar HEAD | tar -xf - -C "$trepo" ) || user_fail "materialize $srch into $trepo"
+( set -o pipefail; git archive --format=tar "$srch" | tar -xf - -C "$trepo" ) || user_fail "materialize $srch into $trepo"
 echo "smoke tree: $srch"
 # Chromium's system libraries: the same playwright release ci.yml pins names the apt set
 # (the npm registry is reachable from the VM; only Playwright's browser CDN is not — the
@@ -291,8 +300,12 @@ case $(uname -m) in
 esac
 dest="$bdir/chromium-$cft_rev"
 exe=chrome-linux64/chrome
-if [ -n "$cft_ok" ] && [ -e "$dest/INSTALLATION_COMPLETE" ] && [ -x "$dest/$exe" ]; then
-  echo "chromium $cft_rev ($cft_ver) already in $dest"
+# The reuse branch re-checks the pin, not just the marker: the recorded SHA256 must
+# equal today's pin, so a pin bump re-downloads instead of silently testing a build
+# the old pin validated.
+if [ -n "$cft_ok" ] && [ -e "$dest/INSTALLATION_COMPLETE" ] && [ -x "$dest/$exe" ] \
+   && [ "$(cat "$dest/SHA256" 2>/dev/null)" = "$cft_sha" ]; then
+  echo "chromium $cft_rev ($cft_ver) already in $dest (SHA256 matches the pin)"
 else
   ok=$cft_ok
   url="https://storage.googleapis.com/chrome-for-testing-public/$cft_ver/linux64/chrome-linux64.zip"
@@ -306,7 +319,8 @@ else
     ok=
   fi
   if [ -n "$ok" ] && { mkdir "$work/x" && unzip -q "$work/b.zip" -d "$work/x" && [ -x "$work/x/$exe" ] \
-       && touch "$work/x/INSTALLATION_COMPLETE" && rm -rf -- "$dest" && mv -T "$work/x" "$dest"; } then
+       && printf '%s\n' "$cft_sha" > "$work/x/SHA256" && touch "$work/x/INSTALLATION_COMPLETE" \
+       && rm -rf -- "$dest" && mv -T "$work/x" "$dest"; } then
     rm -rf -- "$work"; echo "chromium $cft_rev ($cft_ver) installed from Chrome for Testing into $dest"
   elif [ -n "$ok" ]; then
     rm -rf -- "$work"; cft_fail "unpacking chrome-linux64.zip into $dest (expected $exe inside)"; ok=
@@ -318,31 +332,40 @@ fi
 [ -z "$cft_ok" ] || chown -R "$tuser:" "$trepo" || { cft_fail "chown $trepo"; cft_ok=; }
 # Launch check, as the test user, with the flag family smoke.mjs itself passes (minus the
 # extension ones): a browser that cannot start here fails at setup time, before a
-# several-minute smoke run dies at its own spawn. The version must carry the pinned
-# browserVersion literally (grep -F: dots are not wildcards), or the run would test a
-# build nobody validated.
+# several-minute smoke run dies at its own spawn. Two checks, kept apart: `--version`
+# alone must carry the pinned browserVersion literally (grep -F: dots are not
+# wildcards), and then the headless launch must actually produce a page — a binary
+# that prints the right version but cannot start still fails the tier.
 if [ -n "$cft_ok" ]; then
-  if lout=$(timeout --kill-after=10 60 runuser -u "$tuser" -- bash -c '"$1" --version && "$1" --headless=new --no-first-run --disable-sync --no-default-browser-check --dump-dom about:blank' _ "$dest/$exe" 2>&1) \
-     && printf '%s' "$lout" | grep -qF "$cft_ver"; then
-    echo "chromium ok as $tuser: $(printf '%s' "$lout" | head -n1)"
+  vout=; lout=
+  if vout=$(timeout 20 runuser -u "$tuser" -- "$dest/$exe" --version 2>&1) \
+     && printf '%s' "$vout" | grep -qF "$cft_ver" \
+     && lout=$(timeout --kill-after=10 60 runuser -u "$tuser" -- bash -c '"$1" --headless=new --no-first-run --disable-sync --no-default-browser-check --dump-dom about:blank' _ "$dest/$exe" 2>&1); then
+    echo "chromium ok as $tuser: $(printf '%s' "$vout" | head -n1)"
   else
-    cft_fail "launch as $tuser: $(printf '%s' "$lout" | tail -c 400)"
+    cft_fail "launch as $tuser: version=[${vout:-<none>}] launch=[$(printf '%s' "$lout" | tail -c 300)]"
     cft_ok=
   fi
 fi
 # The launcher and the user env file exist only when everything above passed, so their
-# presence is the run's tier-success signal; a failed tier removes a prior run's copies.
+# presence is the run's tier-success signal; a failed tier removes a prior run's copies
+# (at tier start and in user_fail). The launcher lives in the root-owned $tbase, never
+# in the world-writable /tmp — a planted symlink at a /tmp name would redirect root's
+# redirection — and is staged beside its destination and renamed into place: rename
+# does not follow symlinks and is atomic, so the suite only ever sees a complete,
+# setup-written file.
 if [ -n "$cft_ok" ]; then
   uenv="$envf.user"
   tmpu=$(mktemp) || user_fail "temp file for the user env"
   leket_render_user_env "$nodepathline" "$bdir" "$tuser" > "$tmpu" \
     && mv -f "$tmpu" "$uenv" && chmod 644 "$uenv" || { rm -f "$tmpu"; user_fail "write $uenv"; }
+  tmpl=$(mktemp "$tbase/.launcher.XXXXXX") || user_fail "staging file for the launcher"
   { printf '%s\n' "# written by .claude/cloud/setup.sh; the run's smoke step goes through this launcher"
     printf 'runuser -u %q -- bash -c %q\n' "$tuser" "cd $(printf %q "$trepo") && . $(printf %q "$uenv") && node test/smoke/smoke.mjs"
-  } > /tmp/leket-smoke.sh && chmod 755 /tmp/leket-smoke.sh || user_fail "write /tmp/leket-smoke.sh"
-  echo "smoke as $tuser: bash /tmp/leket-smoke.sh"
+  } > "$tmpl" && chmod 755 "$tmpl" && mv -f "$tmpl" "$launcher" || { rm -f "$tmpl"; user_fail "write $launcher"; }
+  echo "smoke as $tuser: bash $launcher"
 else
-  rm -f /tmp/leket-smoke.sh "$envf.user"
+  rm -f "$launcher" "$envf.user"
 fi
 echo "== browser tier done"
 exit 0
