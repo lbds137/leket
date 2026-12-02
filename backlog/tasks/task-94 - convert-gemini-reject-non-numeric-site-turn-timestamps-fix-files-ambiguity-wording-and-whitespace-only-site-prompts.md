@@ -3,9 +3,10 @@ id: TASK-94
 title: >-
   convert gemini: reject non-numeric site turn timestamps; fix --files ambiguity
   wording and whitespace-only site prompts
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-02T02:41:00Z'
+updated_date: '2026-12-02T14:31:00Z'
 labels: []
 dependencies: []
 priority: medium
@@ -20,7 +21,13 @@ From Gemini cross-family review of PR #227 (data/user-visible), verified on efee
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Require typeof at[0] === 'number' in siteTurns() so [null, 0] / ['', 0] throw 'turn N has no time', pinned in test/convert-gemini.test.js.
-- [ ] #2 Align bin/leket.js:1017 wording with what files.ambiguous counts (clashing stems, or sum set.size if counting names), with a test.
-- [ ] #3 Use prompt.trim() ? prompt : SITE_ONLY_PROMPT at src/convert/gemini.js:104 for whitespace-only site prompts, with a test.
+- [x] #1 Require typeof at[0] === 'number' in siteTurns() so [null, 0] / ['', 0] throw 'turn N has no time', pinned in test/convert-gemini.test.js.
+- [x] #2 Align bin/leket.js:1017 wording with what files.ambiguous counts (clashing stems, or sum set.size if counting names), with a test.
+- [x] #3 Use prompt.trim() ? prompt : SITE_ONLY_PROMPT at src/convert/gemini.js:104 for whitespace-only site prompts, with a test.
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Shipped in 0.20.36: required typeof at[0] === 'number' in siteTurns() (src/convert/gemini.js) so non-numeric/missing seconds throw 'turn N has no time'; aligned --files ambiguity stderr wording in bin/leket.js with files.ambiguous (stems shared by more than one name); unified noText and SITE_ONLY_PROMPT in siteTurns() so whitespace-only site prompts emit the placeholder. Folded #227/#279 carried lows: readSiteCopies() symlink parity + duplicate chat id guard (.txt/.TXT), stale (time, title) comments in gemini.js, and matching 20k-space gemName timing test with 1000 ms budget. Cross-family review: openai/gpt-6.2-sol via Council (split portable symlink & duplicate-id tests, replaced [undefined, 0] with []).
+<!-- SECTION:NOTES:END -->

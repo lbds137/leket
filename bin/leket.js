@@ -817,19 +817,26 @@ export function fullExportLink(out, file, listPath, p = { relative, resolve, sep
   return rel.split(p.sep).join("/");
 }
 
-// --site: a folder of <chat id>.txt files, each one chat as gemini.google.com returns it
-// → [{ label, id, text }]. Other files and folders are passed over; a .txt not named for a
-// chat id is an error (the id says which chat its turns belong to).
+// --site: a folder of <chat id>.txt files (symlinks to files included), each one chat as
+// gemini.google.com returns it → [{ label, id, text }]. Other files, folders and broken
+// symlinks are passed over; a .txt not named for a chat id, or two files for the same chat
+// (e.g. .txt and .TXT), is an error (the id says which chat its turns belong to).
 export async function readSiteCopies(dir) {
   let entries;
   try { entries = await readdir(dir, { withFileTypes: true }); } catch (e) { throw new Error(`--site ${dir}: ${e.code === "ENOTDIR" ? "isn't a folder" : e.message}`); }
-  const copies = [];
-  for (const name of entries.filter((d) => d.isFile() && /\.txt$/i.test(d.name)).map((d) => d.name).sort()) {
-    const id = name.slice(0, -4);
-    if (!/^[0-9a-f]+$/.test(id)) throw new Error(`--site ${dir}: ${shown(name)} isn't named for a chat id (the hex part of gemini.google.com/app/<id>, then .txt)`);
-    const path = join(dir, name), { size } = await stat(path);
+  const copies = [], seen = new Map();
+  for (const d of entries.filter((e) => /\.txt$/i.test(e.name)).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))) {
+    const path = join(dir, d.name);
+    let st;
+    if (d.isFile()) st = await stat(path);
+    else if (d.isSymbolicLink()) { st = await stat(path).catch(() => null); if (!st?.isFile()) continue; }
+    else continue;
+    const id = d.name.slice(0, -4);
+    if (!/^[0-9a-f]+$/.test(id)) throw new Error(`--site ${dir}: ${shown(d.name)} isn't named for a chat id (the hex part of gemini.google.com/app/<id>, then .txt)`);
+    if (seen.has(id)) throw new Error(`--site ${dir}: ${shown(seen.get(id))} and ${shown(d.name)} are both for chat ${id}`);
+    seen.set(id, d.name);
     // a byte cap (the limit is on the decoded text, which a file this size may exceed)
-    if (size > MAX_STRING_LENGTH) throw new Error(`--site ${path}: ${Math.round(size / 1048576)} MB, more than Leket reads as one text`);
+    if (st.size > MAX_STRING_LENGTH) throw new Error(`--site ${path}: ${Math.round(st.size / 1048576)} MB, more than Leket reads as one text`);
     let text;
     try { text = await readFile(path, "utf8"); } catch (e) { throw new Error(`--site ${path}: ${e.message}`); }
     copies.push({ label: `--site ${path}`, id, text });
@@ -1016,7 +1023,7 @@ export async function convertGemini(paths, {
     s.cut ? `Takeout removed text from ${word(s.cut, "reply", "replies")} in ${word(s.cutChats, "chat")}${fullPath ? `, ${s.cutNoFull} of them with no full export` : ""}.` : "",
     sitePath ? `Turns read from ${word(planned.siteCopies, "site copy", "site copies")} that Takeout left out: ${s.siteTurns}${s.siteOnly ? `, ${word(s.siteOnly, "chat")} Takeout has none of` : ""}.` : "",
     fullPath ? `Chats linked to a full export: ${s.fullLinked}.` : "",
-    filesPath && files.ambiguous ? `--files names that share a stem with another (shown by their stored names): ${files.ambiguous}.` : "",
+    filesPath && files.ambiguous ? `--files stems shared by more than one name (those files are shown by their stored names): ${files.ambiguous}.` : "",
     s.short ? `Replies whose Markdown has under 98% of the HTML's letters: ${s.short}.` : "",
     unknown ? `HTML tags kept as text: ${unknown}.` : "",
     s.otherProducts ? `Rows of other Google products passed over: ${s.otherProducts}.` : "",
