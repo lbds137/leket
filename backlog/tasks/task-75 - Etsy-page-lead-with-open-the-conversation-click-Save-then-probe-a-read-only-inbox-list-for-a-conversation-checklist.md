@@ -3,10 +3,10 @@ id: TASK-75
 title: >-
   Etsy page: lead with 'open the conversation, click Save'; then probe a
   read-only inbox list for a conversation checklist
-status: In Progress
+status: To Do
 assignee: []
 created_date: '2026-11-30T19:03:00Z'
-updated_date: '2026-12-01T22:16:00Z'
+updated_date: '2026-12-02T22:42:26Z'
 labels: []
 dependencies: []
 priority: medium
@@ -31,4 +31,6 @@ Lila 11-30: the inbox is paged, 20 per page; page 2 holds 17, so 37 conversation
 Lila 11-30: page 2's address is etsy.com/messages/?page=2, so pages are addressable. Unverified: whether a background fetch of ?page=N returns the rows in its HTML or they render client-side (then open each page in the tab, or find the JSON the page calls).
 
 Step 1 implemented (0.20.28): Etsy page and README lead with the open-tab path, tucking the paste box under More options (closed on a conversation tab with a Ready note, auto-opened with guidance on non-conversation tabs or refused runs). Step 2 remains blocked on probing whether fetch('/messages/?page=2') returns server-rendered /messages/<id> links or client-side JSON.
+
+12-02 fleet check: Step 1 shipped in a60715c (0.20.28) — page and README lead with the open-tab path, paste box under More options. Step 2 (inbox conversation checklist) stays open, blocked on Lila's logged-in Etsy tab: run this count-only console line on etsy.com/messages (inbox) — (async()=>{const r=await fetch('/messages/?page=2',{credentials:'same-origin'});const t=await r.text();const ids=new Set([...t.matchAll(/\/messages\/(\d+)/g)].map(m=>m[1]));const apis=[...new Set(performance.getEntriesByType('resource').map(e=>new URL(e.name).pathname).filter(p=>p.includes('conversation')||p.includes('message')))];console.log({status:r.status,len:t.length,page2Links:ids.size,apis});})() — page2Links>0 with matching ids says server-rendered HTML (checklist feasible); conversation-bearing paths in apis say client-fetched JSON. Promote back to In Progress only when that answer lands.
 <!-- SECTION:NOTES:END -->
