@@ -287,7 +287,7 @@
           } else {
             // a photo kept at preview size says so, and why the full-size copy is missing
             const preview = med.full_size === false
-              ? ` (preview size: ${escapeInline(String(med.full_size_missing || "no reason recorded"))})`
+              ? ` (preview size: ${escapeInline(oneLine(med.full_size_missing) || "no reason recorded")})`
               : "";
             notes.push(`![photo](messenger-media/${med.file})${preview}`);
           }

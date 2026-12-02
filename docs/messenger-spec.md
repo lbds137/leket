@@ -366,7 +366,10 @@ of its three triggers and omits the key otherwise.
        message's `kinds` once).
      Media identity within a message is keyed by its source: a `blob:` URL as-is; a `data:`
      URL by `length + ":" + first 64 chars + last 64 chars` (never hold a second copy of a
-     long `data:` string as a key). A key captured once is never read again. Whether
+     long `data:` string as a key); a Facebook CDN `https:` URL by its normalized
+     `https://<host><path>` (dropping the rotating signed query, matching `samePath`, so a
+     remounted CDN item on an incomplete row is never saved twice if its full-size outcome
+     changes, TASK-89). A key captured once is never read again. Whether
      Messenger keeps a `blob:` URL across a row's remount is not observed, so after reading
      the bytes, an item whose kind, size, and first and last 64 bytes equal an item already
      captured in the same message is also dropped. `data:` URLs are decoded with `atob`
@@ -375,12 +378,15 @@ of its three triggers and omits the key otherwise.
      https host, a look-alike or plain http is never fetched), are read with
      `await (await fetch(src)).blob()` (a non-ok status is a failed fetch; a CDN read sends no
      cookies, keeps only a 200 answer from a CDN host after any redirect, with a non-empty
-     body that is a photo or video, and gives up after 5 minutes, aborting the request so it
-     frees its connection, after which that same full URL is not waited on again in the save;
-     a CDN body under an image/ or video/ label keeps that label (the sniffer reads any
-     `ftyp` box as MP4, so it would mislabel an AVIF or HEIC photo) unless it starts, after
-     any byte-order mark and blank space, with `<`, `{` or `[`; under any other label it is
-     saved under its sniffed photo or video type, or refused when the bytes are not one),
+     body that is a photo or video, remembers a 4xx refusal other than 408 or 429 for that
+     exact full URL for the rest of the save, and gives up after 5 minutes, aborting the
+     request so it frees its connection, after which that same full URL is not waited on
+     again in the save; a CDN body under an image/ or video/ label keeps that label (the
+     sniffer reads any `ftyp` box as MP4, so it would mislabel an AVIF or HEIC photo) unless
+     its first 64 bytes look like text — starting, after any byte-order mark and blank space,
+     with `<`, `{` or `[`, all blank space, or plain ASCII text throughout without matching a
+     sniffed media signature; under any other label it is saved under its sniffed photo or
+     video type, or refused when the bytes are not one),
      hashing and sniffing with
      `blob.slice(0, 64)`, `blob.slice(Math.max(0, size - 64))` and `blob.size` (never
      calling `arrayBuffer()` on the whole blob, and keeping the Blob itself for posting),
@@ -388,11 +394,14 @@ of its three triggers and omits the key otherwise.
      `RIFF....WEBP`, MP4/MOV `....ftyp`, WEBM `1A 45 DF A3`, else empty → `.bin`). A CDN
      photo's row `<img>` is a size-capped preview (fbcdn's `stp=`; observed 11-29: 480x361 in
      the row, 2048x1542 in the media viewer). Walking at most 30 fibers up from the `<img>`,
-     the first `memoizedProps.attachment` names the full-size copy in `playableUrl` (observed
-     11-29: 13 fibers up, exactly the viewer's address; same path, a different `oh`
-     signature, so `stp` is never edited). That copy is read instead, by the CDN rules above,
-     only when it is a CDN address on the preview's host and path; its width and height come
-     from `createImageBitmap` on its bytes. The preview is read and kept instead, with
+     the collector passes over attachments on other paths and expired same-path attachments
+     to take the first usable CDN `memoizedProps.attachment.playableUrl` on the preview's
+     host and path (observed 11-29: 13 fibers up, exactly the viewer's address; same path, a
+     different `oh` signature, so `stp` is never edited; if `playableUrl` equals the preview's
+     own address it is read once as `full_size: true`). Otherwise that full-size copy is read
+     first by the CDN rules above and its width and height come
+     from `createImageBitmap` on its bytes (bailing out cleanly between steps if the panel
+     closes or the tab moves away, TASK-90). The preview is read and kept instead, with
      `full_size: false` and the reason in `full_size_missing`, when the page names no such
      copy (`the page named no full-size copy`), its signed `oe=` expiry is past by more than
      a 5-minute clock-skew margin (`the full-size copy's link had expired`; not read), its
@@ -405,12 +414,11 @@ of its three triggers and omits the key otherwise.
      while an earlier one was still decoding`), and after it they are again (TASK-69). Both
      cases set `full_size_stalled: true`. "Full size" means the copy the media viewer shows,
      not a claim about the original upload; the panel's counts line adds `(N at preview
-     size)`, or, once the sweep has ended (Done, stalled, stopped or an error; mid-sweep a
-     Close would lose what was read, TASK-70), `(N at preview size, M after a slow decode:
-     Close and save again to retry them)`, and
-     the Markdown note `(preview size: <reason>)`; the Markdown header adds `M photo(s) kept
-     at preview size after a slow decode: saving the conversation again may get them at full
-     size.` when M > 0. All reads
+     size)`, or, when idle on this thread (not sweeping, saving, or moved away; TASK-70,
+     TASK-90), `(N at preview size, M after a slow decode: Close and save again to retry
+     them)`, and the Markdown note `(preview size: <reason>)` (single-line normalized); the
+     Markdown header adds `1 photo kept…` / `M photos kept at preview size after a slow
+     decode: saving the conversation again may get them at full size.` when M > 0. All reads
      in a harvest finish before the next scroll step. Each captured item is a `{ file, kind,
      mime, width, height, bytes, duration_s }` entry on `message.media` (photos add
      `full_size`, `full_size_missing` and `full_size_stalled`; `n` in `mediaName`

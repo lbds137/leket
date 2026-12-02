@@ -1011,7 +1011,9 @@ test("38c. a CDN answer's bytes decide its type: photo bytes labelled text/html 
     "fetch failed: not a photo or video (image/jpeg)",
     "fetch failed: not a photo or video (image/jpeg)",
     "fetch failed: not a photo or video (image/jpeg)",
-  ], "an HTML page, a BOM-prefixed JSON answer and a plain-text error, all labelled image/jpeg");
+    "fetch failed: not a photo or video (image/jpeg)",
+    "fetch failed: not a photo or video (image/jpeg)",
+  ], "HTML, BOM-prefixed JSON, plain-text error, all-whitespace and BOM+whitespace, all labelled image/jpeg");
 });
 
 test("39. panel controls (TASK-59): Start is off during a run and Stop when idle, Save is off until a message is collected; Close with unsaved messages asks in place, and closes at once once they are saved", async () => {
@@ -1141,4 +1143,69 @@ test("41. status live region announces terminal, Save, and pause/resume transiti
   assert.match(moved.statusAnnouncements[2], /^Handed to the export tab/);
   assert.match(moved.statusAnnouncements[3], /^Done: 60 messages from the start of the conversation\. Press Save\./);
   assert.equal(moved.statusAnnouncements.length, 4);
+});
+
+test("42. remounted CDN photo on an incomplete row with rotated oh= query is never saved twice when full-size outcome changes (TASK-89)", async () => {
+  const page = await runPage("cdn-remount-outcome");
+  assert.match(page.statusAfterSweep, /^Done:/);
+  assert.ok(page.rowVisits["msg-045"] >= 2, "preview->full row mounted more than once");
+  assert.ok(page.rowVisits["msg-046"] >= 2, "full->preview row mounted more than once");
+
+  const pf = page.export.messages.find((x) => x.id === "msg-045");
+  assert.equal(pf.media.length, 1, "preview->full remount keeps one photo, not two");
+  assert.equal(pf.media[0].full_size, false);
+  assert.deepEqual([pf.media[0].width, pf.media[0].height], [480, 360]);
+  assert.equal(page.posted.files.filter((f) => f.name.includes("msg-045")).length, 1);
+  assert.ok(!page.fetchCalls.some((u) => u.includes("remount_pf.jpg") && (u.includes("oh=v2") || u.includes("oh=full2"))),
+    `remounted preview->full URL must not be re-fetched: ${JSON.stringify(page.fetchCalls)}`);
+
+  const fp = page.export.messages.find((x) => x.id === "msg-046");
+  assert.equal(fp.media.length, 1, "full->preview remount keeps one photo, not two");
+  assert.equal(fp.media[0].full_size, true);
+  assert.deepEqual([fp.media[0].width, fp.media[0].height], [2048, 1536]);
+  assert.equal(page.posted.files.filter((f) => f.name.includes("msg-046")).length, 1);
+  assert.ok(!page.fetchCalls.some((u) => u.includes("remount_fp.jpg") && (u.includes("oh=v2") || u.includes("oh=full2"))),
+    `remounted full->preview URL must not be re-fetched: ${JSON.stringify(page.fetchCalls)}`);
+
+  assert.match(page.countsAfterSweep, /\(1 at preview size\),/, "only the preview->full row counts as preview");
+  assert.deepEqual(page.export.media_not_captured, []);
+});
+
+test("43. Close or thread move mid-readPhoto exits without extra fetches/decodes, and retry hint hides while saving or moved (TASK-90)", async () => {
+  const closeFull = await runPage("close-readphoto-full");
+  assert.equal(closeFull.mountedAfterClose, false);
+  assert.equal(closeFull.bitmapCalls, 0, "Close during full-size fetch must skip createImageBitmap");
+  assert.ok(!closeFull.fetchCalls.some((u) => u.includes("interrupt.jpg?stp=")), "Close during full-size fetch must not fall back to preview");
+  assert.equal(closeFull.startDisabledAtClose, true);
+  assert.equal(closeFull.startDisabledAfterClose, true, "runSweep finally must not call syncButtons() after Close");
+
+  const closeFail = await runPage("close-readphoto-full-fail");
+  assert.equal(closeFail.mountedAfterClose, false);
+  assert.equal(closeFail.bitmapCalls, 0);
+  assert.ok(!closeFail.fetchCalls.some((u) => u.includes("interrupt.jpg?stp=")), "Close during failing full-size fetch must not fall back to preview");
+
+  const closeDecode = await runPage("close-readphoto-decode");
+  assert.equal(closeDecode.mountedAfterClose, false);
+  assert.equal(closeDecode.bitmapCalls, 1);
+  assert.ok(!closeDecode.fetchCalls.some((u) => u.includes("interrupt.jpg?stp=")), "Close during decode must not fall back to preview");
+
+  for (const [scen, expectedBitmaps] of [["move-readphoto-full", 0], ["move-readphoto-decode", 1]]) {
+    const m = await runPage(scen);
+    assert.equal(m.statusWhileMoved, MOVED_TEXT, scen);
+    assert.equal(m.bitmapCalls, expectedBitmaps, scen);
+    assert.ok(!m.fetchCalls.some((u) => u.includes("interrupt.jpg?stp=")), `${scen}: move must not fall back to preview`);
+    assert.equal(m.scrollsAfterMove, 0, scen);
+    assert.deepEqual(m.export.messages.find((x) => x.id === "msg-045").media, [], `${scen}: interrupted photo not recorded`);
+    assert.ok(!m.export.media_not_captured.some((x) => x.message_id === "msg-045"), `${scen}: no not_captured entry`);
+  }
+
+  const hint = await runPage("cdn-full-hint-states");
+  assert.match(hint.countsAfterSweep, /2 after a slow decode: Close and save again to retry them\)/);
+  assert.match(hint.countsDuringSave, /\(12 at preview size\),/, "retry hint hidden while saving");
+  assert.doesNotMatch(hint.countsDuringSave, /slow decode/);
+  assert.match(hint.countsAfterSave, /2 after a slow decode: Close and save again to retry them\)/, "retry hint returns after Save");
+  assert.equal(hint.statusWhileMoved, MOVED_TEXT);
+  assert.match(hint.countsWhileMoved, /\(12 at preview size\),/, "retry hint hidden after moving to another thread");
+  assert.doesNotMatch(hint.countsWhileMoved, /slow decode/);
+  assert.match(hint.countsAfterReturnSave, /2 after a slow decode: Close and save again to retry them\)/, "retry hint returns once back on thread");
 });
