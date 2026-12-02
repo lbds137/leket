@@ -1,10 +1,11 @@
 // TASK-75's inbox checklist, pinned one invariant at a time: the initial_data extractor
-// (the marker, the backward brace walk, string-awareness), the /messages/?page=N pager
-// (cross-page dedupe, the 0-new stop, the cap that is never silent, the one honest
-// read-failure message), and the checklist row label (missing-field fallbacks, the
-// unread marker as text). Everything runs against an injected fetch stand-in, like
-// etsy.test.js: no test may open a socket. The em-dash the row label carries is built
-// from its code point, so a mis-escaped source reddens here rather than passing.
+// (the marker, every occurrence walked, the backward brace walk, string-awareness), the
+// /messages/?page=N pager (cross-page dedupe, the 0-new stop, the cap that is never
+// silent, the split read-failure messages: transport vs a page that isn't the inbox),
+// and the checklist row label (missing-field fallbacks, the unread marker as text).
+// Everything runs against an injected fetch stand-in, like etsy.test.js: no test may
+// open a socket. The em-dash the row label carries is built from its code point, so a
+// mis-escaped source reddens here rather than passing.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
@@ -86,6 +87,20 @@ test("extractor: a marker inside an unrelated script finds no conversations obje
   assert.equal(extractConversationsData(html), null);
 });
 
+test("extractor: an unrelated mention before the real embed doesn't hide the embed", () => {
+  const html = `<!doctype html><html><body><script>if (state.hasConversationsData) { renderInbox(); }</script>`
+    + `<script>window.initial_data = ${JSON.stringify(DATA([convo(3)]))};</script></body></html>`;
+  const data = extractConversationsData(html);
+  assert.deepEqual(data.conversations.map((c) => c.conversation_id), [3]);
+});
+
+test("extractor: a real embed first wins over a later unrelated mention", () => {
+  const html = `<!doctype html><html><body><script>window.initial_data = ${JSON.stringify(DATA([convo(3)]))};</script>`
+    + `<script>if (state.hasConversationsData) { renderInbox(); }</script></body></html>`;
+  const data = extractConversationsData(html);
+  assert.deepEqual(data.conversations.map((c) => c.conversation_id), [3]);
+});
+
 test("extractor: no marker at all returns null, never throws", () => {
   assert.equal(extractConversationsData(docWith("window.something_else = {};")), null);
   assert.equal(extractConversationsData("<!doctype html><html><body>sign in</body></html>"), null);
@@ -122,6 +137,13 @@ test("pager: a repeated id across pages is never listed twice", async () => {
   assert.equal(out.pages, 2);
 });
 
+test("pager: null rows and rows without a conversation_id are skipped, not listed or fatal", async () => {
+  const fetch = pager([pageDoc([null, { title: "an id-less row" }, convo(1), convo(2)]), pageDoc([])]);
+  const out = await listInboxConversations({ fetch, sleep: async () => {} });
+  assert.deepEqual(out.rows.map((r) => r.id), ["1", "2"]);
+  assert.equal(out.pages, 1);
+});
+
 test("pager: rows carry the mapped shape, numeric ids String()d, url defaulting to the conversation link", async () => {
   const named = convo(424242, { title: "a widget", display_name: "Betsy Fakeperson", is_unread: true });
   const bare = { conversation_id: 424243 }; // no title, name, url, timestamp, is_unread
@@ -135,15 +157,15 @@ test("pager: rows carry the mapped shape, numeric ids String()d, url defaulting 
     isUnread: false, url: "https://www.etsy.com/messages/424243" });
 });
 
-test("pager: a failed fetch throws the one honest message", async () => {
+test("pager: a failed fetch throws the transport message", async () => {
   const fetch = pager([new Error("network gone")]);
   await assert.rejects(listInboxConversations({ fetch, sleep: async () => {} }),
-    { message: `Couldn't read your inbox list ${DASH} you may be signed out of Etsy, or Etsy changed its pages.` });
+    { message: `Couldn't load your inbox pages ${DASH} check your connection and try again.` });
 });
 
-test("pager: a !ok page throws the same honest message (an interstitial, a redirect, a sign-in wall)", async () => {
+test("pager: a !ok page throws the transport message too (an interstitial, a redirect, a sign-in wall)", async () => {
   const fetch = pager([{ status: 302, body: "<!doctype html><html>sign in</html>" }]);
-  await assert.rejects(listInboxConversations({ fetch, sleep: async () => {} }), /signed out of Etsy, or Etsy changed its pages/);
+  await assert.rejects(listInboxConversations({ fetch, sleep: async () => {} }), /check your connection and try again/);
 });
 
 test("pager: a page with no conversations data throws the same honest message, mid-walk too", async () => {
@@ -202,6 +224,15 @@ test("pager: one sleep per contributing page, none after the page that ends the 
   const fetch = pager([pageDoc(rows20), pageDoc(rows17), pageDoc(rows17)]);
   await listInboxConversations({ fetch, sleep: async (ms) => { sleeps.push(ms); }, pauseMs: 400 });
   assert.deepEqual(sleeps, [400, 400]);
+});
+
+test("pager: a walk the cap stops sleeps only between pages, never after the last one", async () => {
+  const sleeps = [];
+  let n = 0;
+  const fetch = standIn({ [INBOX]: () => pageDoc([convo(1000 + ++n)]) }); // every page adds something new
+  await listInboxConversations({ fetch, sleep: async (ms) => { sleeps.push(ms); }, pauseMs: 400, maxPages: 3 });
+  assert.equal(fetch.calls.length, 3);
+  assert.deepEqual(sleeps, [400, 400], "no wasted pause after the page that hits the cap");
 });
 
 // ---- rowText ----

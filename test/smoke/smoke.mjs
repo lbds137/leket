@@ -195,7 +195,9 @@ const etsyInboxRow = (id, name, title, isUnread = false) => ({
 });
 const etsyInboxPage1 = [
   etsyInboxRow(424242, "Betsy Fakeperson", "a smoke widget order", true),
-  ...Array.from({ length: 19 }, (_, i) => etsyInboxRow(500000 + i, `Smoke Person ${i}`, `smoke thread ${i}`)),
+  // one title carries literal markup: the row label must show it as text, never as elements
+  ...Array.from({ length: 19 }, (_, i) => etsyInboxRow(500000 + i, `Smoke Person ${i}`,
+    i === 0 ? "smoke thread <b>bold</b>" : `smoke thread ${i}`)),
 ];
 const etsyInboxPage2 = [
   etsyInboxRow(434344, "Dee Fakeperson", "a smoke custom order"),
@@ -1847,6 +1849,18 @@ async function scenarios(cdp, downloads) {
     check(picked.ids === `${ETSY_ID}, ${ETSY_PICK2}`,
       `etsy inbox: checking rows fills the ids box, comma-space joined (${picked.ids})`);
     check(picked.note === "", `etsy inbox: a checked row clears the prefill note (${JSON.stringify(picked.note)})`);
+    // unchecking takes back only what the picker appended while it still owns the box;
+    // re-checking appends it again
+    await evalIn(kp, `document.querySelector('#etsy-pick input[value="${ETSY_PICK2}"]').click(), true`);
+    const unchecked = await evalIn(kp, `document.getElementById("ids").value`);
+    check(unchecked === ETSY_ID, `etsy inbox: unchecking removes only the picker's id (${unchecked})`);
+    await evalIn(kp, `document.querySelector('#etsy-pick input[value="${ETSY_PICK2}"]').click(), true`);
+    const rechecked = await evalIn(kp, `document.getElementById("ids").value`);
+    check(rechecked === `${ETSY_ID}, ${ETSY_PICK2}`, `etsy inbox: re-checking appends the id again (${rechecked})`);
+    // a title's markup rides as literal text in the label, never as elements
+    const bold = await evalIn(kp, `(() => ({ inText: [...document.querySelectorAll("#etsy-pick label")]
+      .some((l) => l.textContent.includes("<b>bold</b>")), asHtml: !!document.querySelector("#etsy-pick b") }))()`);
+    check(bold.inText && !bold.asHtml, `etsy inbox: a title's markup stays text, never elements (${JSON.stringify(bold)})`);
     // the existing save flow completes over the picked ids against the stubbed API
     await evalIn(kp, `(() => { const p = document.getElementById("etsy-status"); p.textContent = ""; p.className = "";
       document.getElementById("etsy-run").click(); return true; })()`);
