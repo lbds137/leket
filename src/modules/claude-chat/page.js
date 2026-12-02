@@ -28,8 +28,14 @@ if (tabId == null) {
   say("This page was opened without a claude.ai chat tab: close it, open a claude.ai chat, click the toolbar button, and start again.", "warn");
 }
 
+// runs are one-at-a-time in practice, but a no-word save outlives its click: a second
+// run must not have the first run's late end overwrite its line, so every run carries
+// a sequence number
+let runSeq = 0;
+
 // TASK-76: pre-fill from the open claude.ai/chat/<uuid> tab when the user hasn't pasted
-// or typed anything yet; editing the box drops the prefill note and blocks a late fill.
+// or typed anything yet; editing the box or starting a run drops the prefill note and
+// blocks a late fill.
 let chatsEdited = false;
 const prefillNote = $("outputs-prefill");
 $("chats").addEventListener("input", () => {
@@ -40,7 +46,7 @@ const prefill = async () => {
   if (tabId == null) return;
   try {
     const tab = await chrome.tabs.get(tabId);
-    if (chatsEdited || $("chats").value.trim()) return;
+    if (chatsEdited || $("chats").value.trim() || runSeq > 0) return;
     const triple = chatFromTab(tab.url, tab.title);
     if (!triple) return;
     $("chats").value = JSON.stringify([triple]);
@@ -60,13 +66,9 @@ const busy = async (button, run) => {
   }
 };
 
-// runs are one-at-a-time in practice, but a no-word save outlives its click: a second
-// run must not have the first run's late end overwrite its line, so every run carries
-// a sequence number
-let runSeq = 0;
-
 $("outputs-run").addEventListener("click", (e) => busy(e.target, async () => {
   const seq = ++runSeq;
+  prefillNote.hidden = true;
   failures([]);
   if (tabId == null) {
     say("This page was opened without a claude.ai chat tab: close it, open a claude.ai chat, click the toolbar button, and start again.", "warn");
@@ -124,8 +126,8 @@ $("outputs-run").addEventListener("click", (e) => busy(e.target, async () => {
         say("No word from Chrome in 15 minutes — the save may still be running; keep this tab open and this line will say how it ends.", "warn");
       }
     };
-    // a same-day re-save replaces the day's file, like every other module's save: with
-    // Chrome's default (uniquify) it would land as "<name> (1).json" beside the stale one
+    // the name carries UTC time to the second, so separate runs land in separate files;
+    // overwrite avoids a "(1)" copy only when two runs land in the exact same second
     const saved = await trackDownload(chrome.downloads, { url: blobUrl, filename, conflictAction: "overwrite" }, {
       // a save with no word in 15 minutes may still be reading the blob URL: free it
       // only once the download truly ends; its end is said only if this run is still

@@ -24,7 +24,7 @@ ul{padding-left:20px}
 
 <section id="outputs">
 <h2>Save chat outputs</h2>
-<p class="advice">Opened from a claude.ai/chat/&lt;id&gt; tab, this box pre-fills with that chat — click Save chat outputs, or paste a generated chat list (the whole generated file as-is, its window.CLAUDE_OUTPUT_CHATS = [...]; line, or the bare JSON array of [chat, name, source] triples) to replace it. Every file Claude delivered under /mnt/user-data/outputs/ in each chat is downloaded (text inline, the rest base64) into one dated JSON.</p>
+<p class="advice">Opened from a claude.ai/chat/&lt;id&gt; tab, this box pre-fills with that chat — click Save chat outputs, or paste a generated chat list (the whole generated file as-is, its window.CLAUDE_OUTPUT_CHATS = [...]; line, or the bare JSON array of [chat, name, source] triples) to replace it. Every file Claude delivered under /mnt/user-data/outputs/ in each chat is downloaded (text inline, the rest base64) into one timestamped JSON.</p>
 <p id="outputs-prefill" class="advice" aria-live="polite" hidden></p>
 <textarea id="chats" rows="8" aria-label="Chat list" aria-describedby="outputs-prefill" placeholder='[["&lt;chat uuid&gt;", "name", "source"], …]'></textarea>
 <button id="outputs-run">Save chat outputs</button>

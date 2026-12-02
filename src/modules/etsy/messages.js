@@ -139,7 +139,12 @@ const serializePayload = (conversations, { extractedAt = new Date().toISOString(
     1,
   );
 
-const outputName = (date = new Date()) => `etsy-conversations-${date.toISOString().slice(0, 10)}.json`;
+// UTC date and time to the second (YYYY-MM-DD-HHMMSSZ), so same-day runs land beside
+// each other instead of overwriting; only a same-second rerun collides
+const outputName = (date = new Date()) => {
+  const iso = date.toISOString();
+  return `etsy-conversations-${iso.slice(0, 10)}-${iso.slice(11, 19).replaceAll(":", "")}Z.json`;
+};
 
 // an id that answered with nothing, and no error to say why: almost always a wrong id
 const isEmpty = (c) => !c.error && !(c.messages && c.messages.length);
@@ -187,10 +192,10 @@ const finishMessage = ({ saved, conversations = [], filename, seq, runSeq }) => 
 
 // what the page shows once it checks the tab the popup was opened on: a matched
 // conversation id leads cleanly with Save (leaving "More options" closed); any other Etsy
-// page (or no tab) explains the open-tab path and opens "More options" so the paste box
-// is ready
-const prefillState = (pathname = "") => {
-  const ids = parseIds("", pathname);
+// page or a tabless/gone open explains the open-tab path and opens "More options" so the
+// paste box is ready
+const prefillState = (pathname = "", { hasTab = true } = {}) => {
+  const ids = hasTab ? parseIds("", pathname) : [];
   if (ids.length) {
     return {
       ids,
@@ -201,7 +206,9 @@ const prefillState = (pathname = "") => {
   return {
     ids: [],
     openMore: true,
-    note: "No Etsy conversation was open in that tab — open one at etsy.com/messages/<id> and click the Leket toolbar button again, or paste conversation links or numbers below.",
+    note: hasTab
+      ? "No Etsy conversation was open in that tab — open one at etsy.com/messages/<id> and click the Leket toolbar button again, or paste conversation links or numbers below."
+      : "This page isn't linked to an Etsy tab — open a conversation at etsy.com/messages/<id> and click the Leket toolbar button again, or paste conversation links or numbers below.",
   };
 };
 

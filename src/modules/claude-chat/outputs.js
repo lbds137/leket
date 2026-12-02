@@ -2,7 +2,7 @@
 // script is the spec. GET .../conversations/<chat>/wiggle/list-files?prefix= lists a
 // chat's uploads and outputs; GET .../wiggle/download-file?path=<full path> serves the
 // file's current, i.e. final, contents. Everything under /mnt/user-data/outputs/ in
-// each listed chat is downloaded — text inline, the rest base64 — into one dated JSON.
+// each listed chat is downloaded — text inline, the rest base64 — into one timestamped JSON.
 // No pacing: the script has none (invariant 6 — ported modules default to no pause).
 //
 // One entry's whole fetch chain sits in one try/catch, exactly as the script runs it:
@@ -219,7 +219,9 @@ export function doneLine({ chats, fileCount, results, filename }) {
   return { text, warn: Boolean(failedChats || mismatched || noPath) };
 }
 
-// the script's own name: the UTC date, not the local one — an evening save and its
-// CLI consumer must agree on which day the file is from
-export const outputsName = (date = new Date()) =>
-  `claude-chat-outputs-${date.toISOString().slice(0, 10)}.json`;
+// UTC date and time to the second (YYYY-MM-DD-HHMMSSZ), so same-day runs land
+// beside each other instead of overwriting; only a same-second rerun collides
+export const outputsName = (date = new Date()) => {
+  const iso = date.toISOString();
+  return `claude-chat-outputs-${iso.slice(0, 10)}-${iso.slice(11, 19).replaceAll(":", "")}Z.json`;
+};

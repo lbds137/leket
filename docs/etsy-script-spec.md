@@ -157,10 +157,18 @@ predate this list.
   Only that timeout reads as timed out (0.3.24): any other abort ends it as
   "stopped at offset X".
 - **No redaction** (0.3.38). The port's redact hook is gone, with what came with it:
-  the payload's `redact` field, the check that the redacted file still parses (a
-  same-day save now always overwrites), the collision warning and the page's
-  Redact line. The file holds the messages as Etsy returned them, as the script's
-  would without its guard; a reader that needs a name hidden runs its own guard.
+  the payload's `redact` field, the check that the redacted file still parses, the
+  collision warning and the page's Redact line. The file holds the messages as Etsy
+  returned them, as the script's would without its guard; a reader that needs a name
+  hidden runs its own guard.
+- **Timestamped filename** (0.20.32). `outputName` writes
+  `etsy-conversations-YYYY-MM-DD-HHMMSSZ.json` (UTC) instead of day-only
+  `etsy-conversations-YYYY-MM-DD.json`, so same-day saves land in separate files
+  instead of overwriting each other; only a same-second rerun collides.
+- **Open-tab prefill state** (0.20.28, tabless wording split in 0.20.32).
+  `prefillState(pathname, { hasTab })` lives in `messages.js` as a pure helper for the
+  extension page's lead-with-Save / "More options" disclosure (the console script uses
+  `prompt()` instead).
 - **Capped walks are marked** (0.3.16). A conversation the 400-page cap stopped gets
   `truncated: true`; the key is absent otherwise, so an uncapped file keeps the
   script's shape. It warns and is listed.

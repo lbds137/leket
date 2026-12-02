@@ -115,7 +115,7 @@ export const MODULES = [
       }
     },
     title: "Claude chat",
-    blurb: "Download the files Claude delivered in your chats as one dated JSON.",
+    blurb: "Download the files Claude delivered in your chats as one timestamped JSON.",
     commands: [{ id: "outputs", label: "Save chat outputs" }],
   },
   {
@@ -149,7 +149,7 @@ export const MODULES = [
       }
     },
     title: "Etsy",
-    blurb: "Save your Etsy conversations as one dated JSON.",
+    blurb: "Save your Etsy conversations as one timestamped JSON.",
     commands: [{ id: "messages", label: "Save conversations" }],
   },
   {

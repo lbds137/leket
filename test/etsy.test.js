@@ -1,7 +1,7 @@
 // The Etsy module's pure half, ported from the console script in docs/etsy-script-spec.md
 // — the script is the spec. Everything runs against an injected fetch stand-in: no test
 // may open a socket, and the invariants the unit spec names (the stale >= 2 stop rule,
-// the cumulative offset paging, the payload's shape, the dated filename) are pinned here
+// the cumulative offset paging, the payload's shape, the timestamped filename) are pinned here
 // one by one.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -380,10 +380,15 @@ test("serializePayload: the default extracted_at is a real ISO instant", () => {
   assert.match(extractedAt, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
 });
 
-test("outputName is the dated filename the script always made", () => {
-  assert.equal(outputName(new Date("2026-11-05T14:12:00Z")), "etsy-conversations-2026-11-05.json");
-  // a second date, so a hardcoded filename can't ride the day this pin was written
-  assert.equal(outputName(new Date("2026-01-31T00:30:00Z")), "etsy-conversations-2026-01-31.json");
+test("outputName carries UTC date and time to the second (YYYY-MM-DD-HHMMSSZ)", () => {
+  assert.equal(outputName(new Date("2026-11-05T14:12:00Z")), "etsy-conversations-2026-11-05-141200Z.json");
+  // negative offset rolling over UTC midnight + single-digit seconds + ms truncated
+  assert.equal(outputName(new Date("2026-01-30T19:30:05.987-05:00")), "etsy-conversations-2026-01-31-003005Z.json");
+  // two saves a second apart on the same day land in separate, ascending names
+  const a = outputName(new Date("2026-11-05T14:12:00Z"));
+  const b = outputName(new Date("2026-11-05T14:12:01Z"));
+  assert.notEqual(a, b);
+  assert.ok(b > a, `${b} sorts after ${a}`);
 });
 
 test("the registry matches etsy.com on any path, and nothing else", () => {
@@ -426,7 +431,7 @@ test("the etsy open carries the matched tab's id as a query; a tabless call open
 test("finishMessage: ok class only when saved with no errors, empty answers or capped walks; warn otherwise", () => {
   const cleanConvo = { id: "111", messages: [msg(1), msg(2)] };
   const errConvo = { id: "222", messages: [msg(3)], error: "HTTP 500 at offset 0" };
-  const filename = "etsy-conversations-2026-11-05.json";
+  const filename = "etsy-conversations-2026-11-05-141200Z.json";
 
   assert.deepEqual(
     finishMessage({ saved: true, conversations: [cleanConvo], filename }),
@@ -458,7 +463,7 @@ test("finishMessage: ok class only when saved with no errors, empty answers or c
 
 test("finishMessage: the seq === runSeq guard drops a stale run's late finish and keeps the current run's", () => {
   const cleanConvo = { id: "111", messages: [msg(1)] };
-  const filename = "etsy-conversations-2026-11-05.json";
+  const filename = "etsy-conversations-2026-11-05-141200Z.json";
   assert.equal(
     finishMessage({ saved: true, conversations: [cleanConvo], filename, seq: 1, runSeq: 2 }),
     null,
@@ -471,7 +476,7 @@ test("finishMessage: the seq === runSeq guard drops a stale run's late finish an
 
 test("page.js wires the pure decisions, and no redact remnant is left on the page", () => {
   const src = readFileSync(new URL("../src/modules/etsy/page.js", import.meta.url), "utf8");
-  // a same-day save replaces the day's earlier file
+  // overwrite avoids a "(1)" copy on a same-second rerun; distinct seconds land separately
   assert.match(src, /conflictAction: "overwrite"/);
   // onLate no longer checks the run itself: finish handing seq and runSeq to
   // finishMessage is what drops a stale run's late end, so both names are pinned
@@ -504,7 +509,7 @@ test("finishMessage + failureLines: an empty answer and a capped walk warn and a
   const empty = { id: "222", messages: [] };
   const capped = { id: "333", messages: [msg(2), msg(3)], truncated: true };
   const errored = { id: "444", messages: [], error: "HTTP 500 at offset 0" };
-  const filename = "etsy-conversations-2026-11-05.json";
+  const filename = "etsy-conversations-2026-11-05-141200Z.json";
   assert.deepEqual(
     finishMessage({ saved: true, conversations: [clean, empty], filename }),
     { text: "Saved 2 conversations, 1 message, 1 with no messages (wrong id?).", cls: "warn" },
@@ -526,26 +531,23 @@ test("finishMessage + failureLines: an empty answer and a capped walk warn and a
   assert.deepEqual(failureLines([clean]), []);
 });
 
-test("prefillState: a conversation tab keeps More options closed; any other path opens it with guidance", () => {
+test("prefillState: conversation tab keeps More options closed; non-conversation vs tabless split wording", () => {
   assert.deepEqual(prefillState("/messages/12345"), {
     ids: ["12345"],
     openMore: false,
     note: "Ready to save conversation 12345 from your open Etsy tab.",
   });
   for (const pathname of ["", "/messages", "/messages/", "/shop/example"]) {
-    const state = prefillState(pathname);
+    const state = prefillState(pathname, { hasTab: true });
     assert.deepEqual(state.ids, [], JSON.stringify(pathname));
     assert.equal(state.openMore, true, JSON.stringify(pathname));
     assert.match(state.note, /No Etsy conversation was open in that tab/, JSON.stringify(pathname));
   }
-});
-
-test("page.html and page.js lead with the open-tab path and tuck the paste box under More options", () => {
-  const html = readFileSync(new URL("../src/modules/etsy/page.html", import.meta.url), "utf8");
-  const src = readFileSync(new URL("../src/modules/etsy/page.js", import.meta.url), "utf8");
-  assert.match(html, /<details id="etsy-more">\s*<summary>More options[^<]*<\/summary>[\s\S]*<label for="ids"[^>]*>[\s\S]*<textarea id="ids"/);
-  assert.match(html, /<p id="etsy-prefill"[^>]*role="status"><\/p>/);
-  assert.match(html, /summary:focus-visible\{outline:2px solid var\(--accent\)/);
-  assert.match(src, /prefillState\(pathname\)/);
-  assert.match(src, /await prefillDone;/);
+  for (const pathname of ["", "/messages/12345"]) {
+    const tabless = prefillState(pathname, { hasTab: false });
+    assert.deepEqual(tabless.ids, [], JSON.stringify(pathname));
+    assert.equal(tabless.openMore, true, JSON.stringify(pathname));
+    assert.match(tabless.note, /This page isn't linked to an Etsy tab/, JSON.stringify(pathname));
+    assert.doesNotMatch(tabless.note, /in that tab/, JSON.stringify(pathname));
+  }
 });

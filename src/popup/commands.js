@@ -36,7 +36,7 @@ const openChatOutputsPage = async (tab, { tabs = chrome.tabs } = {}) => {
 
 // Like the chat outputs page, the Etsy page runs against the tab the popup matched: its
 // prefill reads that tab's /messages/<id> address, so the open carries its id as a query.
-// Tabless calls (the tests) open the page bare — the ids box just stays empty.
+// Tabless calls (the tests) open the page bare — "More options" opens with the paste box ready.
 const openEtsyPage = async (tab, { tabs = chrome.tabs } = {}) => {
   const page = chrome.runtime.getURL("src/modules/etsy/page.html");
   const url = tab && tab.id != null ? `${page}?tab=${tab.id}` : page;

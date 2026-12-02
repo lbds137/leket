@@ -3,6 +3,7 @@
 // the failure list. The page fetches Etsy itself with the login (credentials: include)
 // riding the manifest's etsy.com host permission; the popup passes the matched tab's id
 // as a query, so the ids box can prefill from the open /messages/<id> tab.
+import { match } from "../registry.js";
 import { parseIds, ignoredTokens, ignoredLine, prefillState, collectConversations, serializePayload, outputName, finishMessage, failureLines, counted } from "./messages.js";
 import { trackDownload } from "../../lib/download.js";
 
@@ -23,21 +24,21 @@ const failures = (items) => fails.replaceChildren(...items.map((t) => {
 // a sequence number
 let runSeq = 0;
 
-// the popup matched an etsy.com tab and passed its id as a query. Chrome is touched only
-// inside this function: a matched conversation pre-fills quietly and leaves "More options"
-// closed; any other Etsy page (or a gone/tabless open) explains the open-tab path and opens
-// "More options" so the paste box is ready. The tab's pathname is kept for the click flow
-// too: an emptied box falls back to the same conversation. Editing the box drops the prefill
-// note and blocks a late fill.
+// the popup matched an etsy.com tab and passed its id as a query. prefill() reads that
+// tab via chrome.tabs.get: a matched conversation pre-fills quietly and leaves "More
+// options" closed; any other Etsy page (or a gone/tabless open) explains the open-tab
+// path and opens "More options" so the paste box is ready. The tab's pathname is kept for
+// the click flow too: an emptied box falls back to the same conversation. Editing the box
+// drops the prefill note and blocks a late fill.
 let tabPathname = "";
 let idsEdited = false;
 idsInput.addEventListener("input", () => {
   idsEdited = true;
   prefillNote.textContent = "";
 });
-const applyPrefill = (pathname) => {
-  const state = prefillState(pathname);
+const applyPrefill = (pathname, opts) => {
   if (idsEdited || idsInput.value.trim() || runSeq > 0) return;
+  const state = prefillState(pathname, opts);
   if (state.ids.length) idsInput.value = state.ids.join(", ");
   if (state.openMore) more.open = true;
   prefillNote.textContent = state.note;
@@ -47,14 +48,19 @@ const prefill = async () => {
     const raw = new URLSearchParams(location.search).get("tab");
     const tabId = raw && /^\d+$/.test(raw) ? Number(raw) : null;
     if (tabId == null) {
-      applyPrefill("");
+      applyPrefill("", { hasTab: false });
       return;
     }
     const tab = await chrome.tabs.get(tabId);
+    const mod = match(tab.url);
+    if (!mod || mod.id !== "etsy") {
+      applyPrefill("", { hasTab: false });
+      return;
+    }
     tabPathname = new URL(tab.url).pathname;
-    applyPrefill(tabPathname);
+    applyPrefill(tabPathname, { hasTab: true });
   } catch {
-    applyPrefill("");
+    applyPrefill("", { hasTab: false });
   }
 };
 const prefillDone = prefill();
@@ -119,7 +125,8 @@ $("etsy-run").addEventListener("click", (e) => busy(e.target, async () => {
         url: blobUrl,
         filename,
         saveAs: false,
-        // a same-day save replaces the earlier file of the day
+        // the name carries UTC time to the second, so separate runs land in separate files;
+        // overwrite avoids a "(1)" copy only on a same-second rerun
         conflictAction: "overwrite",
       }, {
         // a save with no word in 15 minutes may still be reading the blob URL: free it
