@@ -4,7 +4,7 @@ title: 'Cloud smoke tier: the smoke gates on the VM (browser tier in cloud setup
 status: Done
 assignee: []
 created_date: '2026-12-02T18:26:00Z'
-updated_date: '2026-12-02T19:31:00Z'
+updated_date: '2026-12-02T19:37:00Z'
 labels: []
 dependencies: []
 priority: high
@@ -34,4 +34,6 @@ Probe 1 GREEN (cloud-smoke-tier-dca7e16ed0-20261202T182728Z): setup_rc=0 zero FA
 Round-1 claude-review (VERDICT BLOCK, posted on PR #305) processed 12-02: finding 1 (medium) fixed — smoke now pinned to the exact launch-checked binary via LEKET_CHROME in the user env (smoke.mjs honors it before auto-discovery; discovery sorts chromium-* by highest revision, so a stray dir could win). Findings 2-7 (lows) fixed: stale design comments in setup.sh (header, render helper, npm ci note) + exit-code block now lists test user FAILED; step0.md's ghost 'test tree FAILED' (no longer emitted) removed; STILL MISSING re-check + host inventory carry unzip+curl; non-root skip now prints a test user FAILED line; node check runs through the staged user env before anything publishes (PATH filter can drop root-only entries); tests: launcher render pinned, tripwire hardened (in-repo proof first + nested .gitattributes via ls-files), user-env test uses the real /var/lib/leket-cloud-smoke/pw-browsers path. Correction to AC2 as written: the verdict file is /tmp/leket-run/suite.rc (the run dir), and the launcher lives at /var/lib/leket-cloud-smoke/leket-smoke.sh — not /tmp/leket-smoke.sh as the AC text says. Canary 7/7. ACs themselves tick at merge.
 
 Merged as PR #305 (cd5c305 on main, 2026-12-02 19:26Z) with version 0.20.38. Four green VM runs (dca7e16, 7c8be0a, 737ff5d, 9bc0047 — the last stamped tree d61d3af3d4 for the push gate), two review rounds (council pre-push + two claude-review rounds on the PR). Round-2 PASS carried 6 lows → follow-up PR worktree-agent-smoke-tier-lows fixes them same-day (tripwire repo-root path, .cft work-dir cleanup, user env file moved to /var/lib/leket-cloud-smoke/env.user, swap-comment wording, PR-body test counts, this AC's path).
+
+(#306 round review, low 6) the remove/re-add that corrected the path also renumbered the ACs: the corrected /tmp/leket-run/suite.rc criterion is AC #3, not #2 (this note's earlier 'Correction to AC2 as written' reads as AC #3). The reorder came from the backlog CLI (--remove-ac 2 --ac), not a hand edit.
 <!-- SECTION:NOTES:END -->
