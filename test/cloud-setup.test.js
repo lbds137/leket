@@ -62,3 +62,13 @@ test("user env file: browser dir, PATH filter, optional node line", () => {
     'export PATH="/usr/local/lib/leket-cloud-node24/bin:$PATH"',
   );
 });
+
+test("no .gitattributes (the smoke snapshot's exact-tracked-files claim rides on it)", () => {
+  // setup.sh snapshots HEAD with `git archive`, which honors export-ignore and
+  // export-subst — either would silently break suite.md's "the snapshot carries
+  // exactly HEAD's tracked files". This repo deliberately keeps no .gitattributes;
+  // adding one means revisiting that claim (and this tripwire) first.
+  assert.throws(
+    () => execFileSync("git", ["cat-file", "-e", "HEAD:.gitattributes"], { cwd: join(SETUP, "..", "..") }),
+  );
+});
