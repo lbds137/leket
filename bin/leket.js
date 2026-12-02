@@ -197,11 +197,11 @@ usage: leket convert claude-code <transcript>... [--out DIR] [--user LABEL]
                      with --json.
   --redact FILE      replace names with [old name] in titles, text, the transcript paths
                      the header names, and filename-derived ids (when a transcript has no
-                     sessionId): a tab-separated file with the columns sha256 (of a name
-                     or two-word phrase, lowercased, one space between the words) and
-                     words (1 or 2). The names are not stored or printed. With --json,
-                     source (and any filename-derived id) is redacted too, so source no
-                     longer works as a path to the transcript.
+                     sessionId; an explicit sessionId is kept as written): a tab-separated
+                     file with the columns sha256 (of a name or two-word phrase, lowercased,
+                     one space between the words) and words (1 or 2). The names are not
+                     stored or printed. With --json, source (and any filename-derived id) is
+                     redacted too, so source no longer works as a path to the transcript.
   --index-header     each file's header in the form an index builder reads (Source, Created,
                      Updated and Messages lines); its times are the transcripts' own UTC
                      times, so not with --tz or --json.

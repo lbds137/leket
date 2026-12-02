@@ -42,8 +42,10 @@ const REMINDER = new RegExp(`<system-reminder>[^]*?</system-reminder>[${PYSPACE}
 // a word, for --redact: letters, digits and the combining marks on them (so a decomposed
 // accent doesn't split a name, while underscores split path and identifier parts as hyphens
 // do); two words make a pair across whitespace, one hyphen (ASCII, U+2010 or U+2011) or one
-// underscore
+// underscore. FULL_WORD keeps underscores inside a token so existing redact entries hashed
+// with underscores (e.g. a handle like "a_b_c") still match too.
 const WORD = /[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu;
+const FULL_WORD = /[\p{L}\p{N}_][\p{L}\p{M}\p{N}_]*/gu;
 const GAP = new RegExp(`^(?:[${PYSPACE}]+|[-_${String.fromCharCode(0x2010, 0x2011)}])$`);
 const nameKey = (w) => w.normalize("NFC").toLowerCase();
 const obj = (x) => (x && typeof x === "object" && !Array.isArray(x) ? x : null);
@@ -208,27 +210,36 @@ export function renderIndex(session, { user = "User", assistant = "Claude" } = {
 }
 
 // Redacts names (--redact) from a text: each word (WORD) is hashed (NFC, lowercased) and a
-// listed one becomes "[old name]", as is a listed two-word name whose words are separated
-// by whitespace, one hyphen or one underscore. hashes: a Map or Set of the SHA-256 hex digests of the
-// lowercased names and phrases (one ASCII space between two words); digest(string) → their
-// hex. A pair takes precedence over its first word alone. Ported from a private converter's
-// redact(), with deliberate differences, each closing a leak: overlapping matches
-// merge into one "[old name]" (in "A B C" with "A B" and "B C" both listed, all three words
-// go; the original left "C" showing), a decomposed accent stays inside its word, and a
-// hyphen or underscore joins a pair.
+// listed one becomes "[old name]", as is a listed two-word name whose words are separated by
+// whitespace, one hyphen or one underscore; underscore-joined runs (FULL_WORD) are also
+// checked so existing entries hashed with underscores still match. hashes: a Map or Set of
+// the SHA-256 hex digests of the lowercased names and phrases (one ASCII space between two
+// words); digest(string) → their hex. A pair takes precedence over its first word alone.
+// Ported from a private converter's redact(), with deliberate differences, each closing a
+// leak: overlapping matches merge into one "[old name]" (in "A B C" with "A B" and "B C"
+// both listed, all three words go; the original left "C" showing), a decomposed accent stays
+// inside its word, and a hyphen or underscore joins a pair.
 export function redact(text, hashes, digest) {
-  const words = [...text.matchAll(WORD)];
   const spans = [];
-  for (let i = 0; i < words.length; i++) {
-    const m = words[i], next = words[i + 1];
-    if (next && GAP.test(text.slice(m.index + m[0].length, next.index))) {
-      if (hashes.has(digest(`${nameKey(m[0])} ${nameKey(next[0])}`))) {
-        spans.push([m.index, next.index + next[0].length]);
-        continue;
+  const scan = (re, onlyWith) => {
+    const words = [...text.matchAll(re)];
+    for (let i = 0; i < words.length; i++) {
+      const m = words[i], next = words[i + 1];
+      if (next && GAP.test(text.slice(m.index + m[0].length, next.index))) {
+        if ((!onlyWith || m[0].includes(onlyWith) || next[0].includes(onlyWith))
+          && hashes.has(digest(`${nameKey(m[0])} ${nameKey(next[0])}`))) {
+          spans.push([m.index, next.index + next[0].length]);
+          continue;
+        }
+      }
+      if ((!onlyWith || m[0].includes(onlyWith)) && hashes.has(digest(nameKey(m[0])))) {
+        spans.push([m.index, m.index + m[0].length]);
       }
     }
-    if (hashes.has(digest(nameKey(m[0])))) spans.push([m.index, m.index + m[0].length]);
-  }
+  };
+  scan(WORD);
+  if (text.includes("_")) scan(FULL_WORD, "_");
+  spans.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   const kept = [];
   for (const s of spans) {
     const last = kept.at(-1);
@@ -278,10 +289,18 @@ export function plan(sessions, { json = false, index = false, redaction, ...opts
     const s = redaction ? redactSession(raw, redaction) : raw;
     const day = minute(s.turns[0].at, opts.timeZone).slice(0, 10) || "undated";
     const base = `${day} ${safeTitle(titleOf(s))}`;
-    const tag = safeTitle(s.id.slice(0, 8));
+    // when a filename-derived id was redacted, slicing it to 8 chars would cut "[old name]"
+    // mid-token; tell colliding files apart with a plain counter instead
+    const tag = s.id === raw.id ? safeTitle(s.id.slice(0, 8)) : "";
     let name = `${base}${ext}`;
-    if (taken.has(name.toLowerCase())) name = `${base} (${tag})${ext}`;
-    for (let k = 2; taken.has(name.toLowerCase()); k++) name = `${base} (${tag} ${k})${ext}`;
+    if (taken.has(name.toLowerCase())) {
+      if (tag) {
+        name = `${base} (${tag})${ext}`;
+        for (let k = 2; taken.has(name.toLowerCase()); k++) name = `${base} (${tag} ${k})${ext}`;
+      } else {
+        for (let k = 2; taken.has(name.toLowerCase()); k++) name = `${base} (${k})${ext}`;
+      }
+    }
     taken.add(name.toLowerCase());
     const text = json
       ? `${JSON.stringify({ id: s.id, source: s.source, title: titleOf(s), turns: s.turns }, null, 1)}\n`
@@ -299,12 +318,12 @@ export function plan(sessions, { json = false, index = false, redaction, ...opts
 // its session, from ≤ at ≤ to (both ends kept; from and to are ISO times with a Z or an offset,
 // compared as instants, so 14:00:00Z keeps a turn at 14:00:00.123Z). Rows
 // with the same file are one chat: their turns in row order, its title the last row's (""
-// falls back to that row's session's name, then the chat's first prompt). Redacted, as are its
-// sources' paths and any filename-derived session ids (rows still match the raw id). file: a relative path ending in .md
-// whose folder passes badFolder; its name is made safe on Windows as safeTitle makes any
-// title (a ":" becomes "-"; stats.renamed counts the chats so renamed), and no two may
-// land on one file, compared without case. Sessions no
-// row names are not written. Any error throws, naming the row, before anything is returned.
+// falls back to that row's session's name, then the chat's first prompt). Redacted, as are
+// its sources' paths and any filename-derived session ids (rows still match the raw id).
+// file: a relative path ending in .md whose folder passes badFolder; its name is made safe
+// on Windows as safeTitle makes any title (a ":" becomes "-"; stats.renamed counts the chats
+// so renamed), and no two may land on one file, compared without case. Sessions no row names
+// are not written. Any error throws, naming the row, before anything is returned.
 export function planSegments(sessions, rows, { index = false, redaction, ...opts } = {}) {
   const q = (x) => shown(JSON.stringify(x));
   const red = (x) => (redaction ? redact(x, redaction.hashes, redaction.digest) : x);
