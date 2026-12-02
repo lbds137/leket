@@ -1,18 +1,23 @@
-// The sessions page: three sections (Export, Rename, Delete) over the module's pure
-// logic. Every guard lives in export.js / rename.js / delete.js — this file only wires
-// inputs, buttons, progress and the failure lists. Reads (the export, the listings, the
-// rename's title check) go out from here: absolute https://claude.ai/ URLs with
-// credentials included, under the manifest's claude.ai host permission. The rename and
-// delete runs send through the claude.ai tab the popup was clicked on (?tab=<id>, see
-// tab-fetch.js): claude.ai refuses writes from this page's origin (TASK-71). This tab
-// owns the run — a popup would die on focus loss — so the buttons say to keep it open.
+// The sessions page: four sections (Export, Rename, Archive, Delete) over the module's
+// pure logic. Every guard lives in export.js / rename.js / archive.js / delete.js —
+// this file only wires inputs, buttons, progress and the failure lists. Reads (the
+// export, the listings, the rename's title check) go out from here: absolute
+// https://claude.ai/ URLs with credentials included, under the manifest's claude.ai
+// host permission. The rename, archive and delete runs send through the claude.ai tab
+// the popup was clicked on (?tab=<id>, see tab-fetch.js): claude.ai refuses writes from
+// this page's origin (TASK-71). This tab owns the run — a popup would die on focus loss
+// — so the buttons say to keep it open.
 import { listSessions } from "./listing.js";
 import { parseRenames, orderRenames, renameAll, currentTitles } from "./rename.js";
 import { listRows, filterRows, editedPairs, pruneEdits, unedited, listNote } from "./rename-list.js";
 import { checkPrefix, findHits, confirmHits, deleteAll, matchNote } from "./delete.js";
+import {
+  archiveMatchNote, archiveAll, checkCriteria, compileCriteria, confirmArchiveHits,
+  findArchiveHits, CLOUD_RUNS_SOURCE,
+} from "./archive.js";
 import { parseKnown, knownNote, MAX_KNOWN_BYTES, parseResume, exportSessions, runKey } from "./export.js";
 import { createSaves, savePartOrStop } from "./save.js";
-import { resumeLine, stopMessage, finalLine, lateNote, renameDoneLine, deleteDoneLine } from "./narration.js";
+import { resumeLine, stopMessage, finalLine, lateNote, renameDoneLine, deleteDoneLine, archiveDoneLine } from "./narration.js";
 import { resolveWriterTab } from "./tab-fetch.js";
 import { plural } from "../../lib/plural.js";
 
@@ -20,10 +25,12 @@ const $ = (id) => document.getElementById(id);
 
 // The claude.ai tab the writes go out from, checked before a run starts: a page opened
 // bare, a closed tab or one that has left claude.ai refuses here, before anything is
-// sent, with what to do. Returns the tab-backed fetch for renameAll / deleteAll.
+// sent, with what to do. Returns the tab-backed fetch for renameAll / archiveAll /
+// deleteAll.
 const writerTab = () => resolveWriterTab(location.search);
 
-// on load, a #export, #rename or #delete hash (what the popup's commands open) lands on its own
+// on load, a #export, #rename, #archive or #delete hash (what the popup's commands open)
+// lands on its own
 // section: scroll to it and flash it, then drop the flash. A malformed hash decodes to
 // nothing — the page just opens at the top.
 const section = (() => {
@@ -621,5 +628,174 @@ $("delete-run").addEventListener("click", () => deleteBusy(async () => {
     }
   } catch (err) {
     deletePanel.say((err && err.message) || String(err), "warn");
+  }
+}));
+
+// TASK-96: the Archive section — Delete's guard over the archive endpoint (reversible,
+// so the run is lighter: later items aren't individually read back, an uncertain one is
+// discoverable in the list), plus a preset that fills the boxes for finished cloud-test
+// runs. The dry run is the one writer of both the list and archiveDry (setArchiveRun),
+// so the rows drawn as "Archive archives these" are the hits whose ids and criteria
+// confirmArchiveHits checks at archive time. The search narrows only what is drawn; a
+// box edited after the dry run changes only the note, which says the list is still the
+// dry run's. A dry run is used once: a new Dry run or preset click clears it before
+// listing (a failed one leaves none armed), and an archive clears it as its POSTs start.
+let archiveDry = null; // { criteria, ids } — what the dry run saw
+let archiveListed = 0;
+let archiveRows = [];
+let archiveSkipped = 0; // matches the dry run skipped as already archived
+let archiveNote = ""; // the note shown while there is no dry run (after an archive took one)
+const archivePanel = panel("archive-status", "archive-bar", "archive-failures");
+const readBoxes = () => ({
+  prefix: $("archive-prefix").value,
+  regexSource: $("archive-regex").value,
+  onlyCompleted: $("archive-completed").checked,
+  excludeRunning: $("archive-not-running").checked,
+});
+const setArchiveRun = (result, note = "") => {
+  archiveDry = result && { criteria: result.criteria, ids: [...result.ids] };
+  archiveListed = result ? result.listed : 0;
+  archiveRows = result ? result.rows : [];
+  archiveSkipped = result ? result.skippedArchived : 0;
+  archiveNote = note;
+  $("archive-search").value = ""; // each dry run starts fully drawn, as in Delete
+  renderArchiveRows();
+};
+let archiveRunning = false;
+const syncArchiveControls = () => {
+  $("archive-preset").disabled = archiveRunning;
+  $("archive-dry-run").disabled = archiveRunning;
+  $("archive-run").disabled = archiveRunning;
+  $("archive-search").disabled = archiveRunning || !archiveRows.length;
+};
+const announceArchive = liveAnnouncer("archive-list-live");
+const showArchiveNote = ({ fromSearch = false } = {}) => {
+  const note = $("archive-list-note");
+  if (archiveDry) {
+    const shownCount = filterRows(archiveRows, $("archive-search").value).length;
+    const full = archiveMatchNote({
+      listed: archiveListed, matches: archiveRows.length, shown: shownCount,
+      cap: ROW_CAP, skippedArchived: archiveSkipped,
+      criteria: archiveDry.criteria, boxCriteria: readBoxes(),
+    });
+    setNote(note, full);
+    if (fromSearch) {
+      announceArchive(`${shownCount} of ${archiveRows.length} shown.`, { debounceMs: 350 });
+    } else {
+      announceArchive(full);
+    }
+  } else if (archiveNote) {
+    setNote(note, archiveNote);
+    announceArchive(archiveNote);
+  } else {
+    note.hidden = true;
+    announceArchive("");
+  }
+  syncArchiveControls();
+};
+// textContent only, as in Delete: a title is the user's (or a session's) own text
+const renderArchiveRows = ({ fromSearch = false } = {}) => {
+  const shown = filterRows(archiveRows, $("archive-search").value);
+  $("archive-rows").replaceChildren(...shown.slice(0, ROW_CAP).map((r) => {
+    const li = document.createElement("li");
+    li.textContent = `${r.title} (${r.id})`;
+    return li;
+  }));
+  showArchiveNote({ fromSearch });
+};
+$("archive-search").addEventListener("input", () => renderArchiveRows({ fromSearch: true }));
+for (const id of ["archive-prefix", "archive-regex", "archive-completed", "archive-not-running"]) {
+  $(id).addEventListener("input", () => showArchiveNote());
+}
+const archiveBusy = async (run) => {
+  if (archiveRunning) return;
+  archiveRunning = true;
+  syncArchiveControls();
+  archivePanel.progress(0, 0);
+  try {
+    await run();
+  } finally {
+    archiveRunning = false;
+    syncArchiveControls();
+  }
+};
+// the listing is a read and works from here, but the archive it leads to needs the
+// claude.ai tab: refuse first, before anyone reads a list that can't be archived (as in
+// the Delete section). The criteria compile before the tab check, so a bad regex or an
+// empty selector refuses without touching Chrome's tab list.
+const runArchiveDryRun = async () => {
+  const criteria = compileCriteria(checkCriteria(readBoxes()));
+  await writerTab();
+  archivePanel.say("Listing every session (active, paused, archived)…");
+  const sessions = await listSessions();
+  const { hits, archived } = findArchiveHits(sessions, criteria);
+  archivePanel.say(`${plural(sessions.size, "session")} listed; ${hits.length} match the boxes.`
+    + (hits.length ? ` They're listed below. To archive, type ${hits.length} in the confirm box, then click Archive.` : " Nothing to archive.")
+    + (archived ? ` ${archived} already archived: skipped.` : ""));
+  return { criteria, listed: sessions.size, ids: hits.map((s) => s.id), skippedArchived: archived, rows: listRows(new Map(hits.map((s) => [s.id, s]))) };
+};
+const clearArchiveRun = () => {
+  setArchiveRun(null);
+  $("archive-confirm").value = "";
+};
+$("archive-preset").addEventListener("click", () => archiveBusy(async () => {
+  archivePanel.failures([]);
+  // the preset is the boxes' filler: everything it selects stays visible in the boxes
+  // and checkboxes, and the dry run it starts is the same one the Dry run button runs
+  $("archive-prefix").value = "";
+  $("archive-regex").value = CLOUD_RUNS_SOURCE;
+  $("archive-completed").checked = true;
+  $("archive-not-running").checked = true;
+  clearArchiveRun(); // a failed dry run leaves nothing armed, as in Delete
+  try {
+    setArchiveRun(await runArchiveDryRun());
+  } catch (err) {
+    archivePanel.say((err && err.message) || String(err), "warn");
+  }
+}));
+$("archive-dry-run").addEventListener("click", () => archiveBusy(async () => {
+  archivePanel.failures([]);
+  clearArchiveRun();
+  try {
+    setArchiveRun(await runArchiveDryRun());
+  } catch (err) {
+    archivePanel.say((err && err.message) || String(err), "warn");
+  }
+}));
+$("archive-run").addEventListener("click", () => archiveBusy(async () => {
+  archivePanel.failures([]);
+  try {
+    // every input is read once, before any await (as in Delete): the boxes stay
+    // editable while a run is in flight, and a mid-run edit must not re-target what
+    // this run archives; the dry run it is checked against is pinned here too
+    const criteria = compileCriteria(checkCriteria(readBoxes()));
+    const typed = $("archive-confirm").value;
+    const dry = archiveDry;
+    const send = await writerTab();
+    // the listing runs again at archive time, and the result must match the dry run —
+    // criteria, exact ids, and the typed count — not the count alone
+    archivePanel.say("Listing every session again — the confirm must still match the dry run…");
+    const { hits } = findArchiveHits(await listSessions(), criteria);
+    confirmArchiveHits(dry, criteria, hits, typed);
+    // past the confirm the dry run is spent, before the first POST goes out: however
+    // the run ends, the next archive needs a new dry run and a new count
+    setArchiveRun(null, "Archive took this dry run, so its list is cleared: click Dry run to list what matches now.");
+    $("archive-confirm").value = "";
+    archivePanel.progress(0, hits.length);
+    archivePanel.say(`Archiving ${plural(hits.length, "session")} — the first is proven in a fresh listing before the rest… keep this tab open.`);
+    const done = await archiveAll(hits, {
+      fetch: send,
+      list: () => listSessions({ fetch: send }),
+      onProgress: (d, t) => { archivePanel.progress(d, t); archivePanel.say(`Archived ${d} of ${t}…`); },
+    });
+    archivePanel.failures(done.failed);
+    if (done.stopped) {
+      archivePanel.say(done.error, "warn");
+    } else {
+      const line = archiveDoneLine(done);
+      archivePanel.say(line.text, line.cls);
+    }
+  } catch (err) {
+    archivePanel.say((err && err.message) || String(err), "warn");
   }
 }));

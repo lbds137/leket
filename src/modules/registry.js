@@ -81,11 +81,12 @@ export const MODULES = [
   },
   {
     id: "claude-sessions",
-    // a claude.ai/code page, per CODE_PATHNAME above. All three commands open the
-    // module's own page (src/modules/claude-sessions/page.html): an export, a rename or
-    // a delete is a long, reviewable run, and a popup dies when it loses focus. The
-    // page's reads carry the login (credentials: include) against the manifest's
-    // claude.ai host permission; renames and deletes go out from this tab (TASK-71).
+    // a claude.ai/code page, per CODE_PATHNAME above. All four commands open the
+    // module's own page (src/modules/claude-sessions/page.html): an export, an archive,
+    // a rename or a delete is a long, reviewable run, and a popup dies when it loses
+    // focus. The page's reads carry the login (credentials: include) against the
+    // manifest's claude.ai host permission; archives, renames and deletes go out from
+    // this tab (TASK-71).
     matches: (url) => {
       try {
         const u = new URL(url);
@@ -95,8 +96,8 @@ export const MODULES = [
       }
     },
     title: "Claude sessions",
-    blurb: "Archive, rename or delete your claude.ai/code sessions — export in ~150 MB parts; rename and delete read-back verified.",
-    commands: [{ id: "export", label: "Export sessions" }, { id: "rename", label: "Rename sessions" }, { id: "delete", label: "Delete sessions" }],
+    blurb: "Export, archive, rename or delete your claude.ai/code sessions — export in ~150 MB parts; the writes are guard- and read-back verified.",
+    commands: [{ id: "export", label: "Export sessions" }, { id: "rename", label: "Rename sessions" }, { id: "archive", label: "Archive sessions" }, { id: "delete", label: "Delete sessions" }],
   },
   {
     id: "claude-chat",

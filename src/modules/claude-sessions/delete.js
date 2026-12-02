@@ -228,7 +228,7 @@ export async function deleteAll(hits, { fetch: doFetch = fetch, timeoutMs = 60_0
       deleted++;
       if (outcome.tookAfterError) verifiedAfterError++;
     } catch (e) {
-      const isUncertain = Boolean(e.uncertain || e.unanswered);
+      const isUncertain = Boolean(e.uncertain);
       if (isUncertain) uncertain++;
       if (e.notSent) {
         failed.push(`${hits[i].title}: not sent (${e.message})`);

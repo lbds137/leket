@@ -9,9 +9,10 @@ import { commands as redditCommands } from "../modules/reddit/json.js";
 // The claude-sessions commands need no relay: the module's page runs the work itself,
 // and a long run needs the tab anyway — a popup dies when it loses focus. Its reads
 // carry the login from the page, but claude.ai refuses writes from there (TASK-71), so
-// rename and delete send through the claude.ai tab the popup matched: the open carries
-// that tab's id as a query, before the section hash. Tabless calls (the tests) open the
-// page bare — export still runs, rename and delete refuse. chrome is touched only
+// rename, archive and delete send through the claude.ai tab the popup matched: the open
+// carries that tab's id as a query, before the section hash. Tabless calls (the tests)
+// open the page bare — export still runs, rename, archive and delete refuse. chrome is
+// touched only
 // INSIDE the handler, so the import stays pure for the node tests; the tabs stand-in is
 // the seam they inject through. The popup closes itself once the handler settles —
 // before it could ever show the returned string — so that string exists only for the
@@ -75,6 +76,7 @@ export const COMMANDS = {
   "claude-sessions": {
     export: openSessionsPage("#export"),
     rename: openSessionsPage("#rename"),
+    archive: openSessionsPage("#archive"),
     delete: openSessionsPage("#delete"),
   },
   "claude-chat": {
