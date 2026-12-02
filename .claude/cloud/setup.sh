@@ -4,9 +4,18 @@
 # per-repo adoption, from deck-platform's r1-r8); this repo's session owns this file
 # after adoption. Reviewed pre-push by gemini-4-argon-high, round 1 (11-27).
 #
-# Deliberately simpler than the fleet's browser-tier setups: the cloud suite is `npm test`
-# only (node --test; smoke needs Chromium and stays host-side, see suite.md). No Chromium
-# means no unprivileged test user, no playwright, and the suite runs as root. The zip and
+# 12-02 browser tier (Lila 12-02: the Deck runs no local suites or gate runs — the smoke
+# gates on the VM now, beside the unit suite). The smoke needs no playwright API (it
+# spawns Chromium itself over CDP) and no node_modules, so the tier adds no npm installs:
+# a test user (CLOUD_TEST_USER, default cloudtest) gets a copy of this exact tree, the
+# system libraries come from the locked playwright release's own dep installer, and the
+# Chromium binary is pinned to the build ci.yml validates — playwright@1.64.1's revision
+# 1248, Chrome for Testing 156.0.8078.4 — fetched from Google's CF bucket because the VM
+# proxy blocks Playwright's CDN (machloket-client DP TASK-406), unpacked into the user's
+# own browser dir in the layout smoke's auto-discovery reads (chromium-<rev>/chrome-linux64),
+# and launch-checked as that user (Chromium refuses a root sandbox; smoke.mjs passes no
+# --no-sandbox). The unit suite still runs as root; only the smoke tier is unprivileged.
+# The zip and
 # build tests shell out to python3, the guarded-fetch test to openssl (slim images carry
 # libssl but not the CLI), suite.md's timeout check needs pgrep and host.txt needs free
 # (both from procps, not Essential on minimal images), and six test files load a pinned
@@ -33,6 +42,42 @@
 # report must carry: MISSING / STILL MISSING, install FAILED,
 # npm ci FAILED, oracle warmup FAILED.
 set -u
+
+# --- test seam (TASK-218 round 2 low): the pure helpers, defined before anything runs ---
+# test/cloud-setup.test.js sources this file with LEKET_CLOUD_SETUP_LIB=1 and calls these;
+# the guard below must therefore sit BEFORE every effectful line (the cd, the hostname
+# refusal, downloads), which is also why sourcing works with a garbage $0. When the file
+# is executed with the variable set (nothing does), `return` is unavailable at the top
+# level and the exit takes over.
+leket_node_major() {   # print the major of a `node --version` string; nothing unless vNN.NN[…]
+  case $1 in
+    v[0-9]*.[0-9]*)
+      local v=${1#v}
+      printf '%s\n' "${v%%.*}" ;;
+  esac
+}
+leket_render_root_env() {   # $1 = nodepathline ("" when the system node is the CI major)
+  printf '%s\n' "# written by .claude/cloud/setup.sh; source before running repo tools"
+  # Setup provisioned node (the image's node is not the CI major); this line is why every
+  # step that sources the file runs the provisioned node, not the system one. Nothing to
+  # export otherwise: the file exists so step 1's `. /tmp/cloud-env.sh &&` stays uniform
+  # with the fleet's suites. The browser-side exports live in the test user's own file.
+  [ -z "$1" ] || printf '%s\n' "$1"
+}
+leket_render_user_env() {   # $1 = nodepathline, $2 = browser dir, $3 = test user
+  printf '%s\n' "# written by .claude/cloud/setup.sh for $3; source before running repo tools"
+  [ -z "$1" ] || printf '%s\n' "$1"
+  # Playwright-style browser lookup resolves here: the install below put the pinned
+  # Chromium in this user's own dir; without the export smoke's discovery would default
+  # to the root-owned ~/.cache/ms-playwright it cannot read.
+  printf 'export PLAYWRIGHT_BROWSERS_PATH=%q\n' "$2"
+  # runuser keeps root's PATH; an entry this user can't search (under /root) turns a
+  # missing command's ENOENT into EACCES (machloket-client r4). Keep only the entries
+  # it can search.
+  printf '%s\n' '_p=; IFS=: read -ra _ds <<< "$PATH"; for _d in "${_ds[@]}"; do [ -n "$_d" ] && [ -x "$_d" ] && _p="${_p:+$_p:}$_d"; done; PATH=$_p; unset _p _d _ds'
+}
+if [ -n "${LEKET_CLOUD_SETUP_LIB:-}" ]; then return 0 2>/dev/null || exit 0; fi
+
 cd -- "$(dirname -- "$0")/../.." || { echo "cloud setup: can't reach the repo root from $0" >&2; exit 1; }
 envf=${CLOUD_ENV_FILE:-/tmp/cloud-env.sh}
 local_host=${CLOUD_SETUP_LOCAL_HOST:-steamdeck}   # set it to this machine's name to run the body elsewhere
@@ -48,10 +93,8 @@ for t in git python3 openssl pgrep free; do
 done
 nv=$(command -v node >/dev/null && node --version 2>/dev/null) || nv=
 nvok=   # the suite is green on the CI major (24) and proven broken on the image's 22
-case $nv in v[0-9]*.[0-9]*)
-  v=${nv#v}; maj=${v%%.*}
-  if [ "$maj" -eq 24 ]; then nvok=1; fi ;;
-esac
+maj=$(leket_node_major "${nv:-}")
+if [ "$maj" = 24 ]; then nvok=1; fi
 nodepathline=   # non-empty when the provisioned prefix leads PATH; exported into the env file
 nodeprefix=${CLOUD_NODE_PREFIX:-/usr/local/lib/leket-cloud-node24}
 nver=v24.21.0   # ci.yml's major (24); the minor the authoring Deck runs — pinned, not a knob (the sha below is pinned to it)
@@ -129,6 +172,8 @@ need=()
 command -v python3 >/dev/null || need+=(python3)
 command -v openssl >/dev/null || need+=(openssl)
 command -v pgrep >/dev/null || command -v free >/dev/null || need+=(procps)
+command -v unzip >/dev/null || need+=(unzip)   # the Chrome for Testing zip (browser tier)
+command -v curl >/dev/null || need+=(curl)     # the same fetch (the node path can also use wget; this one cannot)
 if [ ${#need[@]} -gt 0 ]; then
   sudo=; [ "$(id -u)" = 0 ] || sudo=sudo
   if command -v apt-get >/dev/null; then
@@ -159,20 +204,7 @@ for t in python3 openssl pgrep free; do
 done
 
 tmp=$(mktemp "$envf.XXXXXX") || { echo "cloud setup: can't create a temp file beside $envf" >&2; exit 1; }
-{ echo "# written by .claude/cloud/setup.sh; source before running repo tools"
-  if [ -n "$nodepathline" ]; then
-    # Setup provisioned node (the image's node is not the CI major); this line is why
-    # every step that sources the file runs the provisioned node, not the system one.
-    echo "$nodepathline"
-  else
-    # Nothing to export: the unit suite reads no toggles (only smoke.mjs reads
-    # LEKET_CHROME/CI-style env, and smoke is not in the cloud suite) and the system
-    # node is the CI major. The file exists so step 1's `. /tmp/cloud-env.sh &&` is
-    # uniform with the fleet's suites and a later extension (smoke needs LEKET_CHROME
-    # pointing at a VM chromium) has its place.
-    :   # an else branch may not hold only comments; this no-op keeps the branch non-empty
-  fi
-} > "$tmp" && mv -f "$tmp" "$envf" || { rm -f "$tmp"; echo "cloud setup: can't write $envf" >&2; exit 1; }
+leket_render_root_env "$nodepathline" > "$tmp" && mv -f "$tmp" "$envf" || { rm -f "$tmp"; echo "cloud setup: can't write $envf" >&2; exit 1; }
 echo "user $(id -un) (uid $(id -u))"
 echo "== env file $envf"; cat "$envf"
 
@@ -200,3 +232,117 @@ if timeout 300 node -e "import('./test/md-oracle.js').then(m => m.loadCommonmark
 else
   echo "oracle warmup FAILED (status $?); the suite's md-oracle tests carry the real error"
 fi
+
+# ---- browser tier (best effort: every failure prints a FAILED line and setup still
+# exits 0 — the unit suite runs as root regardless; the run's smoke step is what fails).
+# The tier publishes its launcher (/tmp/leket-smoke.sh) ONLY when the browser is fully
+# validated; a missing launcher is the run's signal that the tier failed (suite.md).
+[ "$(id -u)" = 0 ] || exit 0
+echo "== test user (browser tier)"
+tuser=${CLOUD_TEST_USER:-cloudtest}
+if [ "$tuser" = root ]; then echo "test user FAILED: CLOUD_TEST_USER=root; refusing (the tier exists to keep root out of the browser)"; exit 0; fi
+user_fail() { echo "test user FAILED: $1; the run's smoke step will fail (the unit suite still runs as root)"; rm -f /tmp/leket-smoke.sh "$envf.user"; exit 0; }
+id "$tuser" >/dev/null 2>&1 || useradd -m "$tuser" >/dev/null 2>&1 || user_fail "useradd $tuser"
+# Root provisions into its OWN parent and hands the finished snapshot over — root never
+# copies, unpacks, or writes inside a path the user controls, and a prior run's
+# user-owned tree is never trusted input (machloket-client provisions under the user's
+# home; this deviates from that deliberately). /var/lib is not wiped by the re-runs, so
+# the browser install below persists across runs while the snapshot is rebuilt fresh.
+tbase=/var/lib/leket-cloud-smoke
+trepo=$tbase/repo
+# Snapshot of the exact commit, not a working-tree copy: git archive carries the tracked
+# files of HEAD only — no .git (a copied worktree's .git is a pointer into the SOURCE
+# checkout), no dirty or untracked carryover, nothing machine-local, and a re-run cannot
+# leave a file that the commit deleted behind. The unit tier's head.txt names this same
+# commit, and suite.md fails the run when they differ.
+srch=$(git rev-parse HEAD) || user_fail "read the source checkout's HEAD"
+rm -rf -- "$trepo" || user_fail "clear $trepo"
+mkdir -p "$trepo" || user_fail "create $trepo"
+( set -o pipefail; git archive --format=tar HEAD | tar -xf - -C "$trepo" ) || user_fail "materialize $srch into $trepo"
+echo "smoke tree: $srch"
+# Chromium's system libraries: the same playwright release ci.yml pins names the apt set
+# (the npm registry is reachable from the VM; only Playwright's browser CDN is not — the
+# fetch below). npx, not a checkout copy: this repo keeps no playwright dependency.
+depout=$(mktemp) || user_fail "temp file for the install-deps log"
+if timeout 420 npx -y playwright@1.64.1 install-deps chromium >"$depout" 2>&1; then
+  echo "playwright system deps ok"
+  rm -f "$depout"
+else
+  rc=$?; echo "install FAILED: chromium system deps (npx playwright install-deps, status $rc); tail:"
+  tail -n 5 "$depout" 2>/dev/null | cut -c1-200 | sed 's/^/  pw: /'; echo "  pw: full log kept at $depout"
+fi
+# The pinned Chromium (see the header comment for the pin's provenance), from the Chrome
+# for Testing bucket, as root (the test user gets no route through the proxy — probe-406,
+# block D), its sha256 pinned here like the node tarball's above so a bucket-side change
+# fails closed, unpacked beside the destination and renamed into place: an interrupted or
+# bad unpack never leaves a half-filled revision dir behind. A ci.yml playwright bump
+# moves the three pins below deliberately, with the header and this comment updated in
+# that PR. The browser dir stays ROOT-owned (world-readable/executable): the user execs
+# the binary but can never rewrite it — an immutable test input.
+cft_rev=1248
+cft_ver=156.0.8078.4
+cft_sha=43fd31766c7533a02dda2ded5ad50c2f861cd5400be7509c0abad71129f79d79
+cft_fail() { echo "install FAILED: chromium: $1"; }
+bdir=$tbase/pw-browsers
+cft_ok=1
+case $(uname -m) in
+  x86_64) mkdir -p "$bdir" || { cft_fail "cannot create $bdir"; cft_ok=; } ;;
+  *) cft_fail "this VM is $(uname -m); the Chrome for Testing route here fetches linux64 only"; cft_ok= ;;
+esac
+dest="$bdir/chromium-$cft_rev"
+exe=chrome-linux64/chrome
+if [ -n "$cft_ok" ] && [ -e "$dest/INSTALLATION_COMPLETE" ] && [ -x "$dest/$exe" ]; then
+  echo "chromium $cft_rev ($cft_ver) already in $dest"
+else
+  ok=$cft_ok
+  url="https://storage.googleapis.com/chrome-for-testing-public/$cft_ver/linux64/chrome-linux64.zip"
+  work=$(mktemp -d "$bdir/.cft.XXXXXX") 2>/dev/null || { cft_fail "temp dir in $bdir"; ok=; }
+  if [ -n "$ok" ] && ! curl -fsSL --proto =https --proto-redir =https --retry 3 --max-time 600 -o "$work/b.zip" "$url" 2>"$work/err"; then
+    cft_fail "revision $cft_rev ($cft_ver): download of $url failed: $(tail -c 300 "$work/err" 2>/dev/null)"
+    ok=
+  fi
+  if [ -n "$ok" ] && ! (cd "$work" && printf '%s  %s\n' "$cft_sha" b.zip | sha256sum -c -); then
+    cft_fail "revision $cft_rev ($cft_ver): sha256 of the downloaded zip (want $cft_sha)"
+    ok=
+  fi
+  if [ -n "$ok" ] && { mkdir "$work/x" && unzip -q "$work/b.zip" -d "$work/x" && [ -x "$work/x/$exe" ] \
+       && touch "$work/x/INSTALLATION_COMPLETE" && rm -rf -- "$dest" && mv -T "$work/x" "$dest"; } then
+    rm -rf -- "$work"; echo "chromium $cft_rev ($cft_ver) installed from Chrome for Testing into $dest"
+  elif [ -n "$ok" ]; then
+    rm -rf -- "$work"; cft_fail "unpacking chrome-linux64.zip into $dest (expected $exe inside)"; ok=
+  fi
+  [ -n "$ok" ] || cft_ok=
+fi
+# Hand the snapshot to the test user (the only chown, and only over root-created files;
+# the browser dir above stays root-owned).
+[ -z "$cft_ok" ] || chown -R "$tuser:" "$trepo" || { cft_fail "chown $trepo"; cft_ok=; }
+# Launch check, as the test user, with the flag family smoke.mjs itself passes (minus the
+# extension ones): a browser that cannot start here fails at setup time, before a
+# several-minute smoke run dies at its own spawn. The version must carry the pinned
+# browserVersion literally (grep -F: dots are not wildcards), or the run would test a
+# build nobody validated.
+if [ -n "$cft_ok" ]; then
+  if lout=$(timeout --kill-after=10 60 runuser -u "$tuser" -- bash -c '"$1" --version && "$1" --headless=new --no-first-run --disable-sync --no-default-browser-check --dump-dom about:blank' _ "$dest/$exe" 2>&1) \
+     && printf '%s' "$lout" | grep -qF "$cft_ver"; then
+    echo "chromium ok as $tuser: $(printf '%s' "$lout" | head -n1)"
+  else
+    cft_fail "launch as $tuser: $(printf '%s' "$lout" | tail -c 400)"
+    cft_ok=
+  fi
+fi
+# The launcher and the user env file exist only when everything above passed, so their
+# presence is the run's tier-success signal; a failed tier removes a prior run's copies.
+if [ -n "$cft_ok" ]; then
+  uenv="$envf.user"
+  tmpu=$(mktemp) || user_fail "temp file for the user env"
+  leket_render_user_env "$nodepathline" "$bdir" "$tuser" > "$tmpu" \
+    && mv -f "$tmpu" "$uenv" && chmod 644 "$uenv" || { rm -f "$tmpu"; user_fail "write $uenv"; }
+  { printf '%s\n' "# written by .claude/cloud/setup.sh; the run's smoke step goes through this launcher"
+    printf 'runuser -u %q -- bash -c %q\n' "$tuser" "cd $(printf %q "$trepo") && . $(printf %q "$uenv") && node test/smoke/smoke.mjs"
+  } > /tmp/leket-smoke.sh && chmod 755 /tmp/leket-smoke.sh || user_fail "write /tmp/leket-smoke.sh"
+  echo "smoke as $tuser: bash /tmp/leket-smoke.sh"
+else
+  rm -f /tmp/leket-smoke.sh "$envf.user"
+fi
+echo "== browser tier done"
+exit 0
