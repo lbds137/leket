@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { crc32 } from "../src/lib/zip.js";
-import { listMedia, readMediaFile, settleMedia, foldName } from "../src/modules/messenger/media.js";
+import { exportStatus, listMedia, readMediaFile, settleMedia, foldName } from "../src/modules/messenger/media.js";
 
 const sandbox = { module: { exports: {} } };
 vm.runInNewContext(readFileSync(new URL("../src/modules/messenger/read.js", import.meta.url), "utf8"), sandbox);
@@ -170,4 +170,24 @@ test("messagesOf: a non-array becomes [], and only object entries stay", async (
   for (const messages of ["x", 5, {}, null, undefined]) assert.deepEqual(messagesOf({ messages }), []);
   const m = { id: "m1" };
   assert.deepEqual(messagesOf({ messages: [null, 3, "s", undefined, m] }), [m]);
+});
+
+test("exportStatus uses 'it' for 1 unfinished part and 'them' for more", () => {
+  const countsText = "1 message, 0 photos and 0 videos saved, 0 media items seen but not captured";
+  assert.deepEqual(exportStatus({ countsText, badParts: 1, notCaptured: 0 }), {
+    text: `${countsText}. 1 part didn't finish — click it above to try again.`,
+    cls: "warn",
+  });
+  assert.deepEqual(exportStatus({ countsText, badParts: 2, notCaptured: 0 }), {
+    text: `${countsText}. 2 parts didn't finish — click them above to try again.`,
+    cls: "warn",
+  });
+  assert.deepEqual(exportStatus({ countsText, badParts: 0, notCaptured: 0 }), {
+    text: `Saved ${countsText}. Every part is downloaded.`,
+    cls: "ok",
+  });
+  assert.deepEqual(exportStatus({ countsText, badParts: 0, notCaptured: 1 }), {
+    text: `Saved ${countsText}. Every part is downloaded.`,
+    cls: "warn",
+  });
 });

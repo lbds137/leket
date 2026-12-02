@@ -27,6 +27,7 @@ export async function driveYouTube(opts) {
   // whitespace collapsed, trimmed
   const bidi = /[\u202a-\u202e\u200e\u200f\u2066-\u2069]/g;
   const clean = (s) => (s == null ? "" : String(s)).replace(bidi, "").replace(/\s+/g, " ").trim();
+  const plural = (n, one, many = `${one}s`) => `${n} ${Number(n) === 1 ? one : many}`;
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const readText = (root, sel) => {
     const el = root ? root.querySelector(sel) : null;
@@ -209,7 +210,7 @@ export async function driveYouTube(opts) {
     metadata.transcript_note = "Not read: the save stopped before the transcript loaded.";
   }
   transcriptLine.textContent = transcript.length > 0
-    ? "Transcript: " + transcript.length + " lines."
+    ? "Transcript: " + plural(transcript.length, "line") + "."
     : aborted ? "Transcript: not read (the save stopped)."
       : "Transcript: none. " + metadata.transcript_note;
 
@@ -260,7 +261,7 @@ export async function driveYouTube(opts) {
       }
       goneSteps = 0;
       if (stalls >= stallSteps) {
-        metadata.comments_note = "YouTube stopped loading more comments after " + threads + " threads.";
+        metadata.comments_note = "YouTube stopped loading more comments after " + plural(threads, "thread") + ".";
         break;
       }
       try { cont.scrollIntoView(); } catch { /* nowhere to scroll */ }
@@ -363,9 +364,9 @@ export async function driveYouTube(opts) {
     // a save cut short still saves what it read, and says so
     const left = document.querySelectorAll("ytd-comment-replies-renderer ytd-continuation-item-renderer button").length;
     metadata.comments_note = (metadata.comments_note ? metadata.comments_note + " " : "")
-      + "Leket stopped at its " + Math.round(maxMs / 60000) + "-minute limit after " + comments.length
-      + (comments.length === 1 ? " thread" : " threads") + (topContinuation() ? ", with more comments still to load" : "")
-      + (left ? ", " + left + (left === 1 ? " reply button" : " reply buttons") + " left unopened" : "") + ".";
+      + "Leket stopped at its " + Math.round(maxMs / 60000) + "-minute limit after " + plural(comments.length, "thread")
+      + (topContinuation() ? ", with more comments still to load" : "")
+      + (left ? ", " + plural(left, "reply button") + " left unopened" : "") + ".";
   }
   if (comments.length === 0 && !metadata.comments_note) {
     // the driver can't tell an empty or switched-off section from one that never loaded
@@ -399,8 +400,8 @@ export async function driveYouTube(opts) {
     fadeOut();
     return { metadata, transcript: [], comments: [], stats: { threads: 0, replies: 0 }, aborted };
   }
-  say("Done: " + comments.length + " comments, " + replyTotal + " replies, " + transcript.length
-    + " transcript lines. Leket is saving the files.");
+  say("Done: " + plural(comments.length, "comment") + ", " + plural(replyTotal, "reply", "replies") + ", "
+    + plural(transcript.length, "transcript line") + ". Leket is saving the files.");
   fadeOut();
   return { metadata, transcript, comments, stats: { threads: comments.length, replies: replyTotal }, aborted };
 }
