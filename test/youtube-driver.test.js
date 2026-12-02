@@ -39,28 +39,103 @@ test("driveYouTube's source references none of its module's other top-level name
   }
 });
 
-// Runs the driver against a page with no comments and, unless `button` is set, no
-// transcript button, on a fake clock that a sleep advances at once. `now(clock)` may
-// move the clock (a hook for the deadline race); `href(clock)` is the address bar at
-// each read; `segments(clock)` says whether one transcript segment shows.
-async function stubRun(opts, { now = () => {}, href, button = false, segments = () => false }) {
+// Runs the driver against a stub watch page on a fake clock that a sleep advances at once.
+// `now(clock)` may move the clock (a hook for the deadline race); `href(clock)` is the
+// address bar at each read; `segments(clock)` returns how many transcript segments show
+// (a boolean counts as 0 or 1); `threads` is an array of `{ replies }` counts; `topCont`
+// keeps a top-level continuation on the page; `replyButtons` sets unopened reply-continuation
+// buttons; `overlay` receives the panel's status lines.
+async function stubRun(opts, {
+  now = () => {},
+  href,
+  button = false,
+  segments = () => false,
+  threads = [],
+  topCont = false,
+  replyButtons = 0,
+  overlay = null,
+}) {
   let clock = 0;
-  const el = () => ({ style: {}, setAttribute() {}, appendChild() {}, replaceChildren() {}, textContent: "" });
-  const seg = { querySelector: () => ({ textContent: "0:00 hello" }) };
+  const makeEl = () => {
+    const node = {
+      style: {},
+      attrs: {},
+      children: [],
+      textContent: "",
+      setAttribute(k, v) { this.attrs[k] = v; },
+      appendChild(c) { this.children.push(c); return c; },
+      replaceChildren() { this.children.length = 0; },
+      querySelector(sel) {
+        return sel === '[role="status"]' ? this.children.find((c) => c.attrs.role === "status") || null : null;
+      },
+    };
+    return node;
+  };
+  let panel = null;
+  const makeVm = (author, text, inReplies) => ({
+    closest: (sel) => (inReplies && sel === "ytd-comment-replies-renderer" ? {} : null),
+    querySelector: (sel) => {
+      if (sel === "#author-text") return { textContent: author };
+      if (sel === "#vote-count-middle") return { textContent: "0" };
+      if (sel === "#published-time-text") return { textContent: "1 day ago" };
+      if (sel === "#content-text") return { childNodes: [{ nodeType: 3, data: text }] };
+      return null;
+    },
+  });
+  const threadEls = threads.map((t, i) => {
+    const top = makeVm(`Author ${i + 1}`, `Comment ${i + 1}`, false);
+    const replies = Array.from({ length: t.replies || 0 }, (_, j) => makeVm(`Replier ${i + 1}-${j + 1}`, `Reply ${i + 1}-${j + 1}`, true));
+    return {
+      querySelector: () => null,
+      querySelectorAll: (sel) => {
+        if (sel === "ytd-comment-view-model") return [top, ...replies];
+        if (sel === "ytd-comment-replies-renderer ytd-comment-view-model") return replies;
+        return [];
+      },
+    };
+  });
+  const allReplies = threadEls.flatMap((t) => t.querySelectorAll("ytd-comment-replies-renderer ytd-comment-view-model"));
+  const contEl = { closest: () => null, scrollIntoView() {} };
+  const unopenedButtons = Array.from({ length: replyButtons }, () => ({ isConnected: false, disabled: true, click() {} }));
+  const segCount = () => {
+    const n = segments(clock);
+    return typeof n === "number" ? n : n ? 1 : 0;
+  };
+  const commentsBox = threads.length || topCont ? { scrollIntoView() {} } : null;
   const document = {
     title: "Fake - YouTube",
-    documentElement: { appendChild() {}, lang: "en", scrollHeight: 0 },
+    documentElement: { appendChild(el) { panel = el; }, lang: "en", scrollHeight: 0 },
     getElementById: () => null,
-    createElement: el,
-    querySelector: (sel) => (button && /transcript-section-renderer button$/.test(sel) ? { click() {} } : null),
-    querySelectorAll: (sel) => (sel === "transcript-segment-view-model" && segments(clock) ? [seg] : []),
+    createElement: makeEl,
+    querySelector: (sel) => {
+      if (button && /transcript-section-renderer button$/.test(sel)) return { click() {} };
+      if (sel === "ytd-comments") return commentsBox;
+      return null;
+    },
+    querySelectorAll: (sel) => {
+      if (sel === "transcript-segment-view-model") {
+        return Array.from({ length: segCount() }, (_, i) => ({
+          querySelector: (s) => ({ textContent: s.includes("Timestamp") ? `0:0${i}` : `line ${i + 1}` }),
+        }));
+      }
+      if (sel === "ytd-comments ytd-comment-thread-renderer") return threadEls;
+      if (sel === "ytd-comment-replies-renderer ytd-comment-view-model") return allReplies;
+      if (sel === "ytd-comments ytd-continuation-item-renderer") return topCont ? [contEl] : [];
+      if (sel === "ytd-comment-replies-renderer ytd-continuation-item-renderer button") return unopenedButtons;
+      return [];
+    },
   };
   const location = { get href() { return href(clock); } };
   const FakeDate = { now() { const t = clock; clock = now(t) ?? clock; return t; } };
   const fakeTimeout = (fn, ms) => { clock += ms; setImmediate(fn); };
   const drive = new Function("document", "window", "location", "Date", "setTimeout",
-    `return ${driver.driveYouTube.toString()}`)(document, {}, location, FakeDate, fakeTimeout);
-  return drive(opts);
+    `return ${driver.driveYouTube.toString()}`)(document, { scrollTo() {} }, location, FakeDate, fakeTimeout);
+  const result = await drive(opts);
+  if (overlay && panel) {
+    const log = panel.querySelector('[role="status"]');
+    if (log) overlay.push(...log.children.map((c) => c.textContent));
+  }
+  return result;
 }
 
 const WATCH = "https://www.youtube.com/watch?v=vid";
@@ -116,4 +191,55 @@ test("segments that show up as the tab moves to another video are not read as th
   });
   assert.equal(r.aborted, "video-changed");
   assert.equal(r.metadata.transcript_note, "Not read: the save stopped before the transcript loaded.");
+});
+
+test("overlay lines and notes use singular nouns for counts of 1 and plural otherwise", async () => {
+  const singleLines = [];
+  const single = await stubRun({ stepMs: 10, stallSteps: 1 }, {
+    href: () => WATCH,
+    segments: () => 1,
+    threads: [{ replies: 1 }],
+    topCont: true,
+    overlay: singleLines,
+  });
+  assert.equal(single.aborted, "");
+  assert.equal(singleLines[0], "Transcript: 1 line.");
+  assert.equal(single.metadata.comments_note, "YouTube stopped loading more comments after 1 thread.");
+  assert.equal(singleLines.at(-1), "Done: 1 comment, 1 reply, 1 transcript line. Leket is saving the files.");
+
+  const pluralLines = [];
+  const multi = await stubRun({ stepMs: 10, stallSteps: 1 }, {
+    href: () => WATCH,
+    segments: () => 2,
+    threads: [{ replies: 1 }, { replies: 1 }],
+    topCont: true,
+    overlay: pluralLines,
+  });
+  assert.equal(multi.aborted, "");
+  assert.equal(pluralLines[0], "Transcript: 2 lines.");
+  assert.equal(multi.metadata.comments_note, "YouTube stopped loading more comments after 2 threads.");
+  assert.equal(pluralLines.at(-1), "Done: 2 comments, 2 replies, 2 transcript lines. Leket is saving the files.");
+});
+
+test("time-limit note uses singular and plural nouns for threads and unopened reply buttons", async () => {
+  const singleLines = [];
+  const single = await stubRun({ stepMs: 25000, maxMs: 60000 }, {
+    href: () => WATCH,
+    segments: () => 1,
+    threads: [{ replies: 0 }],
+    replyButtons: 1,
+    overlay: singleLines,
+  });
+  assert.equal(single.aborted, "time");
+  assert.equal(single.metadata.comments_note, "Leket stopped at its 1-minute limit after 1 thread, 1 reply button left unopened.");
+  assert.equal(singleLines.at(-1), "Done: 1 comment, 0 replies, 1 transcript line. Leket is saving the files.");
+
+  const multi = await stubRun({ stepMs: 25000, maxMs: 60000 }, {
+    href: () => WATCH,
+    segments: () => 2,
+    threads: [{ replies: 0 }, { replies: 0 }],
+    replyButtons: 2,
+  });
+  assert.equal(multi.aborted, "time");
+  assert.equal(multi.metadata.comments_note, "Leket stopped at its 1-minute limit after 2 threads, 2 reply buttons left unopened.");
 });

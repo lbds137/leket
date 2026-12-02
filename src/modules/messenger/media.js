@@ -1,7 +1,8 @@
-// The Messenger export tab's media bookkeeping, apart from the page so tests can run it:
-// which files the save lists, reading one file from the Messenger tab's bridge, and
-// settling the save's media lists against what the zip holds.
+// The Messenger export tab's media bookkeeping and status wording, apart from the page so
+// tests can run them: which files the save lists, reading one file from the Messenger tab's
+// bridge, settling the save's media lists against what the zip holds, and the final status line.
 import { crc32 } from "../../lib/zip.js";
+import { plural } from "../../lib/plural.js";
 
 export function decodeBase64(b64) {
   if (!b64) return new Uint8Array(0);
@@ -117,4 +118,20 @@ export function settleMedia(exp, listed, saved, whyNot, notCaptured, fallback = 
       && saved.has(foldName(med.file)) && listed.get(foldName(med.file))?.med === med);
   }
   exp.media_not_captured = notCaptured;
+}
+
+// Final status line for the Messenger export tab: names unfinished parts with the right
+// pronoun ("it" for 1, "them" for more), or confirms every part is downloaded.
+export function exportStatus({ countsText, badParts = 0, notCaptured = 0 }) {
+  const bad = Number(badParts) || 0;
+  if (bad > 0) {
+    return {
+      text: `${countsText}. ${plural(bad, "part")} didn't finish — click ${bad === 1 ? "it" : "them"} above to try again.`,
+      cls: "warn",
+    };
+  }
+  return {
+    text: `Saved ${countsText}. Every part is downloaded.`,
+    cls: (Number(notCaptured) || 0) > 0 ? "warn" : "ok",
+  };
 }

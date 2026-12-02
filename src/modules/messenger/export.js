@@ -3,7 +3,7 @@
 import { ZipWriter } from "../../lib/zip.js";
 import { createPartDownload } from "../../lib/part.js";
 import { esc } from "../../lib/render.js";
-import { foldName, kindOf, listMedia, messagesOf, readMediaFile, settleMedia } from "./media.js";
+import { exportStatus, foldName, kindOf, listMedia, messagesOf, readMediaFile, settleMedia } from "./media.js";
 
 const { plural, renderMarkdown, unreadCountText, validMediaName, validSaveName } = globalThis.LeketMessengerRead;
 
@@ -206,11 +206,8 @@ function partLink(blob, name) {
         ul.innerHTML = readErrors.slice(0, 200).map((r) => `<li>${esc(r)}</li>`).join("");
         lostBox.append(p, ul);
       }
-      if (badParts.length) {
-        say(`${countsText}. ${plural(badParts.length, "part")} didn't finish — click them above to try again.`, "warn");
-      } else {
-        say(`Saved ${countsText}. Every part is downloaded.`, notCaptured.length ? "warn" : "ok");
-      }
+      const status = exportStatus({ countsText, badParts: badParts.length, notCaptured: notCaptured.length });
+      say(status.text, status.cls);
     };
     render();
   } catch (e) {
