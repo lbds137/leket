@@ -744,8 +744,6 @@ $("archive-preset").addEventListener("click", () => archiveBusy(async () => {
   // and checkboxes, and the dry run it starts is the same one the Dry run button runs
   $("archive-prefix").value = "";
   $("archive-regex").value = CLOUD_RUNS_SOURCE;
-  $("archive-completed").checked = true;
-  $("archive-not-running").checked = true;
   clearArchiveRun(); // a failed dry run leaves nothing armed, as in Delete
   try {
     setArchiveRun(await runArchiveDryRun());
