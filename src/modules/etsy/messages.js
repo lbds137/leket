@@ -139,6 +139,137 @@ const serializePayload = (conversations, { extractedAt = new Date().toISOString(
     1,
   );
 
+// ---- the inbox checklist: the /messages/?page=N listing pages, whose rows are
+// client-rendered out of an initial_data blob embedded in the page's own HTML ----
+
+// the span of the balanced-brace object starting at html[start] === "{": the index just
+// past its closing brace, or -1 when the document ends first. A backslash skips the next
+// character in both regimes — inside a plain object's strings (an escaped quote) and all
+// through a JSON.parse("…") payload, where every quote rides escaped and the braces alone
+// carry the structure — so neither an escaped quote nor a brace inside JSON text can end
+// the walk early
+const braceSpan = (html, start) => {
+  let depth = 0;
+  let inString = false;
+  for (let i = start; i < html.length; i++) {
+    const c = html[i];
+    if (c === "\\") i++;
+    else if (inString) {
+      if (c === '"') inString = false;
+    } else if (c === '"') inString = true;
+    else if (c === "{") depth++;
+    else if (c === "}") {
+      depth--;
+      if (!depth) return i + 1;
+    }
+  }
+  return -1;
+};
+
+// a candidate span as JSON: plain, or — when the blob rides inside a JSON.parse("…")
+// string literal, its quotes backslash-escaped — unwrapped through one string parse.
+// Neither parse throws out: a candidate that is neither returns null for the caller to
+// try an earlier brace
+const parseSpan = (text) => {
+  try {
+    return JSON.parse(text);
+  } catch { /* not plain JSON; the escaped-string form gets its turn */ }
+  try {
+    return JSON.parse(JSON.parse(`"${text}"`));
+  } catch { /* not escaped-string JSON either */ }
+  return null;
+};
+
+// the conversations data embedded in an inbox page's HTML, or null when the page holds
+// none. The marker is searched unquoted so both embed forms match — a plain
+// window.initial_data = {...} and an initial_data = JSON.parse("…") whose quotes ride
+// escaped. From the marker the walk goes back over { candidates (a bounded window: the
+// marker sits near its object's opening brace) and takes the first span that parses to
+// an object with a conversations array — an inner candidate (a row object between the
+// outer brace and the marker) parses but holds no array, so the walk keeps going back
+const extractConversationsData = (html) => {
+  const at = (html || "").indexOf("hasConversationsData");
+  if (at === -1) return null;
+  const from = Math.max(0, at - 2000);
+  for (let open = at; open >= from; open--) {
+    if (html[open] !== "{") continue;
+    const end = braceSpan(html, open);
+    if (end === -1) continue;
+    const obj = parseSpan(html.slice(open, end));
+    if (obj && Array.isArray(obj.conversations)) return obj;
+  }
+  return null;
+};
+
+// the one honest thing to say when a listing page doesn't read: a sign-out, a redirect,
+// an interstitial, a changed page — the pager can't tell these apart from here
+const INBOX_READ_ERROR = "Couldn't read your inbox list — you may be signed out of Etsy, or Etsy changed its pages.";
+
+// every conversation in the signed-in inbox: /messages/?page=N from page 1, each page's
+// embedded data extracted and mapped to checklist rows, ids deduped across pages. A page
+// that adds nothing new ends the walk (pages counts the pages that contributed); the
+// maxPages cap ends it too, never silently. Any page that doesn't read — a failed fetch,
+// a non-HTML answer, a page with no conversations data — throws the one honest message,
+// so the loop can neither spin nor pass a half-read inbox off as the whole thing
+const listInboxConversations = async ({
+  fetch = (...args) => globalThis.fetch(...args),
+  sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+  pauseMs = 400,
+  maxPages = 50,
+  timeoutMs = 60_000,
+  onProgress,
+} = {}) => {
+  // a cap below one page would stop before anything is listed, and silently
+  if (!(Number.isInteger(maxPages) && maxPages >= 1)) throw new RangeError(`maxPages must be a whole number of at least 1, got ${maxPages}`);
+  const rows = [];
+  const seen = new Set();
+  let pages = 0;
+  for (;;) {
+    if (pages >= maxPages) return { rows, pages, stoppedAtCap: true };
+    const n = pages + 1;
+    let text;
+    try {
+      const r = await fetch(`https://www.etsy.com/messages/?page=${n}`,
+        { credentials: "include", headers: { accept: "text/html" }, signal: AbortSignal.timeout(timeoutMs) });
+      if (!r.ok) throw new Error(`HTTP ${r.status} at page ${n}`);
+      text = await r.text();
+    } catch {
+      throw new Error(INBOX_READ_ERROR);
+    }
+    const data = extractConversationsData(text);
+    if (!data) throw new Error(INBOX_READ_ERROR);
+    let added = 0;
+    for (const c of data.conversations) {
+      const id = String(c.conversation_id);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      added++;
+      rows.push({
+        id,
+        title: c.title || "",
+        displayName: c.display_name || "",
+        timestamp: c.timestamp,
+        isUnread: !!c.is_unread,
+        url: c.conversation_url || `https://www.etsy.com/messages/${id}`,
+      });
+    }
+    if (onProgress) onProgress(n, rows.length);
+    if (!added) break;
+    pages++;
+    await sleep(pauseMs);
+  }
+  return { rows, pages, stoppedAtCap: false };
+};
+
+// the checklist label for one row: who, what, when — and "unread" as text, never a
+// colour alone. The date comes from the timestamp's ms through the injectable formatter
+const rowText = (row, {
+  formatDate = (ms) => new Date(ms).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }),
+} = {}) =>
+  `${row.displayName || "(no name)"} — ${row.title || "(no subject)"} — ${
+    row.timestamp == null ? "(no date)" : formatDate(row.timestamp)
+  }` + (row.isUnread ? " — unread" : "");
+
 // UTC date and time to the second (YYYY-MM-DD-HHMMSSZ), so same-day runs land beside
 // each other instead of overwriting; only a same-second rerun collides
 const outputName = (date = new Date()) => {
@@ -212,4 +343,4 @@ const prefillState = (pathname = "", { hasTab = true } = {}) => {
   };
 };
 
-export { messagesIn, parseIds, ignoredTokens, ignoredLine, prefillState, collectConversations, serializePayload, outputName, finishMessage, failureLines, counted };
+export { messagesIn, parseIds, ignoredTokens, ignoredLine, prefillState, collectConversations, serializePayload, outputName, finishMessage, failureLines, counted, extractConversationsData, listInboxConversations, rowText };

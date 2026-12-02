@@ -182,6 +182,28 @@ const ETSY_CONVO = `https://www.etsy.com/messages/${ETSY_ID}`;
 const ETSY_INBOX = "https://www.etsy.com/messages";
 const ETSY_GONE = "999999";
 const etsyPage = (offset, id = ETSY_ID) => `https://www.etsy.com/api/v3/ajax/member/conversations/detail/${id}/message-list?offset=${offset}&fetch_older=true&load_shop_convos=false`;
+// TASK-75's inbox checklist: the /messages/?page=N listing pages, each an HTML document
+// whose embedded initial_data carries the page's conversations (ids numeric and unquoted,
+// as the real pages embed them). Page 1 holds 20 rows, page 2 seventeen more, page 3
+// repeats page 2 (nothing new, so the walk stops). Two rows are servable conversations
+// the scenario picks: 424242 (the message-list stub above) and 434344 (its own below).
+// Every name and title is invented.
+const ETSY_PICK2 = "434344";
+const etsyInboxRow = (id, name, title, isUnread = false) => ({
+  conversation_id: id, title, display_name: name, timestamp: 1733107200000, is_unread: isUnread,
+  conversation_url: `https://www.etsy.com/messages/${id}`,
+});
+const etsyInboxPage1 = [
+  etsyInboxRow(424242, "Betsy Fakeperson", "a smoke widget order", true),
+  ...Array.from({ length: 19 }, (_, i) => etsyInboxRow(500000 + i, `Smoke Person ${i}`, `smoke thread ${i}`)),
+];
+const etsyInboxPage2 = [
+  etsyInboxRow(434344, "Dee Fakeperson", "a smoke custom order"),
+  ...Array.from({ length: 16 }, (_, i) => etsyInboxRow(600000 + i, `Smoke Stranger ${i}`, `smoke reply ${i}`, i % 3 === 0)),
+];
+const etsyInboxDoc = (rows) => `<!doctype html><html><head><title>etsy inbox smoke</title></head><body>
+<p>etsy inbox smoke</p><script>window.initial_data = ${JSON.stringify({ hasConversationsData: true, conversations: rows })};</script>
+</body></html>`;
 const MESSENGER_COLLECTOR_URL = "https://www.messenger.com/e2ee/t/456";
 // youtube: a watch page for the popup to match, with the panel DOM the driver reads.
 // The description's transcript button appends a panel of transcript-segment-view-model
@@ -475,6 +497,15 @@ const WEB = new Map([
   [etsyPage(2), { type: "application/json", body: JSON.stringify({ messages: [] }) }],
   // a second conversation whose first page fails: the failure list's one line
   [etsyPage(0, ETSY_GONE), { type: "application/json", body: "{}", status: 500 }],
+  // TASK-75: the inbox listing pages the picker walks (page 3 repeats page 2: nothing new)
+  [`${ETSY_INBOX}/?page=1`, { type: "text/html", body: etsyInboxDoc(etsyInboxPage1) }],
+  [`${ETSY_INBOX}/?page=2`, { type: "text/html", body: etsyInboxDoc(etsyInboxPage2) }],
+  [`${ETSY_INBOX}/?page=3`, { type: "text/html", body: etsyInboxDoc(etsyInboxPage2) }],
+  // the picked second conversation's walk: one message, then an empty page that ends it
+  [etsyPage(0, ETSY_PICK2), { type: "application/json", body: JSON.stringify({ messages: [
+    { conversation_message_id: 11, create_date: 1609495300, message_order: 1, message: "hello again from dee" },
+  ] }) }],
+  [etsyPage(1, ETSY_PICK2), { type: "application/json", body: JSON.stringify({ messages: [] }) }],
   ["https://www.messenger.com/e2ee/t/123", { type: "text/html", body: html("a messenger thread") }],
   [MESSENGER_COLLECTOR_URL, { type: "text/html", body: messengerCollectorPage }],
   [YOUTUBE_WATCH, { type: "text/html", body: youtubePage }],
@@ -1773,6 +1804,58 @@ async function scenarios(cdp, downloads) {
     })()`), "the non-Etsy tab's Etsy prefill note").catch(soft((e) => ({ note: e.message })));
     check(foreignLead.open === true && foreignLead.ids === "" && /This page isn't linked to an Etsy tab/.test(foreignLead.note),
       `etsy: non-Etsy tab with /messages/<id> path is rejected and does not prefill (${JSON.stringify(foreignLead)})`);
+  });
+
+  // ---- etsy-inbox (TASK-75): the page's own picker — #etsy-list pages the synthetic
+  // /messages/?page=N inbox, renders a checkbox per conversation (names invented), the
+  // count line names the find, checking rows fills #ids for the existing save flow, and
+  // that flow completes over the picked ids against the stubbed message-list API ----
+  await scenario("etsy-inbox", async () => {
+    console.log("smoke: etsy inbox checklist");
+    await extEval(`chrome.tabs.create({ url: chrome.runtime.getURL("src/modules/etsy/page.html") }), true`);
+    const pickerPage = await target((s) => s.type === "page" && /\/src\/modules\/etsy\/page\.html$/.test(s.url), "the bare Etsy page for the inbox picker");
+    const kp = pickerPage.sessionId;
+    await wired(kp, "etsy-list", "etsy-inbox");
+    await wired(kp, "etsy-run", "etsy-inbox");
+    await waitFor(() => evalIn(kp, `document.getElementById("etsy-prefill").textContent !== ""`), "the picker page's prefill note", 10000);
+    // the same fast pause the save flow reads: the listing paces at 20ms a page
+    await evalIn(kp, `globalThis.__leketSmokePauseMs = 20, true`);
+    await evalIn(kp, `document.getElementById("etsy-list").click(), true`);
+    const listed = await waitFor(() => evalIn(kp, `(() => {
+      const s = document.getElementById("etsy-list-status");
+      if (s.hidden || !s.textContent.startsWith("Found ")) return false;
+      return { count: s.textContent, rows: document.querySelectorAll("#etsy-pick label").length,
+        ids: [...document.querySelectorAll("#etsy-pick input[type=checkbox]")].map((b) => b.value),
+        labels: [...document.querySelectorAll("#etsy-pick label")].map((l) => l.textContent) };
+    })()`), "the inbox checklist to list", 20000);
+    check(listed.count === "Found 37 conversations across 2 pages.",
+      `etsy inbox: the count line names the find (${listed.count})`);
+    check(listed.rows === 37 && listed.ids.includes(ETSY_ID) && listed.ids.includes(ETSY_PICK2),
+      `etsy inbox: 37 checkbox rows render, both servable conversations among them (${listed.rows} rows)`);
+    // the labels carry the other party's name and the unread marker as text, never colour alone
+    check(listed.labels.some((t) => t.includes("Betsy Fakeperson")) && listed.labels.some((t) => t.includes("unread"))
+      && listed.labels.every((t) => !t.includes("undefined")),
+      `etsy inbox: row labels show names and the unread marker as text (first: ${listed.labels[0]})`);
+    // the listing paged exactly the three synthetic inbox pages
+    check(["1", "2", "3"].every((n) => requested.includes(`https://www.etsy.com/messages/?page=${n}`)),
+      "etsy inbox: the picker fetched exactly page 1, 2 and 3 of the inbox");
+    // checking two rows puts both ids in the box, comma-space joined, and clears the note
+    await evalIn(kp, `(() => { for (const id of ${JSON.stringify([ETSY_ID, ETSY_PICK2])}) {
+      document.querySelector('#etsy-pick input[value="' + id + '"]').click(); } return true; })()`);
+    const picked = await evalIn(kp, `(() => ({ ids: document.getElementById("ids").value,
+      note: document.getElementById("etsy-prefill").textContent }))()`);
+    check(picked.ids === `${ETSY_ID}, ${ETSY_PICK2}`,
+      `etsy inbox: checking rows fills the ids box, comma-space joined (${picked.ids})`);
+    check(picked.note === "", `etsy inbox: a checked row clears the prefill note (${JSON.stringify(picked.note)})`);
+    // the existing save flow completes over the picked ids against the stubbed API
+    await evalIn(kp, `(() => { const p = document.getElementById("etsy-status"); p.textContent = ""; p.className = "";
+      document.getElementById("etsy-run").click(); return true; })()`);
+    const pickEnd = `(() => { const s = document.getElementById("etsy-status");
+      return { t: s.hidden ? "" : s.textContent, cls: s.className }; })()`;
+    const end = await waitFor(() => evalIn(kp, pickEnd).then((s) => (s.t.startsWith("Saved") || s.cls === "warn") && s),
+      "the picker page's save end line", 20000).catch(soft((e) => ({ t: e.message, cls: "" })));
+    check(end.t === "Saved 2 conversations, 3 messages." && end.cls === "ok",
+      `etsy inbox: the picked conversations save through the existing flow (it said: ${end.t} [${end.cls}])`);
   });
 
   // ---- youtube: popup -> the module's page (opened inactive, so the video tab stays
