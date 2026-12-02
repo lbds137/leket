@@ -4,13 +4,14 @@
 // riding the manifest's etsy.com host permission; the popup passes the matched tab's id
 // as a query, so the ids box can prefill from the open /messages/<id> tab.
 import { match } from "../registry.js";
-import { parseIds, ignoredTokens, ignoredLine, prefillState, collectConversations, serializePayload, outputName, finishMessage, failureLines, counted } from "./messages.js";
+import { parseIds, ignoredTokens, ignoredLine, prefillState, collectConversations, serializePayload, outputName, finishMessage, failureLines, counted, listInboxConversations, rowText } from "./messages.js";
 import { trackDownload } from "../../lib/download.js";
 
 const $ = (id) => document.getElementById(id);
 
 const line = $("etsy-status"), bar = $("etsy-bar"), fails = $("etsy-fails");
 const prefillNote = $("etsy-prefill"), more = $("etsy-more"), idsInput = $("ids");
+const listStatus = $("etsy-list-status"), pick = $("etsy-pick");
 const say = (text, cls = "") => { line.textContent = text; line.className = cls; line.hidden = false; };
 const progress = (done, total) => { bar.max = total || 1; bar.value = done; bar.hidden = !total; };
 const failures = (items) => fails.replaceChildren(...items.map((t) => {
@@ -32,10 +33,13 @@ let runSeq = 0;
 // drops the prefill note and blocks a late fill.
 let tabPathname = "";
 let idsEdited = false;
-idsInput.addEventListener("input", () => {
+// editing the box by hand or picking a row from the inbox checklist are the same hand on
+// the ids: both drop the prefill note and block a late fill
+const idsTouched = () => {
   idsEdited = true;
   prefillNote.textContent = "";
-});
+};
+idsInput.addEventListener("input", idsTouched);
 const applyPrefill = (pathname, opts) => {
   if (idsEdited || idsInput.value.trim() || runSeq > 0) return;
   const state = prefillState(pathname, opts);
@@ -74,6 +78,50 @@ const busy = async (button, run) => {
     button.disabled = false;
   }
 };
+
+// the inbox checklist: page the inbox itself, one checkbox per conversation, and a
+// checked row adds its id to the box above the paste flow — never clobbering what the
+// box already holds (the prefilled tab id included), so the Save button stays the only
+// save path. Errors reach the main status line, like the save flow's
+$("etsy-list").addEventListener("click", (e) => busy(e.target, async () => {
+  await prefillDone;
+  pick.replaceChildren();
+  pick.hidden = true;
+  listStatus.hidden = false;
+  listStatus.className = "advice";
+  try {
+    const { rows, pages, stoppedAtCap } = await listInboxConversations({
+      // the smoke harness seeds a fast pause on its Etsy page, as for the save flow
+      ...(globalThis.__leketSmokePauseMs ? { pauseMs: Number(globalThis.__leketSmokePauseMs) } : {}),
+      onProgress: (n, found) => {
+        listStatus.textContent = `Reading your inbox, page ${n} — ${counted(found, "conversation")} so far — keep this tab open.`;
+      },
+    });
+    for (const row of rows) {
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.value = row.id;
+      box.addEventListener("change", () => {
+        if (!box.checked) return;
+        // append after whatever the box holds, deduped against it, then the box counts
+        // as touched the same as a hand edit
+        if (parseIds(idsInput.value, "").includes(row.id)) return;
+        const cur = idsInput.value.trim();
+        idsInput.value = cur ? `${cur}, ${row.id}` : row.id;
+        idsTouched();
+      });
+      const label = document.createElement("label");
+      label.append(box, document.createTextNode(` ${rowText(row)}`));
+      pick.append(label);
+    }
+    pick.hidden = !rows.length;
+    listStatus.textContent = `Found ${counted(rows.length, "conversation")} across ${counted(pages, "page")}`
+      + (stoppedAtCap ? ", stopped at the 50-page cap — some may be missing" : "") + ".";
+  } catch (err) {
+    listStatus.hidden = true;
+    say((err && err.message) || String(err), "warn");
+  }
+}));
 
 $("etsy-run").addEventListener("click", (e) => busy(e.target, async () => {
   await prefillDone;
