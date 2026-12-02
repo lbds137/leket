@@ -96,7 +96,7 @@ export const MODULES = [
       }
     },
     title: "Claude sessions",
-    blurb: "Export, archive, rename or delete your claude.ai/code sessions — export in ~150 MB parts; the writes are guard- and read-back verified.",
+    blurb: "Export, archive, rename or delete your claude.ai/code sessions — export in ~150 MB parts; renames and deletes are read-back verified, archives run under a dry-run guard.",
     commands: [{ id: "export", label: "Export sessions" }, { id: "rename", label: "Rename sessions" }, { id: "archive", label: "Archive sessions" }, { id: "delete", label: "Delete sessions" }],
   },
   {
