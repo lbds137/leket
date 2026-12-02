@@ -1357,7 +1357,7 @@ async function scenarios(cdp, downloads) {
     const presetNote = await waitFor(() => evalIn(sp, `(() => { const t = ${archiveNoteText}; return t.includes("match") && t; })()
       || (document.getElementById("archive-status").className === "warn" && document.getElementById("archive-status").textContent)`),
     "the preset's dry run to list", 15000).catch(soft((e) => e.message));
-    const presetExpected = `4 sessions listed; 1 match whose title matches /${DOT} cloud test|^[A-Za-z0-9._-]+-[0-9a-f]{10}-\\d{8}T\\d{6}Z$/ and finished runs only (status_bucket completed) and running ones left (worker_status isn't running), and Archive archives it, whether the search shows it or not. 1 shown.`;
+    const presetExpected = `4 sessions listed; 1 match whose title matches /${DOT} cloud test$|^[A-Za-z0-9._-]{1,40}-[0-9a-f]{10}-\\d{8}T\\d{6}Z$/ and finished runs only (status_bucket completed) and running ones left (worker_status isn't running), and Archive archives it, whether the search shows it or not. 1 shown.`;
     check(presetNote === presetExpected, `sessions-writes: the preset fills the boxes and lists the finished cloud run (${presetNote})`);
     check(await evalIn(sp, `document.getElementById("archive-regex").value.includes("cloud test") && document.getElementById("archive-completed").checked
       && document.getElementById("archive-not-running").checked && document.getElementById("archive-prefix").value === "" && document.getElementById("archive-confirm").value === ""`),
@@ -1371,7 +1371,7 @@ async function scenarios(cdp, downloads) {
     await evalIn(sp, clearArchive);
     await evalIn(sp, `document.getElementById("archive-confirm").value = "1"; document.getElementById("archive-run").click(), true`);
     const archivedLine = await waitFor(() => evalIn(sp, line("archive-status")), "the archive's end line", 15000).catch(soft((e) => ({ t: e.message })));
-    check(archivedLine.t === "Done: 1 archived (the first proven in a fresh listing; the rest on the server's OK)." && arch.done
+    check(archivedLine.t === "Done: 1 archived (the first proven in a fresh listing)." && arch.done
       && writes.origins.slice(sentBeforeArchive).includes("POST https://claude.ai"),
       `sessions-writes: the archive POSTs from the claude.ai tab and proves the first in the list (it said: ${archivedLine.t})`);
     // the re-run finds nothing left to send: the session is still listed (status
