@@ -159,7 +159,7 @@ async function proveFirst(first, list) {
 // anyway), not read back. A tab that left claude.ai (originRefused) stops immediately.
 export async function archiveAll(hits, { fetch: doFetch = fetch, list, timeoutMs = 60_000, onProgress } = {}) {
   const headers = { "anthropic-version": "2023-06-01" };
-  const urlOf = (s) => `${API_ORIGIN}/v1/code/sessions/${encodeURIComponent(sid(s.id))}/archive`;
+  const urlOf = (s) => `${API_ORIGIN}/v1/code/sessions/${encodeURIComponent(sid(s.id))}`;
   // Outcomes for a POST (TASK-77's taxonomy, archive-flavored):
   // - notSent (tab-fetch refusal, status 0): nothing left the browser;
   // - unanswered (POST threw or timed out): may have reached the server;
