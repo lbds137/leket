@@ -310,10 +310,14 @@ test("redact: a listed name becomes [old name] in any case, a two-word name matc
   assert.equal(redact("zORBLAT", h, digest), "[old name]");
   // no gap of whitespace, so "Quimby" alone is not listed and stays
   assert.equal(redact("Quimby, Fenn", h, digest), "Quimby, Fenn");
-  // a hyphen joins a pair; a decomposed accent (e + U+0301) stays in its word and is hashed as NFC
+  // a hyphen or underscore joins a pair; underscores also delimit single-word names; a decomposed accent (e + U+0301) stays in its word and is hashed as NFC
   assert.equal(redact("Quimby-Fenn", h, digest), "[old name]");
+  assert.equal(redact("Quimby_Fenn", h, digest), "[old name]");
+  assert.equal(redact("/home/quimby_fenn/.claude/zorblat_project/s.jsonl", h, digest), "/home/[old name]/.claude/[old name]_project/s.jsonl");
+  assert.equal(redact("__zorblat__ and Quimby__Fenn", h, digest), "__[old name]__ and Quimby__Fenn");
   const decomposed = `${String.fromCharCode(0x45, 0x301)}le${String.fromCharCode(0x301)}onore`;
   assert.equal(redact(`hi ${decomposed}!`, h, digest), "hi [old name]!");
+  assert.equal(redact(`Quimby_${decomposed}`, hashesOf("Quimby Éléonore"), digest), "[old name]");
   assert.equal(redact("nothing to see here", h, digest), "nothing to see here");
 });
 
@@ -323,6 +327,7 @@ test("redact: a pair takes precedence over its first word alone; overlapping mat
   // three listed words in a row: the second pair overlaps the first; nothing of either shows
   // (the ported original dropped the second match and left "Fenn")
   assert.equal(redact("Zorblat Quimby Fenn", hashesOf("Zorblat Quimby", "Quimby Fenn"), digest), "[old name]");
+  assert.equal(redact("Zorblat_Quimby-Fenn", hashesOf("Zorblat Quimby", "Quimby Fenn"), digest), "[old name]");
   // adjacent but not overlapping: two replacements
   assert.equal(redact("Zorblat Quimby Fenn", hashesOf("Zorblat Quimby", "Fenn"), digest), "[old name] [old name]");
 });
@@ -549,6 +554,91 @@ test("CLI: --redact without --segments, alone and with --index-header, replaces 
     assert.doesNotMatch(t, /zorblat/i);
     assert.match(t, /\[old name\]-project\/sess-0001-aaaa\.jsonl`/);
     assert.match(t, extra.length ? /\nSource: Claude Code session `sess-0001-aaaa`, from `/ : /\nClaude Code session `sess-0001-aaaa`, 2024-03-05 14:00 to /);
+  }
+});
+
+test("redact: underscore-delimited paths and filename-derived ids are redacted across all forms without breaking --segments", () => {
+  const redaction = { hashes: hashesOf("Quimby Fenn", "Zorblat"), digest };
+  const stripSid = (r) => { const { sessionId, ...rest } = r; return rest; };
+  const noSid = (id, source, records) => ({ ...run(records.map(stripSid)), id, source });
+  const a = noSid("quimby_fenn_notes", "/home/quimby_fenn/.claude/zorblat_project/quimby_fenn_notes.jsonl", [prompt(0, "Hi from zorblat_project"), reply(1, text("Hello."))]);
+  const b = noSid("zorblat", "/home/quimby_fenn/zorblat.jsonl", [prompt(2, "Hi from zorblat_project"), reply(3, text("Again."))]);
+  const c = noSid("quimby_fenn", "/home/quimby_fenn/quimby_fenn.jsonl", [prompt(4, "Second session"), reply(5, text("Done."))]);
+
+  for (const [label, p] of [
+    ["plain", plan([a], { redaction })],
+    ["index", plan([a], { index: true, redaction })],
+    ["json", plan([a], { json: true, redaction })],
+  ]) {
+    assert.doesNotMatch(p.files[0].text, /quimby|fenn|zorblat/i, label);
+    assert.equal(p.files[0].id, "[old name]_notes", label);
+    assert.match(p.files[0].text, /\/home\/\[old name\]\/\.claude\/\[old name\]_project\/\[old name\]_notes\.jsonl/, label);
+  }
+  assert.match(plan([a], { redaction }).files[0].text, /Claude Code session `\[old name\]_notes`, /);
+  assert.match(plan([a], { index: true, redaction }).files[0].text, /^Source: Claude Code session `\[old name\]_notes`, from `/m);
+  assert.equal(JSON.parse(plan([a], { json: true, redaction }).files[0].text).id, "[old name]_notes");
+
+  // clashing titles with same-timestamp filename-derived ids that both redact to "[old name]":
+  // tie-breaking uses raw ids so input order doesn't change which session gets the plain name,
+  // while the disambiguation suffix uses the redacted id
+  const sameA = noSid("quimby_fenn", "/home/quimby_fenn/quimby_fenn.jsonl", [prompt(0, "Same title"), reply(1, text("From A."))]);
+  const sameB = noSid("zorblat", "/home/quimby_fenn/zorblat.jsonl", [prompt(0, "Same title"), reply(1, text("From B."))]);
+  const fwd = plan([sameA, sameB], { redaction });
+  const rev = plan([sameB, sameA], { redaction });
+  assert.deepEqual(fwd.files.map((f) => f.name), rev.files.map((f) => f.name));
+  assert.match(fwd.files[0].text, /From A\./);
+  assert.match(rev.files[0].text, /From A\./);
+  assert.match(fwd.files[1].text, /From B\./);
+  assert.match(rev.files[1].text, /From B\./);
+  for (const f of [...fwd.files, ...rev.files]) {
+    assert.doesNotMatch(f.name, /quimby|fenn|zorblat/i);
+    assert.doesNotMatch(f.text, /quimby|fenn|zorblat/i);
+  }
+
+  // explicit sessionId from the transcript is still kept untouched (even if it contains a listed word)
+  const explicit = { ...run([{ ...prompt(0, "Hi"), sessionId: "zorblat-0001" }]), id: "zorblat-0001", source: "/home/zorblat_project/zorblat-0001.jsonl" };
+  assert.match(plan([explicit], { redaction }).files[0].text, /Claude Code session `zorblat-0001`, .*Source: `\/home\/\[old name\]_project\/\[old name\]-0001\.jsonl`\./);
+
+  // --segments matches the raw filename-derived id, then renders the redacted id and source
+  const seg = planSegments([a], [row(2, "chat.md", "quimby_fenn", at(0), at(9), "Talk")], { index: true, redaction });
+  assert.doesNotMatch(seg.files[0].text, /quimby|fenn|zorblat/i);
+  assert.equal(seg.files[0].id, "[old name]_notes");
+  assert.match(seg.files[0].text, /^Source: Claude Code session `\[old name\]_notes`, from `\/home\/\[old name\]\/\.claude\/\[old name\]_project\/\[old name\]_notes\.jsonl`\n/m);
+
+  // two distinct filename-derived sessions whose redacted ids both become "[old name]" both stay listed
+  const both = planSegments([b, c], [
+    row(2, "both.md", "zorblat", at(0), at(9), "Both"),
+    row(3, "both.md", "quimby_fenn", at(0), at(9), "Both"),
+  ], { index: true, redaction });
+  assert.doesNotMatch(both.files[0].text, /quimby|fenn|zorblat/i);
+  assert.match(both.files[0].text, /^Source: Claude Code sessions `\[old name\]`, `\[old name\]`, from `\/home\/\[old name\]\/\[old name\]\.jsonl`, `\/home\/\[old name\]\/\[old name\]\.jsonl`\n/m);
+});
+
+test("CLI: --redact redacts underscore-delimited paths and filename-derived ids across plain, --index-header, --json and --segments", () => {
+  const d = tmp(), src = join(d, "quimby_fenn", "zorblat_project");
+  mkdirSync(src, { recursive: true });
+  const { sessionId: _s1, ...p0 } = prompt(0, "Notes in zorblat_project");
+  const { sessionId: _s2, ...r1 } = reply(1, text("Saved under quimby_fenn."));
+  writeFileSync(join(src, "quimby_fenn_chat.jsonl"), jsonl([p0, r1]));
+  const redPath = join(d, "redact.tsv");
+  writeFileSync(redPath, seg("sha256\twords", `${digest("zorblat")}\t1`, `${digest("quimby fenn")}\t2`));
+  const segPath = join(d, "segments.tsv");
+  writeFileSync(segPath, seg("file\ttitle\tsession\tfrom\tto", `chat.md\tSession\tquimby_fenn_chat\t${at(0)}\t${at(9)}`));
+
+  for (const [name, extra, outFile] of [
+    ["plain", [], "2024-03-05 Notes in [old name]_project.md"],
+    ["index", ["--index-header"], "2024-03-05 Notes in [old name]_project.md"],
+    ["json", ["--json"], "2024-03-05 Notes in [old name]_project.json"],
+    ["segments", ["--segments", segPath], "chat.md"],
+  ]) {
+    const out = join(d, `out-${name}`);
+    const r = leket(["convert", "claude-code", src, "--out", out, "--redact", redPath, ...extra]);
+    assert.equal(r.status, 0, `${name}: ${r.stderr}`);
+    assert.deepEqual(readdirSync(out), [outFile], name);
+    const content = readFileSync(join(out, outFile), "utf8");
+    assert.doesNotMatch(content, /quimby|fenn|zorblat/i, name);
+    assert.match(content, /\[old name\]_chat/, name);
+    assert.match(content, /\[old name\]\/\[old name\]_project\/\[old name\]_chat\.jsonl/, name);
   }
 });
 

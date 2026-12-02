@@ -3,9 +3,10 @@ id: TASK-93
 title: >-
   convert claude-code --redact: redact underscore-delimited names and
   filename-derived session ids
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-02T02:41:00Z'
+updated_date: '2026-12-02T12:16:00Z'
 labels: []
 dependencies: []
 priority: medium
@@ -20,7 +21,13 @@ From Gemini cross-family review of PR #226 (privacy/data), verified on efee353. 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 --redact redacts single- and two-word listed names delimited by underscores in Source: paths (and consistently in text).
-- [ ] #2 Filename-derived id values (when sessionId was absent) are redacted in rendered headers and --json without breaking --segments session matching.
-- [ ] #3 Add tests in test/convert-claude-code.test.js covering underscore-delimited paths and filename-derived id redaction.
+- [x] #1 --redact redacts single- and two-word listed names delimited by underscores in Source: paths (and consistently in text).
+- [x] #2 Filename-derived id values (when sessionId was absent) are redacted in rendered headers and --json without breaking --segments session matching.
+- [x] #3 Add tests in test/convert-claude-code.test.js covering underscore-delimited paths and filename-derived id redaction.
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Shipped in 0.20.35: removed '_' from WORD and added '_' to GAP in src/convert/claude-code.js so underscore-delimited single- and two-word names redact across paths and text; added redactId() for filename-derived ids (when sessionId is absent) in plan() and planSegments() while keeping raw-id matching in --segments and raw-id tie-breaking in plan() (with a seen Set in planSegments so colliding redacted ids stay distinct). Also folded #226 carried low documenting --segments/--redact/--index-header in README.md. Cross-family review: openai/gpt-6.2-sol via Council.
+<!-- SECTION:NOTES:END -->

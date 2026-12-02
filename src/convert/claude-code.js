@@ -39,11 +39,12 @@ import { shown } from "../lib/shown.js";
 import { NOT_A_FOLDER, PYSPACE, badFolder, pyStrip, safeTitle, word } from "./common.js";
 
 const REMINDER = new RegExp(`<system-reminder>[^]*?</system-reminder>[${PYSPACE}]*`, "g");
-// a word, for --redact: letters, digits, underscores and the combining marks on them (so a
-// decomposed accent doesn't split a name); two words make a pair across whitespace or one
-// hyphen (ASCII, U+2010 or U+2011)
-const WORD = /[\p{L}\p{N}_][\p{L}\p{M}\p{N}_]*/gu;
-const GAP = new RegExp(`^(?:[${PYSPACE}]+|[-${String.fromCharCode(0x2010, 0x2011)}])$`);
+// a word, for --redact: letters, digits and the combining marks on them (so a decomposed
+// accent doesn't split a name, while underscores split path and identifier parts as hyphens
+// do); two words make a pair across whitespace, one hyphen (ASCII, U+2010 or U+2011) or one
+// underscore
+const WORD = /[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu;
+const GAP = new RegExp(`^(?:[${PYSPACE}]+|[-_${String.fromCharCode(0x2010, 0x2011)}])$`);
 const nameKey = (w) => w.normalize("NFC").toLowerCase();
 const obj = (x) => (x && typeof x === "object" && !Array.isArray(x) ? x : null);
 const str = (x) => (typeof x === "string" ? x : "");
@@ -208,13 +209,13 @@ export function renderIndex(session, { user = "User", assistant = "Claude" } = {
 
 // Redacts names (--redact) from a text: each word (WORD) is hashed (NFC, lowercased) and a
 // listed one becomes "[old name]", as is a listed two-word name whose words are separated
-// by whitespace or one hyphen. hashes: a Map or Set of the SHA-256 hex digests of the
+// by whitespace, one hyphen or one underscore. hashes: a Map or Set of the SHA-256 hex digests of the
 // lowercased names and phrases (one ASCII space between two words); digest(string) → their
 // hex. A pair takes precedence over its first word alone. Ported from a private converter's
 // redact(), with deliberate differences, each closing a leak: overlapping matches
 // merge into one "[old name]" (in "A B C" with "A B" and "B C" both listed, all three words
 // go; the original left "C" showing), a decomposed accent stays inside its word, and a
-// hyphen joins a pair.
+// hyphen or underscore joins a pair.
 export function redact(text, hashes, digest) {
   const words = [...text.matchAll(WORD)];
   const spans = [];
@@ -238,14 +239,20 @@ export function redact(text, hashes, digest) {
   return out;
 }
 
-// A session with its title, turns, text and source path redacted (names are replaced before
-// anything is named or rendered from it; a folder named "first-last" matches as a pair). Ids
-// are not: they are the transcripts' own session ids, and --segments rows match them.
-const redactSession = (s, { hashes, digest }) => ({
+// A session's displayed id under --redact: a transcript's own sessionId stays untouched (and
+// --segments rows match the raw id), while a filename-derived fallback id (when no record
+// carried a sessionId) is redacted like the source path it came from.
+const redactId = (s, redaction) => (redaction && !pyStrip(str(s.sessionId)) ? redact(str(s.id), redaction.hashes, redaction.digest) : s.id);
+
+// A session with its title, turns, source path and any filename-derived id redacted (names
+// are replaced before anything is named or rendered from it; a folder named "first-last" or
+// "first_last" matches as a pair).
+const redactSession = (s, redaction) => ({
   ...s,
-  title: redact(s.title, hashes, digest),
-  source: redact(str(s.source), hashes, digest),
-  turns: s.turns.map((t) => ({ ...t, text: redact(t.text, hashes, digest) })),
+  id: redactId(s, redaction),
+  title: redact(s.title, redaction.hashes, redaction.digest),
+  source: redact(str(s.source), redaction.hashes, redaction.digest),
+  turns: s.turns.map((t) => ({ ...t, text: redact(t.text, redaction.hashes, redaction.digest) })),
 });
 
 // Sessions → { files: [{ name, text, id }], stats }. A session with no prompt or answer from
@@ -260,14 +267,15 @@ export function plan(sessions, { json = false, index = false, redaction, ...opts
   const files = [], taken = new Set();
   const stats = { sessions: 0, turns: 0, noPrompt: 0, noOrigin: 0, unparsed: 0 };
   const at = (s) => { const t = Date.parse(str(s.turns[0]?.at)); return Number.isNaN(t) ? Infinity : t; };
-  const ordered = (redaction ? sessions.map((s) => redactSession(s, redaction)) : sessions).filter((s) => {
+  const ordered = sessions.filter((s) => {
     stats.unparsed += s.unparsed;
     if (s.turns.some((t) => t.role === "user")) return true;
     if (s.origins) stats.noPrompt++; else stats.noOrigin++;
     return false;
   }).sort((a, b) => at(a) - at(b) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const ext = json ? ".json" : ".md";
-  for (const s of ordered) {
+  for (const raw of ordered) {
+    const s = redaction ? redactSession(raw, redaction) : raw;
     const day = minute(s.turns[0].at, opts.timeZone).slice(0, 10) || "undated";
     const base = `${day} ${safeTitle(titleOf(s))}`;
     const tag = safeTitle(s.id.slice(0, 8));
@@ -292,7 +300,7 @@ export function plan(sessions, { json = false, index = false, redaction, ...opts
 // compared as instants, so 14:00:00Z keeps a turn at 14:00:00.123Z). Rows
 // with the same file are one chat: their turns in row order, its title the last row's (""
 // falls back to that row's session's name, then the chat's first prompt). Redacted, as are its
-// sources' paths. file: a relative path ending in .md
+// sources' paths and any filename-derived session ids (rows still match the raw id). file: a relative path ending in .md
 // whose folder passes badFolder; its name is made safe on Windows as safeTitle makes any
 // title (a ":" becomes "-"; stats.renamed counts the chats so renamed), and no two may
 // land on one file, compared without case. Sessions no
@@ -325,12 +333,12 @@ export function planSegments(sessions, rows, { index = false, redaction, ...opts
     if (!kept.length) throw new Error(`row ${r.row} (${shown(file)}): no turns in session ${shown(r.session)} from ${shown(r.from)} to ${shown(r.to)}`);
     let chat = chats.get(file);
     if (!chat) {
-      chat = { folder, name, renamed: name !== `${stem}.md`, ids: [], sources: [], turns: [], title: "" };
+      chat = { folder, name, renamed: name !== `${stem}.md`, seen: new Set(), ids: [], sources: [], turns: [], title: "" };
       chats.set(file, chat);
       lower.set(key, file);
     }
     chat.title = red(pyStrip(str(r.title)) ? r.title : str(hit.title));
-    if (!chat.ids.includes(hit.id)) { chat.ids.push(hit.id); chat.sources.push(red(str(hit.source))); }
+    if (!chat.seen.has(hit.id)) { chat.seen.add(hit.id); chat.ids.push(redactId(hit, redaction)); chat.sources.push(red(str(hit.source))); }
     for (const t of kept) chat.turns.push(redaction ? { ...t, text: red(t.text) } : t);
     turns += kept.length;
   }
