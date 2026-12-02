@@ -183,34 +183,43 @@ const parseSpan = (text) => {
 // the conversations data embedded in an inbox page's HTML, or null when the page holds
 // none. The marker is searched unquoted so both embed forms match — a plain
 // window.initial_data = {...} and an initial_data = JSON.parse("…") whose quotes ride
-// escaped. From the marker the walk goes back over { candidates (a bounded window: the
-// marker sits near its object's opening brace) and takes the first span that parses to
-// an object with a conversations array — an inner candidate (a row object between the
-// outer brace and the marker) parses but holds no array, so the walk keeps going back
+// escaped — and every occurrence is walked (an inline mention in unrelated script can
+// sit before the real embed). From each marker the walk goes back over { candidates
+// (a bounded window: the marker sits near its object's opening brace) and takes the
+// first span that parses to an object with a conversations array — an inner candidate
+// (a row object between the outer brace and the marker) parses but holds no array, so
+// the walk keeps going back, then on to the next occurrence
 const extractConversationsData = (html) => {
-  const at = (html || "").indexOf("hasConversationsData");
-  if (at === -1) return null;
-  const from = Math.max(0, at - 2000);
-  for (let open = at; open >= from; open--) {
-    if (html[open] !== "{") continue;
-    const end = braceSpan(html, open);
-    if (end === -1) continue;
-    const obj = parseSpan(html.slice(open, end));
-    if (obj && Array.isArray(obj.conversations)) return obj;
+  const text = html || "";
+  let at = text.indexOf("hasConversationsData");
+  while (at !== -1) {
+    const from = Math.max(0, at - 2000);
+    for (let open = at; open >= from; open--) {
+      if (text[open] !== "{") continue;
+      const end = braceSpan(text, open);
+      if (end === -1) continue;
+      const obj = parseSpan(text.slice(open, end));
+      if (obj && Array.isArray(obj.conversations)) return obj;
+    }
+    at = text.indexOf("hasConversationsData", at + 1);
   }
   return null;
 };
 
-// the one honest thing to say when a listing page doesn't read: a sign-out, a redirect,
-// an interstitial, a changed page — the pager can't tell these apart from here
+// the two honest things to say when a listing page doesn't read: a transport failure
+// (the fetch itself, a !ok answer) vs a page that arrived but isn't the inbox — a
+// sign-out, a redirect, an interstitial, a changed page
+const INBOX_TRANSPORT_ERROR = "Couldn't load your inbox pages — check your connection and try again.";
 const INBOX_READ_ERROR = "Couldn't read your inbox list — you may be signed out of Etsy, or Etsy changed its pages.";
 
 // every conversation in the signed-in inbox: /messages/?page=N from page 1, each page's
-// embedded data extracted and mapped to checklist rows, ids deduped across pages. A page
-// that adds nothing new ends the walk (pages counts the pages that contributed); the
-// maxPages cap ends it too, never silently. Any page that doesn't read — a failed fetch,
-// a non-HTML answer, a page with no conversations data — throws the one honest message,
-// so the loop can neither spin nor pass a half-read inbox off as the whole thing
+// embedded data extracted and mapped to checklist rows, ids deduped across pages (a
+// null row or one without a conversation_id is skipped, not listed). A page that adds
+// nothing new ends the walk (pages counts the pages that contributed); the maxPages cap
+// ends it too, never silently and never past one last useless sleep. A transport
+// failure throws INBOX_TRANSPORT_ERROR, a page with no conversations data
+// INBOX_READ_ERROR — so the loop can neither spin nor pass a half-read inbox off as
+// the whole thing
 const listInboxConversations = async ({
   fetch = (...args) => globalThis.fetch(...args),
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
@@ -225,7 +234,6 @@ const listInboxConversations = async ({
   const seen = new Set();
   let pages = 0;
   for (;;) {
-    if (pages >= maxPages) return { rows, pages, stoppedAtCap: true };
     const n = pages + 1;
     let text;
     try {
@@ -234,12 +242,14 @@ const listInboxConversations = async ({
       if (!r.ok) throw new Error(`HTTP ${r.status} at page ${n}`);
       text = await r.text();
     } catch {
-      throw new Error(INBOX_READ_ERROR);
+      throw new Error(INBOX_TRANSPORT_ERROR);
     }
     const data = extractConversationsData(text);
     if (!data) throw new Error(INBOX_READ_ERROR);
     let added = 0;
     for (const c of data.conversations) {
+      // a row that carries no id has nothing to check or save: skip it, keep its neighbors
+      if (c == null || c.conversation_id == null) continue;
       const id = String(c.conversation_id);
       if (seen.has(id)) continue;
       seen.add(id);
@@ -256,6 +266,9 @@ const listInboxConversations = async ({
     if (onProgress) onProgress(n, rows.length);
     if (!added) break;
     pages++;
+    // the cap ends the walk without an error, but never silently — and without a final
+    // sleep nobody waits on
+    if (pages >= maxPages) return { rows, pages, stoppedAtCap: true };
     await sleep(pauseMs);
   }
   return { rows, pages, stoppedAtCap: false };

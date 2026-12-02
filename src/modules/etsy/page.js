@@ -34,10 +34,18 @@ let runSeq = 0;
 let tabPathname = "";
 let idsEdited = false;
 // editing the box by hand or picking a row from the inbox checklist are the same hand on
-// the ids: both drop the prefill note and block a late fill
-const idsTouched = () => {
+// the ids: both drop the prefill note and block a late fill. A hand edit also takes the
+// box away from the picker: after it, unchecking a row no longer removes what the picker
+// appended — the box is the user's now, and its text is never rewritten under them
+let pickerOwnsBox = false;
+const pickerIds = new Set();
+const markBoxEdited = () => {
   idsEdited = true;
   prefillNote.textContent = "";
+};
+const idsTouched = () => {
+  markBoxEdited();
+  pickerOwnsBox = false;
 };
 idsInput.addEventListener("input", idsTouched);
 const applyPrefill = (pathname, opts) => {
@@ -79,16 +87,32 @@ const busy = async (button, run) => {
   }
 };
 
+// one standalone occurrence of a picker-appended id (digits only, and known to be the
+// picker's own append), with its adjacent separator, out of the box's text: the end of
+// the text first, then between neighbors, then leading. Whatever else the box holds
+// stays byte for byte as it was written
+const withoutPickerId = (text, id) => {
+  const tail = new RegExp(`[\\s,]*\\b${id}\\b[\\s,]*$`);
+  if (tail.test(text)) return text.replace(tail, "");
+  const mid = text.replace(new RegExp(`,\\s*\\b${id}\\b`), "");
+  if (mid !== text) return mid;
+  return text.replace(new RegExp(`^\\s*\\b${id}\\b\\s*,\\s*`), "");
+};
+
 // the inbox checklist: page the inbox itself, one checkbox per conversation, and a
 // checked row adds its id to the box above the paste flow — never clobbering what the
 // box already holds (the prefilled tab id included), so the Save button stays the only
-// save path. Errors reach the main status line, like the save flow's
+// save path. Unchecking takes back only what the picker appended while it still owns the
+// box. Errors reach the main status line, like the save flow's
 $("etsy-list").addEventListener("click", (e) => busy(e.target, async () => {
   await prefillDone;
   pick.replaceChildren();
   pick.hidden = true;
   listStatus.hidden = false;
   listStatus.className = "advice";
+  // onProgress overwrites this at page 1; without it a rerun shows the previous list's
+  // last line until the first page lands
+  listStatus.textContent = "Reading your inbox — keep this tab open.";
   try {
     const { rows, pages, stoppedAtCap } = await listInboxConversations({
       // the smoke harness seeds a fast pause on its Etsy page, as for the save flow
@@ -102,15 +126,24 @@ $("etsy-list").addEventListener("click", (e) => busy(e.target, async () => {
       box.type = "checkbox";
       box.value = row.id;
       box.addEventListener("change", () => {
-        if (!box.checked) return;
-        // append after whatever the box holds, deduped against it, then the box counts
-        // as touched the same as a hand edit
+        if (!box.checked) {
+          // only the picker's own append, and only while no hand edit intervened
+          if (!pickerOwnsBox || !pickerIds.has(row.id)) return;
+          idsInput.value = withoutPickerId(idsInput.value, row.id);
+          pickerIds.delete(row.id);
+          return;
+        }
+        // append after whatever the box holds, deduped against it; the box counts as
+        // edited, but the picker keeps (or takes) ownership
         if (parseIds(idsInput.value, "").includes(row.id)) return;
         const cur = idsInput.value.trim();
         idsInput.value = cur ? `${cur}, ${row.id}` : row.id;
-        idsTouched();
+        pickerIds.add(row.id);
+        pickerOwnsBox = true;
+        markBoxEdited();
       });
       const label = document.createElement("label");
+      // text nodes only: a title carrying markup rides as literal text, never as elements
       label.append(box, document.createTextNode(` ${rowText(row)}`));
       pick.append(label);
     }
