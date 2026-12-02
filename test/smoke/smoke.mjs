@@ -186,10 +186,12 @@ const MESSENGER_COLLECTOR_URL = "https://www.messenger.com/e2ee/t/456";
 // segments, and replies with no lc= link whose continuation re-renders the first reply
 // beside the second, so the reply dedup falls back to author+text. At YOUTUBE_WATCH_MOVES
 // the page has no transcript section, and the scenario moves the tab to another video
-// while the driver waits for one.
+// while the driver waits for one. At YOUTUBE_WATCH_SUPERSEDED the transcript section is
+// held back until a second save supersedes the first, then restored so run 2 finishes.
 const YOUTUBE_WATCH = "https://www.youtube.com/watch?v=SmokeVid001";
 const YOUTUBE_WATCH_OLD = "https://www.youtube.com/watch?v=SmokeVid002";
 const YOUTUBE_WATCH_MOVES = "https://www.youtube.com/watch?v=SmokeVid003";
+const YOUTUBE_WATCH_SUPERSEDED = "https://www.youtube.com/watch?v=SmokeVid005";
 const youtubePage = `<!doctype html><html lang="en"><head><title>Smoke test video - YouTube</title>
 <meta name="leket-poll-ms" content="40"></head><body>
 <ytd-watch-metadata><h1>Smoke test video</h1><ytd-channel-name><a href="/@example">Example Channel</a></ytd-channel-name></ytd-watch-metadata>
@@ -222,7 +224,8 @@ on two lines</span>
 </ytd-comments>
 <script>
 (() => {
-  const OLD = new URLSearchParams(location.search).get("v") === "SmokeVid002";
+  const vid = new URLSearchParams(location.search).get("v");
+  const OLD = vid === "SmokeVid002";
   const el = (name, attrs, text) => {
     const e = document.createElement(name);
     if (attrs) for (const k in attrs) e.setAttribute(k, attrs[k]);
@@ -299,9 +302,14 @@ on two lines</span>
     nested.appendChild(b);
     box.appendChild(nested);
   });
-  // YOUTUBE_WATCH_MOVES: a video with no transcript section, so the driver waits for one
-  if (new URLSearchParams(location.search).get("v") === "SmokeVid003") {
-    document.querySelector("ytd-video-description-transcript-section-renderer").remove();
+  // YOUTUBE_WATCH_MOVES: a video with no transcript section, so the driver waits for one.
+  // YOUTUBE_WATCH_SUPERSEDED: detaches the section while run 1 waits so run 2 can take over
+  // mid-wait, then exposes __restoreTranscript() so run 2 completes with a full transcript.
+  if (vid === "SmokeVid003" || vid === "SmokeVid005") {
+    const sec = document.querySelector("ytd-video-description-transcript-section-renderer");
+    const parent = sec.parentNode;
+    sec.remove();
+    if (vid === "SmokeVid005") window.__restoreTranscript = () => { parent.appendChild(sec); return true; };
   }
 })();
 </script>
@@ -459,6 +467,7 @@ const WEB = new Map([
   [YOUTUBE_WATCH, { type: "text/html", body: youtubePage }],
   [YOUTUBE_WATCH_OLD, { type: "text/html", body: youtubePage }],
   [YOUTUBE_WATCH_MOVES, { type: "text/html", body: youtubePage }],
+  [YOUTUBE_WATCH_SUPERSEDED, { type: "text/html", body: youtubePage }],
   [REPLIKA_HOME, { type: "text/html", body: replikaPage }],
   // the diary: the list (newest first), the empty page after the oldest date, then each
   // day; the older day carries one picture, whose sign call is the fake below
@@ -1453,6 +1462,8 @@ async function scenarios(cdp, downloads) {
       box.dispatchEvent(new Event("input")); return true; })()`);
     const afterLate = await evalIn(lp, `(async () => { await window.__releaseTabsGet(); await Promise.resolve(); await Promise.resolve();
       return { value: document.getElementById("chats").value, hidden: document.getElementById("outputs-prefill").hidden }; })()`);
+    // hidden is initially true, so checking it after tabs.get guards against the late
+    // prefill unhiding #outputs-prefill alongside overwriting #chats
     check(afterLate.value === editedValue && afterLate.hidden === true,
       `chat: a late tabs.get resolution does not overwrite edited #chats (${JSON.stringify(afterLate)})`);
 
@@ -1472,8 +1483,14 @@ async function scenarios(cdp, downloads) {
       "the second chat page to prefill", 10000);
     await evalIn(lp, `(() => { chrome.tabs.get = () => Promise.reject(new Error("gone"));
       document.getElementById("outputs-run").click(); return true; })()`);
-    const hidOnClick = await waitFor(() => evalIn(lp, `document.getElementById("outputs-prefill").hidden && !document.getElementById("outputs-status").hidden`),
-      "prefill note to hide on outputs-run click", 5000).catch(soft(() => false));
+    // wait for the rejected tabs.get warn line and re-enabled button so the click's run
+    // settles before the scenario tears down (not just the synchronous "Checking…" line)
+    const hidOnClick = await waitFor(() => evalIn(lp, `(() => {
+      const s = document.getElementById("outputs-status");
+      return document.getElementById("outputs-prefill").hidden
+        && !s.hidden && s.className === "warn" && s.textContent.startsWith("The claude.ai tab is gone")
+        && !document.getElementById("outputs-run").disabled; })()`),
+    "prefill note to hide and rejected run to settle on outputs-run click", 5000).catch(soft(() => false));
     check(hidOnClick === true, "chat: clicking #outputs-run without editing #chats hides #outputs-prefill");
   });
 
@@ -1521,7 +1538,9 @@ async function scenarios(cdp, downloads) {
       }
       if (sameSecondAs) {
         // pin Date.prototype.toISOString to the target file's UTC second so outputName()
-        // deterministically collides with it and proves conflictAction: "overwrite"
+        // deterministically collides with it and proves conflictAction: "overwrite". This
+        // also pins extracted_at in the saved JSON, so the check below skips the
+        // extracted_at delta and round 4 proves replacement via its 2-conversation payload
         const m = /^etsy-conversations-(\d{4}-\d{2}-\d{2})-(\d{2})(\d{2})(\d{2})Z\.json$/.exec(sameSecondAs);
         const pinnedIso = `${m[1]}T${m[2]}:${m[3]}:${m[4]}.999Z`;
         await evalIn(ep, `(() => { window.__origToISO = Date.prototype.toISOString;
@@ -1829,6 +1848,65 @@ async function scenarios(cdp, downloads) {
       `youtube-moves: the overlay says the transcript was not read, then why the run stopped, and narrates no phase it skipped (${JSON.stringify(lines)})`);
     const mine = landed().filter((f) => f.startsWith(baseName("Smoke test video", "SmokeVid003")));
     check(mine.length === 0, `youtube-moves: no file saved (found: ${mine.join(", ")})`);
+  });
+
+  // ---- youtube, a second save starts on the same watch tab while the first is still
+  // waiting for the transcript section: run 1 stops as superseded without touching run 2's
+  // overlay or saving anything, and run 2 completes cleanly once the section arrives ----
+  await scenario("youtube-superseded", async () => {
+    console.log("smoke: youtube save, superseded mid-run");
+    const video = await open(YOUTUBE_WATCH_SUPERSEDED);
+    const p1 = await clickPopup("Save transcript and comments");
+    const yp1Target = await target((s) => s.type === "page" && /\/src\/modules\/youtube\/page\.html\?tab=\d+$/.test(s.url), "the first youtube page (with its tab id)");
+    const yp1 = yp1Target.sessionId;
+    await wired(yp1, "run", "youtube-superseded (run 1)");
+    await waitFor(() => evalIn(video.sessionId, `(() => { const p = document.getElementById("leket-youtube-panel");
+      return !!p && p.textContent.includes("Opening the transcript"); })()`), "run 1's overlay transcript line", 15000);
+    // wait for the first popup to close and keep the watch tab active so a second popup
+    // launch matches the same video tab and starts run 2
+    await waitFor(async () => !(await cdp.send("Target.getTargets")).targetInfos.some((t) => t.targetId === p1.targetId),
+      "the first popup to close", 10000);
+    await cdp.send("Target.activateTarget", { targetId: video.targetId });
+    await clickPopup("Save transcript and comments");
+    const yp2Target = await target((s) => s.type === "page" && s.targetId !== yp1Target.targetId
+      && s.url === yp1Target.url, "the second youtube page (for the same tab)");
+    const yp2 = yp2Target.sessionId;
+    await wired(yp2, "run", "youtube-superseded (run 2)");
+    const ytEnd = (sessionId, what) => waitFor(() => evalIn(sessionId, `(() => { const p = document.getElementById("status");
+      return !p.hidden && (p.textContent.startsWith("Saved ") || p.className === "warn") && { t: p.textContent, cls: p.className }; })()`),
+    what, 30000).catch(soft((e) => ({ t: e.message, cls: "" })));
+    const end1 = await ytEnd(yp1, "the first youtube page's superseded end line");
+    check(end1.t.startsWith("A newer save took over the YouTube tab") && end1.cls === "warn",
+      `youtube-superseded: run 1 reports it was superseded and saved nothing (it said: ${end1.t} [${end1.cls}])`);
+    const midPanel = await evalIn(video.sessionId, `(() => {
+      const panel = document.getElementById("leket-youtube-panel");
+      const log = panel && panel.querySelector('[role="status"]');
+      return panel && log ? { lines: [...log.children].map((c) => c.textContent), opacity: panel.style.opacity, transition: panel.style.transition } : null; })()`);
+    check(!!midPanel && JSON.stringify(midPanel.lines) === JSON.stringify(["Opening the transcript…"])
+      && midPanel.opacity === "" && midPanel.transition === "",
+      `youtube-superseded: superseded run 1 left run 2's overlay clean and unfading (${JSON.stringify(midPanel)})`);
+    const base = baseName("Smoke test video", "SmokeVid005");
+    const run1Downloads = await extEval(`chrome.downloads.search({ filenameRegex: ${JSON.stringify(base)} }).then((d) => d.length)`);
+    check(run1Downloads === 0 && landed().filter((f) => f.startsWith(base)).length === 0,
+      `youtube-superseded: run 1 started no downloads and landed no files (${run1Downloads} in Chrome's list)`);
+    // now restore the transcript section so run 2 finishes cleanly and saves both files
+    const overlay2 = overlayDone(video.sessionId);
+    await evalIn(video.sessionId, "window.__restoreTranscript()");
+    const end2 = await ytEnd(yp2, "the second youtube page's end line");
+    check(end2.t.startsWith("Saved ") && end2.cls === "ok",
+      `youtube-superseded: run 2 finishes and saves both files (it said: ${end2.t} [${end2.cls}])`);
+    const lines2 = await overlay2;
+    check(!!lines2 && lines2[0] === "Transcript: 3 lines." && lines2.every((l) => !l.includes("Stopped") && !l.includes("not read")),
+      `youtube-superseded: run 2's overlay ends cleanly with no leaked run-1 lines (${JSON.stringify(lines2)})`);
+    const run2Downloads = await extEval(`chrome.downloads.search({ filenameRegex: ${JSON.stringify(base)} }).then((d) => d.length)`);
+    const mine = landed().filter((f) => f.startsWith(base));
+    check(run2Downloads === 2 && JSON.stringify(mine) === JSON.stringify([`${base}.json`, `${base}.md`]),
+      `youtube-superseded: run 2 landed ${base}.json and .md cleanly (${run2Downloads} downloads; found: ${mine.join(", ")})`);
+    if (existsSync(join(downloads, `${base}.json`))) {
+      const saved = JSON.parse(readFileSync(join(downloads, `${base}.json`), "utf8"));
+      check(saved.transcript.length === 3 && saved.comments.length === 5,
+        `youtube-superseded: run 2's json holds 3 transcript rows and 5 comments (${saved.transcript.length} / ${saved.comments.length})`);
+    }
   });
 
   // ---- replika: popup -> the module's page -> the localStorage probe on the matched tab,

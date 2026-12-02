@@ -4,7 +4,7 @@ title: 'YouTube module: PR #179 review lows'
 status: To Do
 assignee: []
 created_date: '2026-11-26T03:43:00Z'
-updated_date: '2026-11-30T21:28:00Z'
+updated_date: '2026-12-02T01:37:00Z'
 labels: []
 dependencies: []
 priority: low
@@ -35,4 +35,6 @@ Gemini review (gemini-4-argon-high, cross-family) of 480f177: PASS, 2 nits, both
 #192 merged (0.6.7; claude-review PASS, 3 lows). (1) the post-wait stopped() call could label a wait that ended on its own as 'not read (stopped)': fixed in 0.6.8 (stopped() first in both wait conditions, post-hoc call removed, no transcript click after a stop). (2) a saved-file test of the time-stop transcript note: ruled out on merit, the path is unreachable as shipped (page.js:71 passes no opts, so maxMs is the fixed 15 min while the transcript waits end ~30 s in); revisit only if page.js ever passes a budget. (3) sticky path code-read only, as recorded above.
 
 2026-11-30 (Lila's queue review): rides the next YouTube change.
+
+2026-12-01 (branch worktree-agent-task37-smoke): added youtube-superseded smoke scenario (YOUTUBE_WATCH_SUPERSEDED / SmokeVid005) closing the second half of live-check item (d): run 1 waits with the transcript section detached, a second toolbar launch supersedes it mid-wait (verifying run 1 reports superseded and writes neither overlay lines nor files), then restoring the section lets run 2 complete and save cleanly (1.7s). Red-first verified by disabling the !owned() superseded check in driver.js (failed on both run-1 superseded status and run-1 zero-files checks). Only live-run gated checks remain open on TASK-37: item 4 (serial reply clicks wall time on ~1500-thread video) and live checks (a)-(c) on a real large video.
 <!-- SECTION:NOTES:END -->
