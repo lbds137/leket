@@ -315,6 +315,9 @@ test("redact: a listed name becomes [old name] in any case, a two-word name matc
   assert.equal(redact("Quimby_Fenn", h, digest), "[old name]");
   assert.equal(redact("/home/quimby_fenn/.claude/zorblat_project/s.jsonl", h, digest), "/home/[old name]/.claude/[old name]_project/s.jsonl");
   assert.equal(redact("__zorblat__ and Quimby__Fenn", h, digest), "__[old name]__ and Quimby__Fenn");
+  // existing redact entries hashed with underscores (e.g. handles like a_b_c) still match
+  assert.equal(redact("from jdoe_99 and a_b_c!", hashesOf("jdoe_99", "a_b_c"), digest), "from [old name] and [old name]!");
+  assert.equal(redact("jdoe_99 Smith and a_b_c", hashesOf("jdoe_99 smith", "a_b_c", "b"), digest), "[old name] and [old name]");
   const decomposed = `${String.fromCharCode(0x45, 0x301)}le${String.fromCharCode(0x301)}onore`;
   assert.equal(redact(`hi ${decomposed}!`, h, digest), "hi [old name]!");
   assert.equal(redact(`Quimby_${decomposed}`, hashesOf("Quimby Éléonore"), digest), "[old name]");
@@ -580,12 +583,13 @@ test("redact: underscore-delimited paths and filename-derived ids are redacted a
 
   // clashing titles with same-timestamp filename-derived ids that both redact to "[old name]":
   // tie-breaking uses raw ids so input order doesn't change which session gets the plain name,
-  // while the disambiguation suffix uses the redacted id
+  // and colliding files use a plain counter instead of slicing "[old name]" mid-token
   const sameA = noSid("quimby_fenn", "/home/quimby_fenn/quimby_fenn.jsonl", [prompt(0, "Same title"), reply(1, text("From A."))]);
   const sameB = noSid("zorblat", "/home/quimby_fenn/zorblat.jsonl", [prompt(0, "Same title"), reply(1, text("From B."))]);
   const fwd = plan([sameA, sameB], { redaction });
   const rev = plan([sameB, sameA], { redaction });
-  assert.deepEqual(fwd.files.map((f) => f.name), rev.files.map((f) => f.name));
+  assert.deepEqual(fwd.files.map((f) => f.name), ["2024-03-05 Same title.md", "2024-03-05 Same title (2).md"]);
+  assert.deepEqual(rev.files.map((f) => f.name), fwd.files.map((f) => f.name));
   assert.match(fwd.files[0].text, /From A\./);
   assert.match(rev.files[0].text, /From A\./);
   assert.match(fwd.files[1].text, /From B\./);

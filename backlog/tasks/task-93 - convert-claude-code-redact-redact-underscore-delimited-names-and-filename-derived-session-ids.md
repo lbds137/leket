@@ -6,7 +6,7 @@ title: >-
 status: Done
 assignee: []
 created_date: '2026-12-02T02:41:00Z'
-updated_date: '2026-12-02T12:16:00Z'
+updated_date: '2026-12-02T12:25:00Z'
 labels: []
 dependencies: []
 priority: medium
@@ -30,4 +30,6 @@ From Gemini cross-family review of PR #226 (privacy/data), verified on efee353. 
 
 <!-- SECTION:NOTES:BEGIN -->
 Shipped in 0.20.35: removed '_' from WORD and added '_' to GAP in src/convert/claude-code.js so underscore-delimited single- and two-word names redact across paths and text; added redactId() for filename-derived ids (when sessionId is absent) in plan() and planSegments() while keeping raw-id matching in --segments and raw-id tie-breaking in plan() (with a seen Set in planSegments so colliding redacted ids stay distinct). Also folded #226 carried low documenting --segments/--redact/--index-header in README.md. Cross-family review: openai/gpt-6.2-sol via Council.
+
+Review round 2 (GitHub claude[bot]): restored backwards-compatible matching for legacy underscore-hashed redact entries via FULL_WORD scan, switched redacted-id collision suffixes from truncated '[old nam' to plain '(2)'/'(3)', documented explicit sessionId preservation in --redact help, and rewrapped edited comments.
 <!-- SECTION:NOTES:END -->
