@@ -227,7 +227,7 @@ export async function renameAll(list, { fetch: doFetch = fetch, timeoutMs = 60_0
         };
       }
     } catch (err) {
-      const isUncertain = Boolean(err.uncertain || err.accepted || err.unanswered);
+      const isUncertain = Boolean(err.uncertain);
       if (i === 0) {
         if (err.notSent) {
           failed.push(`${id}: not sent (${err.message})`);

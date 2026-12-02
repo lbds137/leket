@@ -141,6 +141,14 @@ const writes = { title: "an old title", gone: false, listDoomed: false, failList
 // markup, which the list must show as text
 const PAIR = [["cse_smokepairone", "a pair · one"], ["cse_smokepairtwo", "a pair · <b>two</b>"]];
 const pair = { listed: false, gone: new Set() };
+// TASK-96's Archive section: one finished cloud-test run (the preset's title form; the
+// middle dot is built from its codepoint so no literal non-ASCII rides in this file),
+// listed only from the point the scenario turns it on; its archive flips it into the
+// archived listing, status "archived"
+const DOT = String.fromCharCode(183);
+const ARCHIVE_SESSION = "cse_smokearchive";
+const ARCHIVE_TITLE = `leket ${DOT} cloud test`;
+const arch = { listed: false, done: false };
 const sessionUrl = (id) => `${SESSIONS_API}/${id.replace(/^cse_/, "session_")}`;
 const originOf = (request) => Object.entries(request.headers || {}).find(([k]) => k.toLowerCase() === "origin")?.[1] ?? null;
 const jsonOut = (status, body) => ({ type: "application/json", status, body: JSON.stringify(body) });
@@ -438,6 +446,7 @@ const WEB = new Map([
       { id: RENAME_SESSION, title: writes.title, last_event_at: "2021-01-04T00:00:00Z" },
       ...(writes.gone ? [] : [{ id: DOOMED_SESSION, title: "a doomed session", last_event_at: "2021-01-05T00:00:00Z" }]),
       ...(pair.listed ? PAIR.filter(([id]) => !pair.gone.has(id)).map(([id, title], i) => ({ id, title, last_event_at: `2021-01-0${6 + i}T00:00:00Z` })) : []),
+      ...(arch.listed && !arch.done ? [{ id: ARCHIVE_SESSION, title: ARCHIVE_TITLE, last_event_at: "2021-01-08T00:00:00Z", status: "active", status_bucket: "completed", worker_status: "idle" }] : []),
     ] : []) })],
   ...PAIR.map(([id, title]) => [sessionUrl(id), (request) => (request.method === "DELETE"
     ? write(request, () => { pair.gone.add(id); })
@@ -448,7 +457,11 @@ const WEB = new Map([
   [sessionUrl(DOOMED_SESSION), (request) => (request.method === "DELETE"
     ? write(request, () => { writes.gone = true; })
     : jsonOut(writes.gone ? 404 : 200, writes.gone ? {} : { response_shape: { title: "a doomed session" } }))],
-  [`${SESSIONS_API}?statuses=archived&limit=50`, { type: "application/json", body: listing([]) }],
+  [`${sessionUrl(ARCHIVE_SESSION)}/archive`, (request) => (request.method === "POST"
+    ? write(request, () => { arch.done = true; })
+    : jsonOut(405, {}))],
+  [`${SESSIONS_API}?statuses=archived&limit=50`, () => ({ type: "application/json",
+    body: listing(arch.done ? [{ id: ARCHIVE_SESSION, title: ARCHIVE_TITLE, last_event_at: "2021-01-08T00:00:00Z", status: "archived", status_bucket: "completed" }] : []) })],
   [`${SESSIONS_API}/${NEW_SESSION}/events?limit=500`, { type: "application/json", body: listing([
     { event_type: "user", created_at: "2021-01-03T00:00:00Z", sequence_num: 1, payload: { text: "an event" } },
   ]) }],
@@ -1184,6 +1197,8 @@ async function scenarios(cdp, downloads) {
     check(/\?tab=\d+#rename$/.test(page.url), `sessions-writes: the page opens with the claude.ai tab's id (${page.url})`);
     const sp = page.sessionId;
     await wired(sp, "rename-run", "sessions-writes");
+    await wired(sp, "archive-preset", "sessions-writes");
+    await wired(sp, "archive-run", "sessions-writes");
     const line = (id) => `(() => { const p = document.getElementById(${JSON.stringify(id)}); const t = p.hidden ? "" : p.textContent;
       return (t.startsWith("Done:") || (p.className === "warn" && t !== "")) && { t, cls: p.className }; })()`;
     await evalIn(sp, `document.getElementById("renames").value = ${JSON.stringify(JSON.stringify([[RENAME_SESSION, "a new title"]]))};
@@ -1330,6 +1345,50 @@ async function scenarios(cdp, downloads) {
     check(cleared === "0|Delete took this dry run, so its list is cleared: click Dry run to list what matches now.|true",
       `sessions-writes: the delete clears the dry run's list (${cleared})`);
 
+    // TASK-96: the Archive section. The preset fills the boxes for finished cloud runs —
+    // the fixture session carries the "· cloud test" title (status_bucket completed,
+    // worker_status idle) — lists it, and the typed count archives it from the claude.ai
+    // tab; a re-run then skips it as already archived
+    arch.listed = true;
+    const clearArchive = `(() => { const p = document.getElementById("archive-status"); p.textContent = ""; p.className = ""; return true; })()`;
+    const archiveNoteText = `(() => { const p = document.getElementById("archive-list-note"); return p.hidden ? "" : p.textContent; })()`;
+    await evalIn(sp, clearArchive);
+    await evalIn(sp, `document.getElementById("archive-preset").click(), true`);
+    const presetNote = await waitFor(() => evalIn(sp, `(() => { const t = ${archiveNoteText}; return t.includes("match") && t; })()
+      || (document.getElementById("archive-status").className === "warn" && document.getElementById("archive-status").textContent)`),
+    "the preset's dry run to list", 15000).catch(soft((e) => e.message));
+    const presetExpected = `4 sessions listed; 1 match whose title matches /${DOT} cloud test|^[A-Za-z0-9._-]+-[0-9a-f]{10}-\\d{8}T\\d{6}Z$/ and finished runs only (status_bucket completed) and running ones left (worker_status isn't running), and Archive archives it, whether the search shows it or not. 1 shown.`;
+    check(presetNote === presetExpected, `sessions-writes: the preset fills the boxes and lists the finished cloud run (${presetNote})`);
+    check(await evalIn(sp, `document.getElementById("archive-regex").value.includes("cloud test") && document.getElementById("archive-completed").checked
+      && document.getElementById("archive-not-running").checked && document.getElementById("archive-prefix").value === "" && document.getElementById("archive-confirm").value === ""`),
+      "sessions-writes: the preset fills the regex box and both checkboxes, leaving prefix and confirm empty");
+    // the wrong count refuses and sends nothing; the dry run stays armed
+    const sentBeforeArchive = writes.origins.length;
+    await evalIn(sp, `document.getElementById("archive-confirm").value = "2"; document.getElementById("archive-run").click(), true`);
+    const wrongCount = await waitFor(() => evalIn(sp, line("archive-status")), "the archive count's refusal", 15000).catch(soft((e) => ({ t: e.message })));
+    check(wrongCount.t.startsWith('The confirm count reads "2" but 1 session match now') && writes.origins.length === sentBeforeArchive,
+      `sessions-writes: the wrong confirm count archives nothing (it said: ${wrongCount.t})`);
+    await evalIn(sp, clearArchive);
+    await evalIn(sp, `document.getElementById("archive-confirm").value = "1"; document.getElementById("archive-run").click(), true`);
+    const archivedLine = await waitFor(() => evalIn(sp, line("archive-status")), "the archive's end line", 15000).catch(soft((e) => ({ t: e.message })));
+    check(archivedLine.t === "Done: 1 archived (the first proven in a fresh listing; the rest on the server's OK)." && arch.done
+      && writes.origins.slice(sentBeforeArchive).includes("POST https://claude.ai"),
+      `sessions-writes: the archive POSTs from the claude.ai tab and proves the first in the list (it said: ${archivedLine.t})`);
+    // the re-run finds nothing left to send: the session is still listed (status
+    // archived) but skipped, which is also how the list shows the archive took
+    await evalIn(sp, clearArchive);
+    await evalIn(sp, `document.getElementById("archive-preset").click(), true`);
+    const skippedNote = await waitFor(() => evalIn(sp, `(() => { const t = ${archiveNoteText}; return t.includes("already archived") && t; })()`), "the re-run's skip note", 15000).catch(soft((e) => e.message));
+    check(/^4 sessions listed; 0 match whose title matches/.test(skippedNote) && /: nothing to archive\. 1 already archived: skipped\.$/.test(skippedNote),
+      `sessions-writes: the re-run skips the archived run and says so (${skippedNote})`);
+    // an empty selector refuses before listing
+    await evalIn(sp, clearArchive);
+    await evalIn(sp, `document.getElementById("archive-regex").value = ""; document.getElementById("archive-completed").checked = false; document.getElementById("archive-not-running").checked = false;
+      document.getElementById("archive-dry-run").click(), true`);
+    const emptySelector = await waitFor(() => evalIn(sp, line("archive-status")), "the empty selector's refusal", 15000).catch(soft((e) => ({ t: e.message })));
+    check(emptySelector.t.startsWith("Type a prefix or a regex first"),
+      `sessions-writes: an empty selector refuses before listing (it said: ${emptySelector.t})`);
+
     // the bare page (no tab id): rename refuses before sending anything
     const before = writes.origins.length;
     const titleBeforeBare = writes.title;
@@ -1339,22 +1398,28 @@ async function scenarios(cdp, downloads) {
     await evalIn(bare, `document.getElementById("renames").value = ${JSON.stringify(JSON.stringify([[RENAME_SESSION, "another title"]]))};
       document.getElementById("rename-run").click(), true`);
     const refused = await waitFor(() => evalIn(bare, line("rename-status")), "the bare page's refusal", 15000).catch(soft((e) => ({ t: e.message })));
-    check(refused.t.startsWith("Renames and deletes go out from a claude.ai tab") && writes.origins.length === before && writes.title === titleBeforeBare,
+    check(refused.t.startsWith("Renames, archives and deletes go out from a claude.ai tab") && writes.origins.length === before && writes.title === titleBeforeBare,
       `sessions-writes: the bare page refuses the rename and sends nothing (it said: ${refused.t})`);
     // and its Load sessions refuses too, before listing: no list to edit that can't send
     await evalIn(bare, `(() => { const p = document.getElementById("rename-status"); p.textContent = ""; p.className = "";
       document.getElementById("rename-load").click(); return true; })()`);
     const loadRefused = await waitFor(() => evalIn(bare, line("rename-status")), "the bare page's Load refusal", 15000).catch(soft((e) => ({ t: e.message })));
-    check(loadRefused.t.startsWith("Renames and deletes go out from a claude.ai tab")
+    check(loadRefused.t.startsWith("Renames, archives and deletes go out from a claude.ai tab")
       && await evalIn(bare, `document.getElementById("rename-list-note").hidden && document.getElementById("rename-rows").children.length === 0`),
     `sessions-writes: the bare page refuses Load sessions and lists nothing (it said: ${loadRefused.t})`);
     // and its Delete dry run refuses before listing: no list of sessions it can't delete
     await evalIn(bare, `document.getElementById("prefix").value = "a"; document.getElementById("dry-run").click(), true`);
     const dryRefused = await waitFor(() => evalIn(bare, line("delete-status")), "the bare page's dry run refusal", 15000).catch(soft((e) => ({ t: e.message })));
-    check(dryRefused.t.startsWith("Renames and deletes go out from a claude.ai tab")
+    check(dryRefused.t.startsWith("Renames, archives and deletes go out from a claude.ai tab")
       && await evalIn(bare, `document.getElementById("delete-list-note").hidden && document.getElementById("delete-rows").children.length === 0`),
     `sessions-writes: the bare page refuses the dry run and lists nothing (it said: ${dryRefused.t})`);
-  }, async () => { writes.listDoomed = false; writes.failList = false; pair.listed = false; });
+    // and its Archive dry run refuses before listing too
+    await evalIn(bare, `document.getElementById("archive-prefix").value = "x"; document.getElementById("archive-dry-run").click(), true`);
+    const bareArchRefused = await waitFor(() => evalIn(bare, line("archive-status")), "the bare page's archive dry-run refusal", 15000).catch(soft((e) => ({ t: e.message })));
+    check(bareArchRefused.t.startsWith("Renames, archives and deletes go out from a claude.ai tab")
+      && await evalIn(bare, `document.getElementById("archive-list-note").hidden && document.getElementById("archive-rows").children.length === 0`),
+    `sessions-writes: the bare page refuses the archive dry run and lists nothing (it said: ${bareArchRefused.t})`);
+  }, async () => { writes.listDoomed = false; writes.failList = false; pair.listed = false; arch.listed = false; arch.done = false; });
 
   // ---- claude chat: popup -> the module's page, which parses a pasted whole file, then
   // runs a real list: org probe on the tab, list, download, two failed chats, the file ----

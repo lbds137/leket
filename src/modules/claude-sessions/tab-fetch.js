@@ -1,13 +1,13 @@
 // Session writes go out from the claude.ai tab, not from the sessions page (TASK-71):
 // claude.ai answers a rename PUT sent from Leket's chrome-extension:// page with 401
 // "Credential is invalid", while the same PUT sent inside a claude.ai tab answers 200;
-// reads pass from either. So the rename and delete runs get
+// reads pass from either. So the rename, archive and delete runs get
 // a fetch that runs in the tab's own page world through chrome.scripting, exactly where
 // the original console scripts ran. The origin is the tab's own: nothing is forged.
 export const CLAUDE_ORIGIN = "https://claude.ai";
 
 // The tab id the popup put in the page's query (?tab=<id>), or null when the page was
-// opened bare (the tests, a typed address). Export needs no tab; rename and delete do.
+// opened bare (the tests, a typed address). Export needs no tab; rename, archive and delete do.
 export function tabIdFrom(search) {
   const raw = new URLSearchParams(search).get("tab");
   if (raw === null || !/^\d+$/.test(raw)) return null;
@@ -29,7 +29,7 @@ export function tabIdFrom(search) {
 // the body error). Two guards against a write landing twice or late: an injection that
 // starts after `startBy` (epoch ms; the page gave up waiting, or soon will) sends
 // nothing, so a write can't go out after the run reported it unanswered; and a write
-// refuses redirects, since fetch would re-send a PUT or DELETE to a 307/308 target.
+// refuses redirects, since fetch would re-send a PUT, POST or DELETE to a 307/308 target.
 export async function pageFetch(url, init, timeoutMs, origin, startBy) {
   if (location.origin !== origin) return { refused: `the tab is on ${location.origin}, not ${origin}`, originRefused: true };
   if (Date.now() > startBy) return { refused: "the tab was too busy to start the request in time" };
@@ -48,13 +48,13 @@ export async function pageFetch(url, init, timeoutMs, origin, startBy) {
   }
 }
 
-// Check the ?tab=<id> query against Chrome's tab list before starting a rename or delete
-// run: a bare page, a closed tab, or a tab that has left claude.ai refuses here, before
-// anything is sent, with what to do. Returns a tabFetch bound to that tab.
+// Check the ?tab=<id> query against Chrome's tab list before starting a rename, archive
+// or delete run: a bare page, a closed tab, or a tab that has left claude.ai refuses
+// here, before anything is sent, with what to do. Returns a tabFetch bound to that tab.
 export async function resolveWriterTab(search, { tabs = globalThis.chrome?.tabs, scripting = globalThis.chrome?.scripting } = {}) {
   const tabId = tabIdFrom(search);
   const again = "open claude.ai/code in a tab, click Leket's toolbar button there, and start again from the page it opens";
-  if (tabId === null) throw new Error(`Renames and deletes go out from a claude.ai tab (claude.ai refuses them from this page), and this page wasn't opened from one: ${again}.`);
+  if (tabId === null) throw new Error(`Renames, archives and deletes go out from a claude.ai tab (claude.ai refuses them from this page), and this page wasn't opened from one: ${again}.`);
   let tab;
   try {
     tab = await tabs.get(tabId);
@@ -67,7 +67,7 @@ export async function resolveWriterTab(search, { tabs = globalThis.chrome?.tabs,
   return tabFetch(tabId, { scripting });
 }
 
-// A fetch stand-in for renameAll / deleteAll that sends through the tab. The caller's
+// A fetch stand-in for renameAll / archiveAll / deleteAll that sends through the tab. The caller's
 // AbortSignal can't cross executeScript, so the timeout is rebuilt inside the tab. The
 // injection must START within graceMs, and the outer timer (timeoutMs + graceMs) covers
 // a tab that never answers at all, a frozen or discarded one: by the time it fires, a

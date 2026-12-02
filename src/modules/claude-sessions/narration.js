@@ -170,3 +170,24 @@ export function deleteDoneLine({ deleted, failed, uncertain = 0, verifiedAfterEr
     cls: failed.length ? "warn" : "ok",
   };
 }
+
+// The archive run's Done line (TASK-96), Delete's done line pointed at the archive:
+// the first archive was proven in a fresh listing; the rest went on the server's OK.
+// verifiedAfterError counts the ones that read back as archived after an ambiguous
+// error (a stopped run reports itself; this line is only for unstopped runs). An
+// uncertain archive is counted apart from confirmed failures, as in the delete line.
+export function archiveDoneLine({ archived, failed, uncertain = 0, verifiedAfterError = 0 }) {
+  const refused = failed.length - uncertain;
+  const restNote = verifiedAfterError
+    ? (1 + verifiedAfterError >= archived
+      ? `${verifiedAfterError} read back as archived after an error`
+      : `${verifiedAfterError} read back as archived after an error, the rest on the server's OK`)
+    : "the rest on the server's OK";
+  return {
+    text: `Done: ${archived} archived (the first proven in a fresh listing; ${restNote})`
+      + (refused ? `, ${refused} failed` : "")
+      + (uncertain ? `, ${uncertain} may have been archived (no answer, or unverified error — check the session list)` : "")
+      + ".",
+    cls: failed.length ? "warn" : "ok",
+  };
+}

@@ -286,13 +286,13 @@ test("every registry command has an implementation in the popup", () => {
   }
 });
 
-test("all three claude-sessions commands open the module's own page with the claude.ai tab id, and say so", async () => {
+test("all four claude-sessions commands open the module's own page with the claude.ai tab id, and say so", async () => {
   // the command is a plain tab open — pinned here against an injected tabs stand-in, no
   // real chrome. The open carries the matched tab's id as a query BEFORE the hash
-  // (rename and delete send through that tab, TASK-71; the hash must stay last, or the
-  // page's section lookup reads "?tab=…" as part of it). Each command lands on its own
-  // section: #export, then #rename, then #delete, in the commands' order. A tabless
-  // call opens the page bare.
+  // (archive, rename and delete send through that tab, TASK-71; the hash must stay
+  // last, or the page's section lookup reads "?tab=…" as part of it). Each command
+  // lands on its own section: #export, then #rename, then #archive, then #delete, in
+  // the commands' order. A tabless call opens the page bare.
   const created = [];
   globalThis.chrome = {
     runtime: { getURL: (p) => `chrome-extension://test-extension-id/${p}` },
@@ -301,7 +301,7 @@ test("all three claude-sessions commands open the module's own page with the cla
   try {
     const m = match("https://claude.ai/code");
     assert.ok(m && m.id === "claude-sessions");
-    assert.deepEqual(m.commands.map((c) => c.id), ["export", "rename", "delete"]);
+    assert.deepEqual(m.commands.map((c) => c.id), ["export", "rename", "archive", "delete"]);
     for (const c of m.commands) {
       const said = await COMMANDS["claude-sessions"][c.id]({ id: 7 }, { tabs });
       assert.equal(said, "Opened the sessions page.");
@@ -310,6 +310,7 @@ test("all three claude-sessions commands open the module's own page with the cla
     assert.deepEqual(created, [
       { url: "chrome-extension://test-extension-id/src/modules/claude-sessions/page.html?tab=7#export" },
       { url: "chrome-extension://test-extension-id/src/modules/claude-sessions/page.html?tab=7#rename" },
+      { url: "chrome-extension://test-extension-id/src/modules/claude-sessions/page.html?tab=7#archive" },
       { url: "chrome-extension://test-extension-id/src/modules/claude-sessions/page.html?tab=7#delete" },
       { url: "chrome-extension://test-extension-id/src/modules/claude-sessions/page.html#rename" },
     ]);

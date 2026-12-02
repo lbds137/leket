@@ -14,11 +14,11 @@ h1,h2{font-size:20px;margin:0 0 8px}
 textarea{width:100%;box-sizing:border-box;font:13px ui-monospace,monospace;margin:8px 0}
 input{font:inherit;margin:4px 0}
 button{font:inherit;margin:4px 12px 4px 0}
-#rename-status,#delete-status,#export-status,#export-resume{font-size:15px}
+#rename-status,#delete-status,#archive-status,#export-status,#export-resume{font-size:15px}
 progress{width:100%;margin:8px 0}
 ul{padding-left:20px}
-#rename-rows,#delete-rows{list-style:none;padding:0;max-height:420px;overflow:auto}
-#rename-rows li,#delete-rows li{margin:6px 0}
+#rename-rows,#delete-rows,#archive-rows{list-style:none;padding:0;max-height:420px;overflow:auto}
+#rename-rows li,#delete-rows li,#archive-rows li{margin:6px 0}
 #rename-rows input{width:100%}
 .mark{color:var(--muted);font-size:13px}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
@@ -59,6 +59,27 @@ ul{padding-left:20px}
 <p id="rename-status" hidden></p>
 <progress id="rename-bar" hidden></progress>
 <ul id="rename-failures"></ul>
+</section>
+
+<section id="archive">
+<h2>Archive sessions</h2>
+<p class="advice">Archive hides a session from the active list without deleting it: it still lists (status archived), so it can be found and brought back. The dry run lists the matches; Archive archives every one of them, shown by the search or not. Sessions already archived are skipped, never sent again.</p>
+<p><button id="archive-preset" type="button">Preset: finished cloud runs</button></p>
+<p class="advice">The preset fills the boxes for finished cloud-test runs — titles carrying "&#183; cloud test", or the old label-sha10-date form — finished only (status_bucket completed), running ones left alone (worker_status isn't running) — and lists them.</p>
+<p><label>Title prefix <input id="archive-prefix" size="40" placeholder="titles starting with this"></label></p>
+<p><label>Title regex <input id="archive-regex" size="40" placeholder="titles matching this; prefix and regex must both match when both are set"></label></p>
+<p><label><input type="checkbox" id="archive-completed"> finished runs only (status_bucket is completed)</label> <label><input type="checkbox" id="archive-not-running"> leave running ones (worker_status isn't running)</label></p>
+<p><button id="archive-dry-run">Dry run</button></p>
+<p class="advice">The dry run lists every session and shows the ones matching the boxes: Archive archives every one of them. The search below only narrows what's shown, never what's archived.</p>
+<p><label>Search the matches <input id="archive-search" type="search" size="30" disabled></label></p>
+<p id="archive-list-note" class="advice" hidden></p>
+<p id="archive-list-live" class="sr-only" aria-live="polite"></p>
+<ul id="archive-rows"></ul>
+<p><label>Confirm count <input id="archive-confirm" size="6" inputmode="numeric"></label> <button id="archive-run">Archive</button></p>
+<p class="advice">To archive, type the count the dry run printed — a count that no longer matches archives nothing, and the sessions are listed again at archive time. The first archive is proven in a fresh listing (status archived) before the rest run.</p>
+<p id="archive-status" hidden></p>
+<progress id="archive-bar" hidden></progress>
+<ul id="archive-failures"></ul>
 </section>
 
 <section id="delete">
