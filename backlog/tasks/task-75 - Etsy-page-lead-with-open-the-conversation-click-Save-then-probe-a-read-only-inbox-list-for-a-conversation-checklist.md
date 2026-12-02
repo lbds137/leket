@@ -3,11 +3,11 @@ id: TASK-75
 title: >-
   Etsy page: lead with 'open the conversation, click Save'; then probe a
   read-only inbox list for a conversation checklist
-status: In Progress
+status: Done
 assignee:
   - leket
 created_date: '2026-11-30T19:03:00Z'
-updated_date: '2026-12-02T23:02:29Z'
+updated_date: '2026-12-02T23:39:09Z'
 labels: []
 dependencies: []
 priority: medium
@@ -36,4 +36,6 @@ Step 1 implemented (0.20.28): Etsy page and README lead with the open-tab path, 
 12-02 fleet check: Step 1 shipped in a60715c (0.20.28) — page and README lead with the open-tab path, paste box under More options. Step 2 (inbox conversation checklist) stays open, blocked on Lila's logged-in Etsy tab: run this count-only console line on etsy.com/messages (inbox) — (async()=>{const r=await fetch('/messages/?page=2',{credentials:'same-origin'});const t=await r.text();const ids=new Set([...t.matchAll(/\/messages\/(\d+)/g)].map(m=>m[1]));const apis=[...new Set(performance.getEntriesByType('resource').map(e=>new URL(e.name).pathname).filter(p=>p.includes('conversation')||p.includes('message')))];console.log({status:r.status,len:t.length,page2Links:ids.size,apis});})() — page2Links>0 with matching ids says server-rendered HTML (checklist feasible); conversation-bearing paths in apis say client-fetched JSON. Promote back to In Progress only when that answer lands.
 
 12-02 ~22:55Z, answer to the fleet-check probe above (run by Deck in Lila's signed-in Chrome, count-only, per Deck's relay; that probe line carries two review-flagged flaws, #309: its apis list always contains the probe's own /messages/ request, so 'conversation-bearing paths' reads true every run, and 'with matching ids' names ids the line never printed — it logs only a count; page2Links stays the deciding signal): fetch('/messages/?page=2') returned 200 with ZERO /messages/<id> links in the raw HTML, page 1 included — rows are client-rendered, and each page embeds its state as JSON. 12-02 ~23:00Z field probe (Deck, page 1, count-only, values redacted, ids counted not printed): the blob is initial_data with a conversations[] array per page; conversation ids are numeric and UNQUOTED (a string-only regex reports 0 of them); page 1 held 20 occurrences, 20 distinct; keys beside conversation_id include title, excerpt, last_reply_user, display_name, timestamp, timestamp_short, conversation_url, is_unread, message_count and order flags (window counts understate — the parser reads the JSON array, not windows). Claimed (assignee leket, In Progress): the checklist parses initial_data.conversations per ?page=N fetch, dedupes by id, stops at 0 new ids, and feeds the picked conversations to the existing save box.
+
+12-02 (per Deck's relay): the shape probe counted 17 conversation ids on page 2 against page 1's 20 — 20 + 17 = 37 matches the 11-30 count of 37, and the pager's 0-new-id stop pins the same arithmetic (review round 2 of #310, finding 3).
 <!-- SECTION:NOTES:END -->
