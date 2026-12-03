@@ -7,7 +7,7 @@ status: Done
 assignee:
   - leket
 created_date: '2026-11-30T19:03:00Z'
-updated_date: '2026-12-02T23:39:09Z'
+updated_date: '2026-12-03T00:05:26Z'
 labels: []
 dependencies: []
 priority: medium
@@ -38,4 +38,6 @@ Step 1 implemented (0.20.28): Etsy page and README lead with the open-tab path, 
 12-02 ~22:55Z, answer to the fleet-check probe above (run by Deck in Lila's signed-in Chrome, count-only, per Deck's relay; that probe line carries two review-flagged flaws, #309: its apis list always contains the probe's own /messages/ request, so 'conversation-bearing paths' reads true every run, and 'with matching ids' names ids the line never printed — it logs only a count; page2Links stays the deciding signal): fetch('/messages/?page=2') returned 200 with ZERO /messages/<id> links in the raw HTML, page 1 included — rows are client-rendered, and each page embeds its state as JSON. 12-02 ~23:00Z field probe (Deck, page 1, count-only, values redacted, ids counted not printed): the blob is initial_data with a conversations[] array per page; conversation ids are numeric and UNQUOTED (a string-only regex reports 0 of them); page 1 held 20 occurrences, 20 distinct; keys beside conversation_id include title, excerpt, last_reply_user, display_name, timestamp, timestamp_short, conversation_url, is_unread, message_count and order flags (window counts understate — the parser reads the JSON array, not windows). Claimed (assignee leket, In Progress): the checklist parses initial_data.conversations per ?page=N fetch, dedupes by id, stops at 0 new ids, and feeds the picked conversations to the existing save box.
 
 12-02 (per Deck's relay): the shape probe counted 17 conversation ids on page 2 against page 1's 20 — 20 + 17 = 37 matches the 11-30 count of 37, and the pager's 0-new-id stop pins the same arithmetic (review round 2 of #310, finding 3).
+
+Marker provenance (claude-review low 6, PR #311): the parser's only anchor, hasConversationsData, comes from Deck's 12-02 ~23:00Z field-probe container dump (initial_data -> {"hasConversationsData":true,"conversations":[...]}) — the nearbyKeys list alone never names it, so it is recorded here as the source of record.
 <!-- SECTION:NOTES:END -->
