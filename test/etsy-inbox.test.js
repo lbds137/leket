@@ -18,9 +18,10 @@ const DASH = String.fromCharCode(0x2014);
 const INBOX = "https://www.etsy.com/messages/";
 
 // one conversation as the listing pages embed them: the id numeric and unquoted, the
-// other fields present (names invented)
+// timestamp Etsy's preformatted display string (probed 12-03 — no epoch exists), names
+// invented
 const convo = (id, over = {}) => ({ conversation_id: id, title: "a widget", display_name: "Betsy Fakeperson",
-  timestamp: 1733107200000, is_unread: false, conversation_url: `https://www.etsy.com/messages/${id}`, ...over });
+  timestamp: "Nov 2, 2024", is_unread: false, conversation_url: `https://www.etsy.com/messages/${id}`, ...over });
 const DATA = (conversations) => ({ hasConversationsData: true, conversations });
 const docWith = (payload) => `<!doctype html><html><body><p>an inbox</p><script>${payload}</script></body></html>`;
 const dataDoc = (rows) => docWith(`window.initial_data = ${JSON.stringify(DATA(rows))};`);
@@ -165,6 +166,26 @@ test("extractor: a non-JSON brace candidate before a real embed is skipped and t
   assert.deepEqual(data.conversations.map((c) => c.conversation_id), [4]);
 });
 
+test("extractor: junk quote-led candidates earlier in the page never hide the real embed", () => {
+  // the cap tries at most the nearest 3 quote-led candidates per marker occurrence; junk
+  // objects that sit EARLIER in the text than the real object's opener are farther from
+  // the marker, so the real opener is tried first and wins
+  const junk = `{"renderHints": 1} {"tracking": 2} {"otherWidget": 3}`;
+  const html = `<!doctype html><html><body><script>${junk}; renderInbox();</script>`
+    + `<script>window.initial_data = ${JSON.stringify(DATA([convo(4)]))};</script></body></html>`;
+  const data = extractConversationsData(html);
+  assert.deepEqual(data.conversations.map((c) => c.conversation_id), [4]);
+});
+
+test("extractor: a conversations array over 2000 chars before its marker is outside the backward window — null, not a wrong inner object", () => {
+  // the walk looks back at most 2000 chars from the marker (the real payload's marker
+  // sits near its object's outer brace); here the rows stretch further than that, so
+  // the outer brace is never a candidate and no inner row object may be mistaken for it
+  const farRows = Array.from({ length: 12 }, (_, i) => convo(30 + i, { title: "t".repeat(200) }));
+  const swapped = { conversations: farRows, hasConversationsData: true };
+  assert.equal(extractConversationsData(docWith(`window.initial_data = ${JSON.stringify(swapped)};`)), null);
+});
+
 test("extractor: no marker at all returns null, never throws", () => {
   assert.equal(extractConversationsData(docWith("window.something_else = {};")), null);
   assert.equal(extractConversationsData("<!doctype html><html><body>sign in</body></html>"), null);
@@ -244,17 +265,17 @@ test("pager: rows whose id isn't digits are skipped — only ids the save flow c
   assert.equal(out.pages, 1);
 });
 
-test("pager: rows carry the mapped shape, numeric ids String()d, url defaulting to the conversation link", async () => {
+test("pager: rows carry the mapped shape, numeric ids String()d, no url (the picker needs none)", async () => {
   const named = convo(424242, { title: "a widget", display_name: "Betsy Fakeperson", is_unread: true });
-  const bare = { conversation_id: 424243 }; // no title, name, url, timestamp, is_unread
+  const bare = { conversation_id: 424243 }; // no title, name, timestamp, is_unread
   const fetch = pager([pageDoc([named, bare]), pageDoc([])]);
   const { rows } = await listInboxConversations({ fetch, sleep: async () => {} });
   assert.strictEqual(rows[0].id, "424242");
   assert.equal(typeof rows[0].id, "string", "a numeric id comes back as a string");
   assert.deepEqual(rows[0], { id: "424242", title: "a widget", displayName: "Betsy Fakeperson",
-    timestamp: 1733107200000, isUnread: true, url: "https://www.etsy.com/messages/424242" });
+    timestamp: "Nov 2, 2024", isUnread: true });
   assert.deepEqual(rows[1], { id: "424243", title: "", displayName: "", timestamp: undefined,
-    isUnread: false, url: "https://www.etsy.com/messages/424243" });
+    isUnread: false });
 });
 
 test("pager: a failed fetch throws the transport message", async () => {
@@ -350,30 +371,29 @@ test("pager: a walk the cap stops sleeps only between pages, never after the las
 
 // ---- rowText ----
 
-test("rowText: name, title and formatted date joined by em-dashes; injected formatDate", () => {
-  const row = { displayName: "Betsy Fakeperson", title: "a widget", timestamp: 1733107200000, isUnread: false };
-  assert.equal(rowText(row, { formatDate: (ms) => `T${ms}` }),
-    `Betsy Fakeperson ${DASH} a widget ${DASH} T1733107200000`);
+test("rowText: name, title and the timestamp string joined by em-dashes, all three verbatim", () => {
+  const row = { displayName: "Betsy Fakeperson", title: "a widget", timestamp: "Nov 2, 2024", isUnread: false };
+  assert.equal(rowText(row), `Betsy Fakeperson ${DASH} a widget ${DASH} Nov 2, 2024`);
 });
 
-test("rowText: the unread marker rides as text, after the date", () => {
-  const row = { displayName: "Betsy Fakeperson", title: "a widget", timestamp: 1733107200000, isUnread: true };
-  assert.equal(rowText(row, { formatDate: () => "Jan 2" }),
-    `Betsy Fakeperson ${DASH} a widget ${DASH} Jan 2 ${DASH} unread`);
-  assert.equal(rowText({ ...row, isUnread: false }, { formatDate: () => "Jan 2" }).endsWith(`${DASH} unread`), false);
+test("rowText: a relative timestamp like Today renders Today, never Invalid Date", () => {
+  // the listing's timestamp is Etsy's own preformatted display string (probed 12-03:
+  // "Nov 2, 2024"-style — no per-conversation epoch exists), so it rides verbatim like
+  // the name and title; pushing it through Date would print Invalid Date for "Today"
+  const row = { displayName: "Betsy Fakeperson", title: "a widget", timestamp: "Today", isUnread: false };
+  assert.equal(rowText(row), `Betsy Fakeperson ${DASH} a widget ${DASH} Today`);
+});
+
+test("rowText: the unread marker rides as text, after the timestamp", () => {
+  const row = { displayName: "Betsy Fakeperson", title: "a widget", timestamp: "Nov 2, 2024", isUnread: true };
+  assert.equal(rowText(row), `Betsy Fakeperson ${DASH} a widget ${DASH} Nov 2, 2024 ${DASH} unread`);
+  assert.equal(rowText({ ...row, isUnread: false }).endsWith(`${DASH} unread`), false);
 });
 
 test("rowText: missing fields fall back to (no name), (no subject), (no date)", () => {
-  assert.equal(rowText({}, { formatDate: () => "Jan 2" }), `(no name) ${DASH} (no subject) ${DASH} (no date)`);
-  assert.equal(rowText({ displayName: "", title: "", timestamp: null }, { formatDate: () => "Jan 2" }),
+  assert.equal(rowText({}), `(no name) ${DASH} (no subject) ${DASH} (no date)`);
+  assert.equal(rowText({ displayName: "", title: "", timestamp: "" }),
     `(no name) ${DASH} (no subject) ${DASH} (no date)`);
-  // timestamp 0 is a date (epoch), not a missing one
-  assert.equal(rowText({ displayName: "A", title: "B", timestamp: 0 }, { formatDate: (ms) => `T${ms}` }),
-    `A ${DASH} B ${DASH} T0`);
-});
-
-test("rowText: the default formatDate is the locale's numeric-year date", () => {
-  const row = { displayName: "Betsy Fakeperson", title: "a widget", timestamp: 1733107200000, isUnread: false };
-  assert.equal(rowText(row), `Betsy Fakeperson ${DASH} a widget ${DASH} ${
-    new Date(1733107200000).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })}`);
+  assert.equal(rowText({ displayName: "A", title: "B", timestamp: "3w" }),
+    `A ${DASH} B ${DASH} 3w`, "any non-empty timestamp string rides verbatim");
 });

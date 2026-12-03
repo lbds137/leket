@@ -190,7 +190,9 @@ const etsyPage = (offset, id = ETSY_ID) => `https://www.etsy.com/api/v3/ajax/mem
 // Every name and title is invented.
 const ETSY_PICK2 = "434344";
 const etsyInboxRow = (id, name, title, isUnread = false) => ({
-  conversation_id: id, title, display_name: name, timestamp: 1733107200000, is_unread: isUnread,
+  // timestamp as the real listing embeds it (probed 12-03): Etsy's preformatted display
+  // string, never an epoch
+  conversation_id: id, title, display_name: name, timestamp: "Nov 2, 2024", is_unread: isUnread,
   conversation_url: `https://www.etsy.com/messages/${id}`,
 });
 const etsyInboxPage1 = [

@@ -223,20 +223,24 @@ const parseSpan = (text) => {
 // goes back over { candidates within a bounded 2000-char window and takes the first span
 // that parses to an object with a conversations array — an inner candidate (a row object
 // between the outer brace and the marker) parses but holds no array, so the walk keeps
-// going back, then on to the next occurrence. The window holds because the probe showed
-// the marker first in the blob, near its object's opening brace; a marker placed after a
-// large rows array would fall outside it
+// going back, then on to the next occurrence; at most the nearest 3 quote-led candidates
+// are tried per occurrence (in the real blob the outer brace sits right before the
+// marker, so the first candidate wins — the cap only bounds a pathological page). The
+// window holds because the probe showed the marker first in the blob, near its object's
+// opening brace; a marker placed after a large rows array would fall outside it
 const extractConversationsData = (html) => {
   const text = html || "";
   let at = text.indexOf("hasConversationsData");
   while (at !== -1) {
     const from = Math.max(0, at - 2000);
+    let tried = 0;
     for (let open = at; open >= from; open--) {
       if (text[open] !== "{") continue;
       const end = braceSpan(text, open);
-      if (end === -1) continue;
+      if (end === -1) continue; // not JSON-shaped: refused by braceSpan, not a try
       const obj = parseSpan(text.slice(open, end));
       if (obj && Array.isArray(obj.conversations)) return obj;
+      if (++tried >= 3) break;
     }
     at = text.indexOf("hasConversationsData", at + 1);
   }
@@ -305,14 +309,16 @@ const listInboxConversations = async ({
         id,
         title: c.title || "",
         displayName: c.display_name || "",
+        // the probe (12-03): c.timestamp is Etsy's preformatted display string — carried
+        // verbatim, never parsed to a Date
         timestamp: c.timestamp,
         isUnread: !!c.is_unread,
-        url: c.conversation_url || `https://www.etsy.com/messages/${id}`,
       });
     }
     if (onProgress) onProgress(n, rows.length);
     // a page that adds nothing new is past the end — a full-length repeat or an empty
-    // answer — and never counts as a page
+    // answer — and never counts as a page. The past-end shape is probed (12-03): a page
+    // past the end answers 200 with an empty conversations array, not a 404
     if (!added) break;
     pages++;
     // the cap ends the walk without an error, but never silently — and without a final
@@ -327,13 +333,13 @@ const listInboxConversations = async ({
 };
 
 // the checklist label for one row: who, what, when — and "unread" as text, never a
-// colour alone. The date comes from the timestamp's ms through the injectable formatter
-const rowText = (row, {
-  formatDate = (ms) => new Date(ms).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }),
-} = {}) =>
-  `${row.displayName || "(no name)"} — ${row.title || "(no subject)"} — ${
-    row.timestamp == null ? "(no date)" : formatDate(row.timestamp)
-  }` + (row.isUnread ? " — unread" : "");
+// colour alone. The timestamp is Etsy's own preformatted display string (probed 12-03:
+// "Nov 2, 2024"-style; no per-conversation epoch exists in the listing), so it rides
+// verbatim like the name and title — no Date, no re-formatting, and a relative form
+// like "Today" stays "Today" instead of becoming Invalid Date
+const rowText = (row) =>
+  `${row.displayName || "(no name)"} — ${row.title || "(no subject)"} — ${row.timestamp || "(no date)"}`
+  + (row.isUnread ? " — unread" : "");
 
 // UTC date and time to the second (YYYY-MM-DD-HHMMSSZ), so same-day runs land beside
 // each other instead of overwriting; only a same-second rerun collides
