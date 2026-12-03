@@ -144,15 +144,19 @@ const serializePayload = (conversations, { extractedAt = new Date().toISOString(
 
 // the span of the balanced-brace object starting at html[start] === "{": the index just
 // past its closing brace, or -1 when the candidate isn't JSON-shaped, the document ends
-// first, or the scan runs past maxScan (a bounded forward cost). A JSON object's first
-// key opens with a quote in both embed regimes, so a candidate whose next non-space
-// character is neither `"` nor `\` is refused without a scan. The regime is read off the
-// candidate itself: a plain window.initial_data = {...} opens with a quote, a
-// JSON.parse("…") payload with an escaped one. Plain: a backslash skips the next
-// character and quotes toggle strings. Escaped: every quote rides as \" (which toggles)
-// and a literal backslash as \\ (which skips both), so braces inside string values can't
-// desync the depth
-const braceSpan = (html, start, maxScan = 65536) => {
+// first, or the scan runs past maxScan (a bounded forward cost: a real listing page runs
+// ~250 KB and the escaped form doubles its quotes, so the bound is 1 MiB — a linear scan
+// that costs milliseconds because the shape refusal below keeps the candidate count
+// low). A JSON object's first key opens with a quote in both embed regimes, so a
+// candidate whose next non-space character is neither `"` nor `\` is refused without a
+// scan. The regime is read off the candidate itself: a plain window.initial_data = {...}
+// opens with a quote, a JSON.parse("…") payload with an escaped one. Plain: a backslash
+// skips the next character and quotes toggle strings. Escaped: a \" unit toggles, a \\
+// unit skips itself, and a \\ unit followed by \" or \\ is a four-char VALUE unit (an
+// embedded quote or backslash, escaped once more) consumed whole with no toggle — a
+// true delimiter right after a value backslash would ride as six chars (\\\\\"), never
+// four, so the consume is unambiguous — and braces count only outside strings
+const braceSpan = (html, start, maxScan = 1_048_576) => {
   let probe = start + 1;
   while (probe < html.length && /\s/.test(html[probe])) probe++;
   const escaped = html[probe] === "\\";
@@ -173,8 +177,15 @@ const braceSpan = (html, start, maxScan = 65536) => {
         }
         continue;
       }
-      if (html[i + 1] === '"') inString = !inString; // \" toggles
-      i++; // \\ skips both, a stray backslash skips itself
+      if (html[i + 1] === '"') {
+        inString = !inString; // \" toggles
+        i++;
+      } else if (html[i + 1] === "\\") {
+        const two = html.slice(i + 2, i + 4);
+        i += two === '\\"' || two === "\\\\" ? 3 : 1; // a 4-char value unit, or the \\ alone
+      } else {
+        i++; // a stray backslash skips itself and the next char
+      }
     } else if (c === "\\") i++;
     else if (inString) {
       if (c === '"') inString = false;
@@ -244,13 +255,15 @@ const DEFAULT_MAX_PAGES = 50;
 // every conversation in the signed-in inbox: /messages/?page=N from page 1, each page's
 // embedded data extracted and mapped to checklist rows, ids deduped across pages (a
 // null row, one without a conversation_id, or one whose id isn't digits is skipped, not
-// listed — only ids the save flow could use). A fixed-size pagination never returns a
-// short non-final page, so a page shorter than page 1's raw count ends the walk on
-// itself (probe: 20 rows a page); a full-length page that adds nothing new is the
-// backup stop. The maxPages cap ends the walk too, never silently and never past one
-// last useless sleep. A transport failure throws INBOX_TRANSPORT_ERROR, a page with no
-// conversations data INBOX_READ_ERROR — so the loop can neither spin nor pass a
-// half-read inbox off as the whole thing
+// listed — only ids the save flow could use). A page that adds nothing new — a
+// full-length repeat, or an empty page past the end — ends the walk and never counts as
+// a page; a fixed-size pagination never returns a short non-final page (probe: 20 rows a
+// page), so a contributing page shorter than page 1's raw count is the last one, counts
+// as a page, and ends the walk on itself. The maxPages cap ends the walk too, never
+// silently and never past one last useless sleep, and the result carries the cap it ran
+// with. A transport failure throws INBOX_TRANSPORT_ERROR, a page with no conversations
+// data INBOX_READ_ERROR — so the loop can neither spin nor pass a half-read inbox off
+// as the whole thing
 const listInboxConversations = async ({
   fetch = (...args) => globalThis.fetch(...args),
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
@@ -298,18 +311,19 @@ const listInboxConversations = async ({
       });
     }
     if (onProgress) onProgress(n, rows.length);
-    // the short page is the last one: it still contributed its rows and counts as a
-    // page, but the walk ends on it, without a sleep after
-    const short = data.conversations.length < pageSize;
-    if (!added && !short) break;
+    // a page that adds nothing new is past the end — a full-length repeat or an empty
+    // answer — and never counts as a page
+    if (!added) break;
     pages++;
     // the cap ends the walk without an error, but never silently — and without a final
     // sleep nobody waits on
-    if (pages >= maxPages) return { rows, pages, stoppedAtCap: true };
-    if (short) break;
+    if (pages >= maxPages) return { rows, pages, stoppedAtCap: true, maxPages };
+    // a short page is the last one: it contributed its rows and counts as a page, but
+    // the walk ends on it, without a sleep after
+    if (data.conversations.length < pageSize) break;
     await sleep(pauseMs);
   }
-  return { rows, pages, stoppedAtCap: false };
+  return { rows, pages, stoppedAtCap: false, maxPages };
 };
 
 // the checklist label for one row: who, what, when — and "unread" as text, never a

@@ -4,7 +4,7 @@
 // riding the manifest's etsy.com host permission; the popup passes the matched tab's id
 // as a query, so the ids box can prefill from the open /messages/<id> tab.
 import { match } from "../registry.js";
-import { parseIds, ignoredTokens, ignoredLine, prefillState, collectConversations, serializePayload, outputName, finishMessage, failureLines, counted, listInboxConversations, rowText, DEFAULT_MAX_PAGES } from "./messages.js";
+import { parseIds, ignoredTokens, ignoredLine, prefillState, collectConversations, serializePayload, outputName, finishMessage, failureLines, counted, listInboxConversations, rowText } from "./messages.js";
 import { trackDownload } from "../../lib/download.js";
 
 const $ = (id) => document.getElementById(id);
@@ -35,8 +35,10 @@ let tabPathname = "";
 let idsEdited = false;
 // editing the box by hand or picking a row from the inbox checklist are the same hand on
 // the ids: both drop the prefill note and block a late fill. A hand edit also takes the
-// box away from the picker: after it, unchecking a row no longer removes what the picker
-// appended — the box is the user's now, and its text is never rewritten under them
+// box away from the picker — every outstanding picker claim is revoked, so unchecking a
+// row no longer removes what the picker appended: the box is the user's now, and its
+// text is never rewritten under them. A picker append claims ownership instead
+// (markBoxEdited only, never idsTouched, so appends never self-revoke)
 let pickerOwnsBox = false;
 const pickerIds = new Set();
 const markBoxEdited = () => {
@@ -46,8 +48,18 @@ const markBoxEdited = () => {
 const idsTouched = () => {
   markBoxEdited();
   pickerOwnsBox = false;
+  pickerIds.clear();
 };
-idsInput.addEventListener("input", idsTouched);
+// every #etsy-pick checkbox reflects the box as it stands — checked exactly when the
+// box's ids hold its value — wherever the box changes under any hand
+const syncPickBoxes = () => {
+  const ids = parseIds(idsInput.value, "");
+  for (const box of pick.querySelectorAll('input[type="checkbox"]')) box.checked = ids.includes(box.value);
+};
+idsInput.addEventListener("input", () => {
+  idsTouched();
+  syncPickBoxes();
+});
 const applyPrefill = (pathname, opts) => {
   if (idsEdited || idsInput.value.trim() || runSeq > 0) return;
   const state = prefillState(pathname, opts);
@@ -87,17 +99,15 @@ const busy = async (button, run) => {
   }
 };
 
-// one standalone occurrence of a picker-appended id (digits only, and known to be the
-// picker's own append), with its adjacent separator, out of the box's text: the end of
-// the text first, then between neighbors, then leading. Whatever else the box holds
-// stays byte for byte as it was written
-const withoutPickerId = (text, id) => {
-  const tail = new RegExp(`[\\s,]*\\b${id}\\b[\\s,]*$`);
-  if (tail.test(text)) return text.replace(tail, "");
-  const mid = text.replace(new RegExp(`,\\s*\\b${id}\\b`), "");
-  if (mid !== text) return mid;
-  return text.replace(new RegExp(`^\\s*\\b${id}\\b\\s*,\\s*`), "");
-};
+// one whole token equal to the id — with its surrounding separator run — out of the
+// box's text; every other byte stays exactly as it was written, and the trailing
+// separator the dropped token leaves behind is tidied away
+const withoutPickerId = (text, id) =>
+  [...text.matchAll(/([\s,]*)([^\s,]+)([\s,]*)/g)]
+    .filter((m) => m[2] !== id)
+    .map((m) => m[0])
+    .join("")
+    .replace(/[\s,]+$/, "");
 
 // the inbox checklist: page the inbox itself, one checkbox per conversation, and a
 // checked row adds its id to the box above the paste flow — never clobbering what the
@@ -114,7 +124,7 @@ $("etsy-list").addEventListener("click", (e) => busy(e.target, async () => {
   // last line until the first page lands
   listStatus.textContent = "Reading your inbox — keep this tab open.";
   try {
-    const { rows, pages, stoppedAtCap } = await listInboxConversations({
+    const { rows, pages, stoppedAtCap, maxPages } = await listInboxConversations({
       // the smoke harness seeds a fast pause on its Etsy page, as for the save flow
       ...(globalThis.__leketSmokePauseMs ? { pauseMs: Number(globalThis.__leketSmokePauseMs) } : {}),
       onProgress: (n, found) => {
@@ -125,17 +135,18 @@ $("etsy-list").addEventListener("click", (e) => busy(e.target, async () => {
       const box = document.createElement("input");
       box.type = "checkbox";
       box.value = row.id;
-      // a re-list shows the box as it stands: a row whose id is already in the box
-      // (picked earlier, or prefilled) renders checked, so the list never disagrees with
-      // the box. pickerIds/pickerOwnsBox are deliberately not reset — the box content
-      // is unchanged, so the picker's ownership claims stay valid
-      box.checked = parseIds(idsInput.value, "").includes(row.id);
       box.addEventListener("change", () => {
         if (!box.checked) {
           // only the picker's own append, and only while no hand edit intervened
-          if (!pickerOwnsBox || !pickerIds.has(row.id)) return;
+          if (!pickerOwnsBox || !pickerIds.has(row.id)) {
+            // the id stays in the box, so the checkbox must say so again — the UI never
+            // claims a removal that didn't happen
+            syncPickBoxes();
+            return;
+          }
           idsInput.value = withoutPickerId(idsInput.value, row.id);
           pickerIds.delete(row.id);
+          syncPickBoxes();
           return;
         }
         // append after whatever the box holds, deduped against it; the box counts as
@@ -146,6 +157,7 @@ $("etsy-list").addEventListener("click", (e) => busy(e.target, async () => {
         pickerIds.add(row.id);
         pickerOwnsBox = true;
         markBoxEdited();
+        syncPickBoxes();
       });
       const label = document.createElement("label");
       // text nodes only: a title carrying markup rides as literal text, never as elements
@@ -153,8 +165,13 @@ $("etsy-list").addEventListener("click", (e) => busy(e.target, async () => {
       pick.append(label);
     }
     pick.hidden = !rows.length;
+    // the list shows the box as it stands: a row whose id is already in the box (picked
+    // earlier, or prefilled) renders checked. pickerIds/pickerOwnsBox are deliberately
+    // not reset — the box content is unchanged, so the picker's ownership claims stay
+    // valid
+    syncPickBoxes();
     listStatus.textContent = `Found ${counted(rows.length, "conversation")} across ${counted(pages, "page")}`
-      + (stoppedAtCap ? `, stopped at the ${DEFAULT_MAX_PAGES}-page cap — some may be missing` : "") + ".";
+      + (stoppedAtCap ? `, stopped at the ${maxPages}-page cap — some may be missing` : "") + ".";
   } catch (err) {
     listStatus.hidden = true;
     say((err && err.message) || String(err), "warn");

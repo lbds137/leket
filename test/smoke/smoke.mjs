@@ -1882,6 +1882,29 @@ async function scenarios(cdp, downloads) {
     await evalIn(kp, `document.querySelector('#etsy-pick input[value="${ETSY_PICK2}"]').click(), true`);
     const readded = await evalIn(kp, `document.getElementById("ids").value`);
     check(readded === `${ETSY_ID}, ${ETSY_PICK2}`, `etsy inbox: re-ticking after the re-list appends it again (${readded})`);
+    // a hand edit resyncs the checkboxes (the removed id's row unchecks) and revokes the
+    // picker's claims
+    await evalIn(kp, `(() => { const box = document.getElementById("ids"); box.value = ${JSON.stringify(ETSY_ID)};
+      box.dispatchEvent(new Event("input")); return true; })()`);
+    const afterHandEdit = await evalIn(kp, `(() => { const boxes = [...document.querySelectorAll("#etsy-pick input[type=checkbox]")];
+      const by = (id) => boxes.find((b) => b.value === id).checked;
+      return { kept: by(${JSON.stringify(ETSY_ID)}), dropped: by(${JSON.stringify(ETSY_PICK2)}) }; })()`);
+    check(afterHandEdit.kept === true && afterHandEdit.dropped === false,
+      `etsy inbox: a hand edit unchecks the removed id's row and keeps the rest (${JSON.stringify(afterHandEdit)})`);
+    // the refused uncheck: the box holds an id the picker no longer owns — the id stays
+    // in the box and the checkbox tells the truth again, so the UI never claims a
+    // removal that didn't happen
+    await evalIn(kp, `document.querySelector('#etsy-pick input[value="${ETSY_ID}"]').click(), true`);
+    const refused = await evalIn(kp, `(() => ({ ids: document.getElementById("ids").value,
+      checked: document.querySelector('#etsy-pick input[value="${ETSY_ID}"]').checked }))()`);
+    check(refused.ids === ETSY_ID && refused.checked === true,
+      `etsy inbox: a refused uncheck keeps the id and re-checks its row (${JSON.stringify(refused)})`);
+    // the box is the user's now: hand-add the second id back for the save flow
+    await evalIn(kp, `(() => { const box = document.getElementById("ids"); box.value = ${JSON.stringify(`${ETSY_ID}, ${ETSY_PICK2}`)};
+      box.dispatchEvent(new Event("input")); return true; })()`);
+    const handRestored = await evalIn(kp, `(() => { const boxes = [...document.querySelectorAll("#etsy-pick input[type=checkbox]")];
+      return boxes.filter((b) => b.checked).length; })()`);
+    check(handRestored === 2, `etsy inbox: the hand-added id's row renders checked too (${handRestored} checked)`);
     // the existing save flow completes over the picked ids against the stubbed API
     await evalIn(kp, `(() => { const p = document.getElementById("etsy-status"); p.textContent = ""; p.className = "";
       document.getElementById("etsy-run").click(); return true; })()`);
