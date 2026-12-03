@@ -1,0 +1,91 @@
+✔ 1. full: 60 messages from two senders, swept up and down, sorted with senders and validSaveName (107.982121ms)
+✔ 2. dedupe: rows seen on both legs are one message each, and null fields filled on the second read are merged (0.560716ms)
+✔ 3. photo late: a data: photo row whose img completes only on its second mount is captured on the way down (0.395426ms)
+✔ 4. video: a blob: video is captured with sniffed mime and duration_s; a throwing video is in media_not_captured (38.417623ms)
+✔ 5. link row: records first a[href^='http'] href as link and ignores its thumbnail img (0.780689ms)
+✔ 6. unsent row: unsent is true and the message is kept (4.618274ms)
+✔ 7. filtered imgs: 16x16 receipt, 100x100 https avatar, and emoji img in a media row are neither captured nor reported (0.399593ms)
+✔ 8. name collision: two photos whose mediaName collides case-insensitively get -2 (0.798396ms)
+✔ 9. stalled: when the header never mounts, status contains STALLED and Save still works (0.3722ms)
+✔ 10. pin: when no rows mount within 10 virtual seconds, status shows PIN sentence and collector never clicks page elements (0.220711ms)
+✔ 11. group: three distinct senders set group_warning: true and show the warning in the status (0.329119ms)
+✔ 12. handoff: too-soon ack does not download and says wait; no-ack, nack, and no-bridge fall back to JSON download (79.263931ms)
+✔ 13. off-thread path (/t/abc): mounts open-a-conversation panel with Close only and no Start button (1.829444ms)
+✔ 14. title cleanup: Hebrew title with unread count and emoji title produce validSaveName files (12.792842ms)
+✔ 14b. generic tab title: the tab title read again wins once it names the conversation; else a 1:1 takes the other person's name (147.999915ms)
+✔ 15b. one: a one-row conversation's status says 1 message, not 1 messages (TASK-64) (178.528874ms)
+✔ 15. short: 5 rows with no overflow and header mounted ends as Done with 5 messages (8.732793ms)
+✔ 16. remint: a video row whose blob: URL is new on each mount (same bytes) is captured only once (0.430072ms)
+✔ 17. termination: fractional scrollTop (0.4 px from top/bottom) and stuck scrollTop on either leg finish within virtual-time bound (0.792734ms)
+✔ 18. order: async-mounting scroller (rows mount after a setTimeout on scrollTop change) still harvests all 60 messages and the late photo (1.716812ms)
+✔ 19. robustness: a throwing row fiber getter is skipped and counted in status; an unexpected sweep throw sets ERROR and Save still works (0.454833ms)
+✔ 20. no double bookkeeping: captured video remounted without src and captured photo remounted incomplete with new blob URL stay out of media_not_captured (18.299418ms)
+✔ 21. memory: blob: reads slice only first/last 64 bytes, never call arrayBuffer() on the whole blob, and keep the Blob itself for posting (1.482329ms)
+✔ 22. close: Save pressed mid-sweep then Close before ack posts nothing and downloads nothing; Close during ack wait skips fallback download (0.337357ms)
+✔ 23. controls and broken img: Stop+Save, Stop+Start, Start while sweeping, Save during sweep, second launch, and broken complete img (124.26108ms)
+✔ 24. thread pin: a tab that moves to another conversation mid-sweep collects nothing more, says so, saves nothing; back on the path Save and Start work (184.754125ms)
+✔ 25. late ack: after a pending ack the collector waits up to 120 s for the final one; with no pending ack it still falls back after 10 s (44.748589ms)
+✔ 26. refused handoff reason: not-a-thread says the tab left the conversation's page and downloads nothing (13.828722ms)
+✔ 27. settled rows and not-captured reasons: https-only media rows are read once, and the reason names a source for photos and videos alike (74.813491ms)
+✔ 28. large media: past 1 GiB the counts line and Save's status say to keep both tabs open, and nothing is dropped (8.871429ms)
+✔ 29. thread pin across a read: a path change during a fetch records nothing (neither the bytes nor a failure), writes no Done/Going status and scrolls no more (0.751794ms)
+✔ 30. thread pin during the wait for rows: foreign rows that mount while waiting are not scrolled, read or saved (0.09865ms)
+✔ 31. thread pin while Save waits: a handoff that times out on a moved tab does not download or report; a path change while Save waits for the sweep posts nothing (0.285204ms)
+✔ 32. thread pin: Start pressed on the other conversation does nothing, and Save after returning holds only the original thread (0.212759ms)
+✔ 33. completeness: a row is re-read while a qualifying img is loading or a read failed in passing, and settles once nothing it holds can change (0.347394ms)
+✔ 34. thread pin: Stop pressed, then the tab moves before the stopped sweep reports: the status is the moved one, not Stopped (0.121868ms)
+✔ 35. thread pin while waiting for rows: a move to a page with no rows is noticed within one step, not at the end of the 10 s wait (0.067808ms)
+✔ 36. e2ee ciphertext: texts and quotes come from the row's text component, never the store's ciphertext; what stays encrypted is listed and retried (66.381238ms)
+✔ 36d. a walk backoff whose held fiber was collected walks the row again instead of skipping it (150.101406ms)
+✔ 36b. the fallback download's status counts the texts that stayed encrypted (0.533561ms)
+✔ 36c. an admin notice with a sender id of its own does not make a 1:1 a group, by either of its marks (TASK-60) (67.966248ms)
+✔ 37. plain threads carry an empty text_not_read and no encrypted note (0.47601ms)
+✔ 38. Facebook CDN media (TASK-61): https photos and videos on *.fbcdn.net are read from the page and saved once; look-alike hosts and http are never fetched; an expired link is a failed fetch, tried again (0.693329ms)
+✔ 38d. full-size photos (TASK-62): a CDN photo is saved from its attachment's full-size address at the size its bytes decode to; a full copy that stalls, is missing, belongs to another path, has expired, decodes smaller or does not decode leaves the preview, with why (1.073067ms)
+✔ 38d2. a stuck decode that fails after its deadline frees the decoder as a late bitmap does (TASK-69) (82.392135ms)
+✔ 38d3. Start again in the same panel hides the retry hint at once; it returns when that sweep ends (TASK-70) (97.599466ms)
+✔ 38b. a CDN read that never finishes gives up at its deadline, is not waited on again, and the sweep still finishes (0.60403ms)
+✔ 38c. a CDN answer's bytes decide its type: photo bytes labelled text/html or octet-stream are saved as the photo they are, an error page or JSON answer labelled image/jpeg is not, and a real avif photo keeps its label (its ftyp box would sniff as mp4) (0.443868ms)
+✖ 39. panel controls (TASK-59): Start is off during a run and Stop when idle, Save is off until a message is collected; Close with unsaved messages asks in place, and closes at once once they are saved (1.745366ms)
+✔ 40. hidden tab pauses Messenger sweep without stalling or timing out rows wait, and resumes when visible (TASK-73) (388.285992ms)
+✔ 41. status live region announces terminal, Save, and pause/resume transitions without spamming Going up/down steps (TASK-88) (1.548892ms)
+✔ 42. remounted CDN photo on an incomplete row with rotated oh= query is never saved twice when full-size outcome changes (TASK-89) (83.889671ms)
+✔ 43. Close or thread move mid-readPhoto exits without extra fetches/decodes, and retry hint hides while saving or moved (TASK-90) (400.869514ms)
+✔ 44. an idle return re-checks the move: focus (and popstate) notices a conversation change no run saw (carried low) (0.372438ms)
+✔ 45. a known move redraws the counts once (on the false->true transition), not on every checkMoved (carried low) (0.155629ms)
+✔ 46. carried-low pins: a captured CDN video remounting with a rotated query saves once, and a slot-shift capture sweeps the stale slot's not-captured by key (0.707753ms)
+✔ 47. Close aborts a stalled CDN read in flight, deadline-class, well before its deadline (carried low) (0.159596ms)
+ℹ tests 57
+ℹ suites 0
+ℹ pass 56
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2524.323197
+
+✖ failing tests:
+
+test at test/messenger-collector.test.js:1024:1
+✖ 39. panel controls (TASK-59): Start is off during a run and Stop when idle, Save is off until a message is collected; Close with unsaved messages asks in place, and closes at once once they are saved (1.745366ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    {
+  -   'aria-atomic': 'true',
+  -   'aria-live': 'polite',
+      role: 'status'
+    }
+  
+      at TestContext.<anonymous> (file:///home/user/leket/test/messenger-collector.test.js:1050:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { role: 'status' },
+    expected: { role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' },
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+rc=1
