@@ -44,6 +44,7 @@
 // pass. CI runs it on every pull request (.github/workflows/ci.yml), against the
 // unzipped release zip (tools/release.js), so a file the release leaves out fails here.
 import { spawn, execFileSync } from "node:child_process";
+import zlib from "node:zlib";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -368,11 +369,15 @@ const replikaPage = `<!doctype html><html><head><title>my replika</title></head>
   + `<script>localStorage.setItem("auth", JSON.stringify({ userId: "smoke-user", deviceId: "smoke-device", authToken: "smoke-token" }));`
   + `localStorage.setItem("ws", JSON.stringify({ chatId: "smoke-chat" }));`
   + `localStorage.setItem("profile", JSON.stringify({ userProfile: { first_name: "Ada" }, bot: { name: "Echo" } }));</script></body></html>`;
-// dir="rtl" as Messenger serves it to an RTL locale (Hebrew): the panel must still read left to right
-const messengerCollectorPage = `<!doctype html><html dir="rtl"><head><title>(2) Ada Example | Messenger</title>
+// dir="rtl" as Messenger serves it to an RTL locale (Hebrew): the panel must still read left to right.
+// stall=true appends a 13th row whose img is a parked fbcdn.net fetch (Close-mid-flight act, #300 low)
+const MESSENGER_HANG_URL = "https://scontent.smoke.fbcdn.net/v/t1/hang.jpg?oh=smoke";
+const MESSENGER_STALL_URL = "https://www.messenger.com/e2ee/t/789";
+const messengerCollectorPage = (stall) => `<!doctype html><html dir="rtl"><head><title>(2) Ada Example | Messenger</title>
 <meta name="leket-poll-ms" content="40"></head><body>`
   + `<div role="main"><div id="scroller" style="height:200px;overflow-y:auto"></div></div>`
   + `<script>(() => {
+    const stall = ${stall};
     const scroller = document.getElementById("scroller");
     const canvas = document.createElement("canvas");
     canvas.width = 160;
@@ -408,10 +413,10 @@ const messengerCollectorPage = `<!doctype html><html dir="rtl"><head><title>(2) 
       return nodes[0];
     };
 
-    for (let i = 1; i <= 12; i++) {
+    for (let i = 1; i <= (stall ? 13 : 12); i++) {
       const id = "mc-" + String(i).padStart(2, "0");
       const isAda = i % 2 === 1;
-      const isMedia = i === 3 || i === 6;
+      const isMedia = i === 3 || i === 6 || (stall && i === 13);
       const row = document.createElement("div");
       row.dataset.messageId = id;
       row.dataset.scope = "messages_table";
@@ -435,10 +440,45 @@ const messengerCollectorPage = `<!doctype html><html dir="rtl"><head><title>(2) 
         const v = document.createElement("video");
         v.src = videoUrl;
         row.appendChild(v);
+      } else if (stall && i === 13) {
+        const img = document.createElement("img");
+        img.width = 300;
+        img.height = 300;
+        img.src = ${JSON.stringify(MESSENGER_HANG_URL)};
+        row.appendChild(img);
       }
       scroller.appendChild(row);
     }
+    ${stall ? `window.addEventListener("error", (e) => { (window.__leketErrors = window.__leketErrors || []).push(String(e.message)); }, true);` : ""}
   })()</script></body></html>`;
+// a 160x160 solid PNG for the stall row's img element to finish loading (the collector's
+// read guard wants naturalWidth >= 150; its own fetch of the same URL is what parks)
+const smokePhotoPng = (() => {
+  const W = 160, H = 160, stride = W * 3 + 1;
+  const raw = Buffer.alloc(stride * H);
+  for (let y = 0; y < H; y++) {
+    const o = y * stride;
+    for (let x = 0; x < W; x++) { raw[o + 1 + x * 3] = 0x33; raw[o + 2 + x * 3] = 0x66; raw[o + 3 + x * 3] = 0x99; }
+  }
+  const chunk = (type, data) => {
+    const head = Buffer.alloc(8);
+    head.writeUInt32BE(data.length, 0);
+    head.write(type, 4, "ascii");
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(zlib.crc32(Buffer.concat([head.subarray(4), data])), 0);
+    return Buffer.concat([head, data, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(W, 0);
+  ihdr.writeUInt32BE(H, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 2; // colour type: truecolour RGB
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk("IHDR", ihdr), chunk("IDAT", zlib.deflateSync(raw)), chunk("IEND", Buffer.alloc(0)),
+  ]);
+})();
+
 const WEB = new Map([
   [REDDIT_POST, { type: "text/html", body: html("a reddit post") }],
   [REDDIT_JSON, { type: "application/json", body: redditBody }],
@@ -512,7 +552,10 @@ const WEB = new Map([
   ] }) }],
   [etsyPage(1, ETSY_PICK2), { type: "application/json", body: JSON.stringify({ messages: [] }) }],
   ["https://www.messenger.com/e2ee/t/123", { type: "text/html", body: html("a messenger thread") }],
-  [MESSENGER_COLLECTOR_URL, { type: "text/html", body: messengerCollectorPage }],
+  [MESSENGER_COLLECTOR_URL, { type: "text/html", body: messengerCollectorPage(false) }],
+  [MESSENGER_STALL_URL, { type: "text/html", body: messengerCollectorPage(true) }],
+  // the stall row's img element loads this (its own fetch of the same URL is the parked one)
+  [MESSENGER_HANG_URL, { type: "image/png", body: smokePhotoPng }],
   [YOUTUBE_WATCH, { type: "text/html", body: youtubePage }],
   [YOUTUBE_WATCH_OLD, { type: "text/html", body: youtubePage }],
   [YOUTUBE_WATCH_MOVES, { type: "text/html", body: youtubePage }],
@@ -630,6 +673,18 @@ const failures = [];
 const blocked = [];
 // every URL the browser asked for, served or not: proves a request was never made
 const requested = [];
+// URLs parked forever: the paused request gets no answer and no fail, so the page's
+// fetch stays pending like a real CDN stall (Close-mid-flight smoke, #300 low). Only the
+// page's own fetch()/XHR calls park — the img element's load of the same URL is served
+// by its route, so the img completes (a not-yet-loaded img is never read by the collector)
+const HANGS = new Set();
+const hungRequests = [];
+const releaseHungRequests = async (cdp) => {
+  HANGS.clear();
+  for (const h of hungRequests.splice(0)) {
+    await cdp.send("Fetch.failRequest", { requestId: h.requestId, errorReason: "BlockedByClient" }, h.sessionId).catch(() => {});
+  }
+};
 const check = (ok, what) => {
   console.log(`${ok ? "ok  " : "FAIL"} ${what}`);
   if (!ok) failures.push(what);
@@ -777,9 +832,15 @@ async function scenarios(cdp, downloads) {
     } else if (m.method === "Fetch.requestPaused") {
       const { requestId, request } = m.params;
       requested.push(request.url);
+      // a parked hang: no answer and no fail, so the page's fetch stays pending. Only
+      // fetch()/XHR parks — an img element's load of the same URL takes its route below
+      if (HANGS.has(request.url) && (m.params.resourceType === "Fetch" || m.params.resourceType === "XHR")) {
+        hungRequests.push({ requestId, sessionId: m.sessionId });
+      }
       // a route is a fixed response, or a function of the request that returns one;
       // a response with a location is served as that redirect, one with a length declares
       // that length in place of its body's
+      else {
       const route = WEB.get(request.url);
       const page = typeof route === "function" ? route(request) : route;
       if (page) {
@@ -792,6 +853,7 @@ async function scenarios(cdp, downloads) {
         await cdp.send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }, m.sessionId).catch(() => {});
       } else {
         await cdp.send("Fetch.continueRequest", { requestId }, m.sessionId).catch(() => {});
+      }
       }
     }
   });
@@ -2541,8 +2603,52 @@ async function scenarios(cdp, downloads) {
       return p && p.dataset.leketCorner === "top-left" && [p.style.top, p.style.left].join(" "); })()`),
     "the relaunched panel to open top left", 15000).catch(soft((e) => e.message));
     check(reopened === "64px 12px", `messenger-collector: a relaunched panel opens at the stored corner (${reopened})`);
+
+    // Close-mid-flight (#300 low): a parked fbcdn.net fetch holds the collector's CDN read
+    // in flight; Close must end the run clean — the panel goes away, no late error, the
+    // status never corrupts into an error line, and no export is produced. Two requests for
+    // the source prove the read is in flight: the img element's own load (served by its
+    // route, so the img completes), then the collector's readCdnBlob fetch (the parked one).
+    HANGS.add(MESSENGER_HANG_URL);
+    const stallThread = await open(MESSENGER_STALL_URL);
+    await cdp.send("Target.activateTarget", { targetId: stallThread.targetId });
+    await clickPopup("Save this conversation");
+    await waitFor(
+      () => evalIn(stallThread.sessionId, `Boolean(document.getElementById("leket-messenger-panel"))`),
+      "the stall act's panel to mount",
+    ).catch(soft(() => false));
+    await evalIn(stallThread.sessionId, `[...document.querySelectorAll("#leket-messenger-panel button")].find((b) => b.textContent === "Start").click(), true`);
+    const hangSeen = await waitFor(
+      () => requested.filter((u) => u === MESSENGER_HANG_URL).length >= 2,
+      "the sweep's readCdnBlob fetch to park behind the img element's own load",
+      30000,
+    ).catch(soft(() => false));
+    check(hangSeen === true, `messenger-collector: the sweep's CDN read is parked in flight (requested: ${requested.filter((u) => u === MESSENGER_HANG_URL).length}x)`);
+    const statusAtHang = await evalIn(stallThread.sessionId, `(() => { const divs = [...document.querySelectorAll("#leket-messenger-panel > div:not([role])")]; return divs.at(-1)?.textContent || ""; })()`).catch(() => "");
+    check(
+      statusAtHang.length > 0 && !statusAtHang.includes("ERROR"),
+      `messenger-collector: mid-read status is not an error (${statusAtHang.slice(0, 60)})`,
+    );
+    await evalIn(stallThread.sessionId, `(() => { const close = [...document.querySelectorAll("#leket-messenger-panel button")].find((b) => b.textContent === "Close"); close.click(); if (document.getElementById("leket-messenger-panel")) close.click(); return true; })()`);
+    await waitFor(
+      () => evalIn(stallThread.sessionId, `!document.getElementById("leket-messenger-panel")`),
+      "the panel to close mid-read",
+    );
+    await new Promise((r) => setTimeout(r, 2000));
+    const clean = await evalIn(stallThread.sessionId, `(() => ({ mounted: Boolean(document.getElementById("leket-messenger-panel")), errors: window.__leketErrors || [] }))()`);
+    check(clean.mounted === false, "messenger-collector: the panel stays closed after the mid-flight Close");
+    check(
+      Array.isArray(clean.errors) && clean.errors.length === 0,
+      `messenger-collector: no late error after closing mid-read (${JSON.stringify(clean.errors)})`,
+    );
+    const stallZips = await extEval(`chrome.downloads.search({ filenameRegex: "messenger-.*\\\\.zip$", state: "complete" }).then((d) => d.length)`);
+    check(stallZips === 1, `messenger-collector: closing mid-read produced no export (complete messenger zips: ${stallZips})`);
+    await releaseHungRequests(cdp);
   },
-  () => extEval(`chrome.storage.local.remove("panelCorner:leket-messenger-panel").then(() => true)`));
+  async () => {
+    await releaseHungRequests(cdp);
+    return extEval(`chrome.storage.local.remove("panelCorner:leket-messenger-panel").then(() => true)`);
+  });
 
   // ---- collector-visibility: real Chromium tab-switch pause/resume for Messenger and
   // Discord collectors (TASK-73), plus Discord Save button vertical stability across
