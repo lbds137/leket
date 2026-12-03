@@ -591,6 +591,22 @@ test("a drag released in the corner quarter it started in snaps back without sav
   assert.deepEqual(writes, [], "a same-corner drop wrote storage");
 });
 
+test("a stored corner arriving after a same-corner put-down still applies (a put-down is not a move)", async () => {
+  const { panel, heading } = panelWithHeading();
+  panel.rect = { left: 788, top: 64, width: 200, height: 100 };
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const { writes } = await load({ panels: { "leket-messenger-panel": panel }, stored: { "panelCorner:leket-messenger-panel": "bottom-left" }, gate });
+  heading.fire("pointerdown", { clientX: 800, clientY: 70 });
+  heading.fire("pointermove", { clientX: 880, clientY: 100 });
+  heading.fire("pointerup", { clientX: 880, clientY: 100 });
+  assert.equal(corner(panel), "64px 12px auto auto", "the put-down did not restore the start corner");
+  release();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(corner(panel), "auto auto 12px 12px", "the stored corner lost to the put-down");
+  assert.deepEqual(writes, [], "either the put-down or the late settle saved a corner");
+});
+
 // the label is asserted at attach() time (above), not here: a static name is set before
 // settle() runs, so it cannot tell the two paths apart
 test("a panel attach() met before insertion still gets its corner (forced settle)", async () => {
