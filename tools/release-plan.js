@@ -39,16 +39,23 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const bump = git("log", "-1", "--format=%H", "-G\"version\"", head, "--", "manifest.json");
   const commits = bump && bump !== head ? git("rev-list", `${bump}..${head}`).split("\n").filter(Boolean) : [];
   const prOf = (sha) => {
-    const out = spawnSync("gh", ["api", `repos/${repo}/commits/${sha}/pulls`, "--jq", "[.[].number]"], { encoding: "utf8" });
-    if (out.status !== 0) {
-      console.error(`::error::Could not read which PR ${sha} came in with: ${(out.stderr || out.error?.message || "").trim()}`);
-      process.exit(1);
+    // GitHub can link a rebased commit to its PR late: retry an empty answer once
+    // before taking it as really PR-less
+    for (let tries = 0; ; tries++) {
+      const out = spawnSync("gh", ["api", `repos/${repo}/commits/${sha}/pulls`, "--jq", "[.[].number]"], { encoding: "utf8" });
+      if (out.status !== 0) {
+        console.error(`::error::Could not read which PR ${sha} came in with: ${(out.stderr || out.error?.message || "").trim()}`);
+        process.exit(1);
+      }
+      const prs = JSON.parse(out.stdout);
+      if (prs.length || tries) return prs;
+      spawnSync("sleep", ["3"]);
     }
-    return JSON.parse(out.stdout);
   };
   const got = check({ bump, head, commits, prOf });
   if (!got.ok) {
-    console.error(`::error::Not releasing ${head}: ${got.reason}. Bump the version to release main's head.`);
+    const rerun = /no pull request/.test(got.reason) ? " A rerun is worth one try: GitHub can link a rebased commit to its PR late." : "";
+    console.error(`::error::Not releasing ${head}: ${got.reason}.${rerun} Otherwise bump the version to release main's head.`);
     process.exit(1);
   }
   console.log(`bump=${bump}`);

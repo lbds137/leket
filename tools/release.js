@@ -6,13 +6,17 @@
 // from manifest.json:
 //   - the manifest's own entries (popup, icons, service worker, content scripts, ...);
 //     a manifest key this file doesn't know throws, since it may name files;
-//   - an HTML page's <script src>, <link href> and <img src>;
+//   - an HTML page's <script src>, <link href> and <img src> (<iframe>, <source>,
+//     <video> and <audio> src, importScripts() and new Worker() are not followed — none
+//     today; a new one reds the orphan test unless the CLI loads the file too);
 //   - a script's static imports (`import ... from`, `export ... from`, bare `import "x"`)
 //     and literal dynamic imports;
 //   - a stylesheet's @import and url(...);
 //   - extension-root paths written as string literals ("src/modules/x/page.html"), the
 //     form chrome.scripting.executeScript({ files }), chrome.runtime.getURL and the
 //     background's page table use. A computed path is invisible: write it out whole.
+//     Scripts only: an HTML page's attributes resolve relatively (never also as root
+//     paths), and an inline script naming a root literal isn't root-scanned (none today).
 //     Only literals under src/ or icons/ count, so a file loaded by string from anywhere
 //     else (a root offscreen.html, a _locales/ folder) needs its folder added here and to
 //     the test's orphan walk (default_locale, which brings _locales/, throws as unknown).
@@ -93,8 +97,9 @@ export function references(path, text) {
     for (const m of text.matchAll(/@import\s+["']([^"']+)["']/g)) rel(m[1]);
     for (const m of text.matchAll(/url\(\s*["']?([^"')\s]+)["']?\s*\)/g)) rel(m[1]);
   }
-  if (SCRIPT.test(path) || path.endsWith(".html")) {
-    // with or without a leading "/" (Chrome takes both for getURL and executeScript files)
+  if (SCRIPT.test(path)) {
+    // with or without a leading "/" (Chrome takes both for getURL and executeScript files);
+    // scripts only — an HTML attribute's relative path must not also read as a root path
     for (const m of text.matchAll(/["'`]\/?((?:src|icons)\/[\w./-]+\.(?:js|mjs|html|css|json|png|svg|gif|jpe?g|webp|ico|woff2?|ttf|otf))["'`?#]/g)) refs.push(m[1]);
   }
   return refs;
@@ -164,8 +169,9 @@ export function writeZip(outDir, root = ROOT) {
       // one fixed time on every entry, so two builds of a commit are byte for byte the same
       utimesSync(join(stage, FOLDER, f), STAMP, STAMP);
     }
-    // -X: no extra attributes (uid/gid, times beyond the DOS stamp); -D: no folder entries
-    execFileSync("zip", ["-qrXD", join(stage, "out.zip"), FOLDER], { cwd: stage, stdio: ["ignore", "ignore", "inherit"] });
+    // -X: no extra attributes (uid/gid, times beyond the DOS stamp); -D: no folder entries;
+    // TZ=UTC: a DOS stamp is local time, so pin the zone for byte-identical builds anywhere
+    execFileSync("zip", ["-qrXD", join(stage, "out.zip"), FOLDER], { cwd: stage, stdio: ["ignore", "ignore", "inherit"], env: { ...process.env, TZ: "UTC" } });
     renameSync(join(stage, "out.zip"), zip);
     return zip;
   } finally {
