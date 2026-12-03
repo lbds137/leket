@@ -2106,6 +2106,8 @@ async function scenarios(cdp, downloads) {
     // launch matches the same video tab and starts run 2
     await waitFor(async () => !(await cdp.send("Target.getTargets")).targetInfos.some((t) => t.targetId === p1.targetId),
       "the first popup to close", 10000);
+    // defensive: open() has already activated the watch tab — no launch requires this,
+    // but keeping it states the precondition and fails fast with a name if that changes
     await cdp.send("Target.activateTarget", { targetId: video.targetId });
     await clickPopup("Save transcript and comments");
     const yp2Target = await target((s) => s.type === "page" && s.targetId !== yp1Target.targetId
@@ -2118,6 +2120,9 @@ async function scenarios(cdp, downloads) {
     const end1 = await ytEnd(yp1, "the first youtube page's superseded end line");
     check(end1.t.startsWith("A newer save took over the YouTube tab") && end1.cls === "warn",
       `youtube-superseded: run 1 reports it was superseded and saved nothing (it said: ${end1.t} [${end1.cls}])`);
+    // documents the expected end state, not a plausible regression: the superseded path
+    // (driver.js) returns before any say()/fadeOut(), and both are owned()-guarded anyway,
+    // so this only fails if both guards were removed
     const midPanel = await evalIn(video.sessionId, `(() => {
       const panel = document.getElementById("leket-youtube-panel");
       const log = panel && panel.querySelector('[role="status"]');
@@ -2126,6 +2131,8 @@ async function scenarios(cdp, downloads) {
       && midPanel.opacity === "" && midPanel.transition === "",
       `youtube-superseded: superseded run 1 left run 2's overlay clean and unfading (${JSON.stringify(midPanel)})`);
     const base = baseName("Smoke test video", "SmokeVid005");
+    // a single instant snapshot by design: a save that slipped through asynchronously is
+    // still caught by the later aggregate checks (run 2's download count and the landed list)
     const run1Downloads = await extEval(`chrome.downloads.search({ filenameRegex: ${JSON.stringify(base)} }).then((d) => d.length)`);
     check(run1Downloads === 0 && landed().filter((f) => f.startsWith(base)).length === 0,
       `youtube-superseded: run 1 started no downloads and landed no files (${run1Downloads} in Chrome's list)`);

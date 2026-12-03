@@ -11,7 +11,9 @@ import { MESSENGER_HANG_URL, messengerCollectorPage } from "./smoke-page.mjs";
 // side effects (it boots the extension), which is why the builders live in their own module.
 
 const runPageScript = (html) => {
-  const m = html.match(/<script>\(\(\) => \{([\s\S]*)\}\)\(\)<\/script>/);
+  // non-greedy: one block today, but a second block later must not make this span both
+  // (the script body can't contain "</script>", so the first terminator is always the real one)
+  const m = html.match(/<script>\(\(\) => \{([\s\S]*?)\}\)\(\)<\/script>/);
   assert.ok(m, "page inline script not found");
   const makeEl = (tag) => ({
     tag, children: [], dataset: {}, style: {},
