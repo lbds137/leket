@@ -134,6 +134,12 @@ const cdnStore = new Map([
   // TASK-90: Close or thread move interrupting readPhoto mid-fetch or mid-decode
   ["https://scontent.xx.fbcdn.net/v/t1/interrupt.jpg?stp=dst-jpg_s480x480&oh=prev", { bytes: makeJpegBytes(152), type: "image/jpeg" }],
   ["https://scontent.xx.fbcdn.net/v/t1/interrupt.jpg?oh=full", { bytes: makeJpegBytes(153), type: "image/jpeg" }],
+  // carried-low pins: a captured CDN video remounting with a rotated query (same host+path)
+  // must dedupe to one save, and a busy answer on the first mount's slot makes room for a
+  // slot-shift capture on the later one
+  ["https://video-abc1-1.xx.fbcdn.net/v/t2/clip_9.mp4", { bytes: makeMp4Bytes(160), type: "video/mp4" }],
+  ["https://scontent.xx.fbcdn.net/v/t1/shift.jpg?oh=v1", { status: 500 }],
+  ["https://scontent.xx.fbcdn.net/v/t1/shift.jpg?oh=v2", { bytes: makeJpegBytes(161), type: "image/jpeg" }],
 ]);
 
 const msPair = (ms) => [Math.floor(ms / 2 ** 32), ms | 0];
@@ -299,6 +305,10 @@ function buildTextSubtree(message, renderedText) {
 }
 
 const nonPanelClicks = [];
+// how many times the collector's counts line element had its text set (renderCounts calls
+// it once per call; the element is flagged at its creation below, so the panel-build sets
+// before that are not counted)
+let countsLineSets = 0;
 // message id -> how many times a harvest read the row's React fiber
 const fiberReads = {};
 // message id -> how many descendant walks read the row's text subtree
@@ -318,6 +328,7 @@ const makeEl = (tag, props = {}) => {
     set textContent(v) {
       this._text = String(v);
       if (this.id === "leket-messenger-status-live" && this._text !== "") statusAnnouncements.push(this._text);
+      if (this._countsLine) countsLineSets++;
     },
     appendChild(child) {
       child.parentElement = this;
@@ -452,7 +463,7 @@ for (let i = 0; i < TOTAL_ROWS; i++) {
   } else if (i === 40) {
     bits = 3;
     text = "media row with small icons and one real photo";
-  } else if ((i >= 44 && i <= 48 && (scenario === "settled" || scenario === "cdn" || scenario === "cdn-full")) || (((i >= 49 && i <= 59) || i === 36 || i === 37) && scenario === "cdn-full") || (i === 48 && (scenario === "cdn-stall" || scenario === "cdn-mime")) || ((i === 44 || i === 45) && scenario === "cdn-remount-outcome") || (i === 44 && isReadPhotoInterrupt)) {
+  } else if ((i >= 44 && i <= 48 && (scenario === "settled" || scenario === "cdn" || scenario === "cdn-full")) || (((i >= 49 && i <= 59) || i === 36 || i === 37) && scenario === "cdn-full") || (i === 48 && (scenario === "cdn-stall" || scenario === "cdn-mime" || scenario === "cdn-close-abort")) || ((i === 44 || i === 45) && scenario === "cdn-remount-outcome") || (i === 44 && isReadPhotoInterrupt) || (i === 44 && scenario === "cdn-slot-shift") || (i === 45 && scenario === "cdn-video-remount")) {
     bits = 3;
     text = `https media row ${i}`;
   } else if (i === 42 || i === 43) {
@@ -858,13 +869,52 @@ function buildRowDom(spec) {
         getBoundingClientRect: () => ({ width: 300, height: 300 }),
       }));
     }
-  } else if (spec.index === 48 && (scenario === "cdn" || scenario === "cdn-stall" || scenario === "cdn-mime")) {
+  } else if (spec.index === 44 && scenario === "cdn-slot-shift") {
+    // carried-low pin: the row's slots shift between mounts (a filtered receipt icon mounts
+    // in front), and the photo's rotated signed query keeps the same normalized key — the
+    // captured item's clearNotCaptured must sweep the stale slot's not-captured entry by key
+    if (spec.mountCount >= 2) {
+      row.appendChild(makeEl("img", {
+        src: "blob:https://www.messenger.com/receipt",
+        complete: true,
+        naturalWidth: 16,
+        naturalHeight: 16,
+        getBoundingClientRect: () => ({ width: 16, height: 16 }),
+      }));
+    }
+    row.appendChild(makeEl("img", {
+      src: `https://scontent.xx.fbcdn.net/v/t1/shift.jpg?oh=v${spec.mountCount}`,
+      complete: true,
+      naturalWidth: 300,
+      naturalHeight: 300,
+      getBoundingClientRect: () => ({ width: 300, height: 300 }),
+    }));
+  } else if (spec.index === 45 && scenario === "cdn-video-remount") {
+    // carried-low pin: a captured CDN video remounts with a rotated query (same host+path)
+    // and must dedupe to one save; the img beside it only completes on the later mount, so
+    // the row stays incomplete past the first and the video loop runs again
+    row.appendChild(makeEl("video", {
+      src: `https://video-abc1-1.xx.fbcdn.net/v/t2/clip_9.mp4?oh=sig${spec.mountCount}`,
+      videoWidth: 640,
+      videoHeight: 360,
+      duration: 6.0,
+    }));
+    const late = spec.mountCount >= 2;
+    row.appendChild(makeEl("img", {
+      src: toDataUrl("image/jpeg", makeJpegBytes(160)),
+      complete: late,
+      naturalWidth: late ? 200 : 0,
+      naturalHeight: late ? 200 : 0,
+      getBoundingClientRect: () => ({ width: 200, height: 200 }),
+    }));
+  } else if (spec.index === 48 && (scenario === "cdn" || scenario === "cdn-stall" || scenario === "cdn-mime" || scenario === "cdn-close-abort")) {
     // CDN answers that are not a usable photo: an error page with 200, a redirect off the
     // CDN and a partial 206; cdn-stall: a read that never finishes; cdn-mime: labels that
-    // disagree with the bytes
+    // disagree with the bytes; cdn-close-abort: the same stall, with Close confirmed mid-read
     const names = {
       cdn: ["error_page", "moved", "partial"],
       "cdn-stall": ["stalled"],
+      "cdn-close-abort": ["stalled"],
       "cdn-mime": ["labelled_html", "octet", "fake_jpeg", "bom_json", "plain_error", "blank_text", "bom_blank", "avif"],
     }[scenario];
     for (const name of names) {
@@ -1096,6 +1146,10 @@ const fireVisibility = (hidden) => {
   document.visibilityState = hidden ? "hidden" : "visible";
   for (const fn of [...docListeners.visibilitychange]) fn({ type: "visibilitychange" });
 };
+// dispatch a non-visibility document event (focus, popstate) at the collector's listeners
+const fireDocEvent = (type) => {
+  for (const fn of [...(docListeners[type] || [])]) fn({ type });
+};
 
 const document = {
   title: customTitle !== undefined ? customTitle : "(2) Ada Example | Messenger",
@@ -1128,6 +1182,12 @@ const document = {
     const el = makeEl(tag);
     if (String(tag).toLowerCase() === "button") {
       el._isPanelButton = true;
+    }
+    // the collector builds its panel divs in a fixed order: heading, counts line, status
+    // line, close ask, live region. The second div is the counts line — flag it so its
+    // textContent sets (one per renderCounts call) are counted
+    if (String(tag).toLowerCase() === "div" && createdElements.filter((e) => e.tag === "div").length === 1) {
+      el._countsLine = true;
     }
     if (String(tag).toLowerCase() === "a") {
       el.click = function () {
@@ -1241,6 +1301,12 @@ const fakeFetch = async (url, opts) => {
       return new Promise((_, reject) => {
         const signal = opts && opts.signal;
         if (signal) signal.addEventListener("abort", () => { cdnAborts++; reject(new Error("aborted")); });
+        // cdn-close-abort: the panel closes while this read is in flight — armed after the
+        // signal listener is registered so the Close-triggered abort is observable
+        if (scenario === "cdn-close-abort" && !interruptDone) {
+          interruptDone = true;
+          triggerConfirmedClose();
+        }
       });
     }
     // the stuck decode's bitmap arrives as the next row's preview is read (cdn-full)
@@ -1465,9 +1531,11 @@ const getStatusLive = () => (panel ? panel.children.find((c) => c.id === "leket-
 const liveReport = () => {
   const st = getStatusEl();
   const live = getStatusLive();
+  const ask = getSpokenAsk();
   return {
     statusAttrs: st ? { ...st.attrs } : null,
     statusLiveAttrs: live ? { ...live.attrs } : null,
+    closeAskAttrs: ask ? { ...ask.attrs } : null,
     statusAnnouncements: [...statusAnnouncements],
   };
 };
@@ -1497,6 +1565,10 @@ const isSweepTerminal = (s) =>
   || s.startsWith("STALLED,")
   || s.startsWith("No messages are showing.")
   || s.startsWith("ERROR:");
+
+// let pending microtasks and virtual timers drain (the move-* branch shadows this with an
+// identical local)
+const settleTicks = async () => { for (let i = 0; i < 80; i++) await new Promise((r) => setImmediate(r)); };
 
 (async () => {
   if (scenario === "off-thread") {
@@ -1854,6 +1926,66 @@ const isSweepTerminal = (s) =>
       scrollsAtHarvestHide,
       scrollsAfterHarvestWhileHidden,
       statusAfterSweep: getStatusText(),
+    }));
+    return;
+  } else if (scenario === "idle-focus-move") {
+    // carried low: a conversation moved while the tab sat idle is re-checked when the window
+    // regains focus (or on popstate) — no run is active to notice it otherwise
+    await waitUntil(() => isSweepTerminal(getStatusText()));
+    const statusIdle = getStatusText();
+    const countsBeforeFocus = countsLineSets;
+    doMove();
+    fireDocEvent("focus");
+    await settleTicks();
+    const statusAfterFocus = getStatusText();
+    const countsAfterFocus = countsLineSets;
+    const announcedAfterFocus = [...statusAnnouncements];
+    comeBack();
+    fireDocEvent("popstate");
+    await settleTicks();
+    const statusAfterPopstate = getStatusText();
+    process.stdout.write(JSON.stringify({
+      statusIdle,
+      statusAfterFocus,
+      countsDeltaFocus: countsAfterFocus - countsBeforeFocus,
+      announcedAfterFocus,
+      statusAfterPopstate,
+      countsDeltaPopstate: countsLineSets - countsAfterFocus,
+      ...liveReport(),
+    }));
+    return;
+  } else if (scenario === "move-twice") {
+    // carried low: renderCounts runs once per move, on the false→true transition, and the
+    // MOVED status is set only while the panel stands
+    const MOVED = "This tab moved to another conversation. Go back to the conversation this panel was opened on, or close this panel.";
+    await waitUntil(() => getStatusText().startsWith("Going up:") && currentScrollTop < 2000 && currentScrollTop > 0);
+    doMove();
+    await waitUntil(() => getStatusText() === MOVED);
+    await settleTicks();
+    const countsAtMoved = countsLineSets;
+    await saveBtn.click();
+    const countsAfterSaveWhileMoved = countsLineSets;
+    process.stdout.write(JSON.stringify({
+      statusWhileMoved: getStatusText(),
+      countsDeltaSaveWhileMoved: countsAfterSaveWhileMoved - countsAtMoved,
+      ...liveReport(),
+    }));
+    return;
+  } else if (scenario === "cdn-close-abort") {
+    // carried low: Close aborts the stalled CDN read in flight; the run ends clean with no
+    // late error, well before the read's own 5-minute deadline
+    await waitUntil(() => interruptDone);
+    for (let i = 0; i < 100 && cdnAborts === 0; i++) await new Promise((r) => setImmediate(r));
+    await settleTicks();
+    process.stdout.write(JSON.stringify({
+      cdnAborts,
+      elapsedMs: vnow - startVnow,
+      mountedAfterClose: Boolean(document.getElementById("leket-messenger-panel")),
+      announcedError: [...statusAnnouncements].some((a) => a.startsWith("ERROR")),
+      statusAnnouncements: [...statusAnnouncements],
+      fetchCalls,
+      postCount,
+      downloaded: Boolean(downloadedFile),
     }));
     return;
   } else if (isReadPhotoInterrupt) {
