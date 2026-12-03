@@ -109,7 +109,7 @@ const busy = async (buttons, run) => {
   try {
     await run();
   } finally {
-    buttons[0].disabled = false;
+    for (const b of buttons) b.disabled = false;
   }
 };
 
