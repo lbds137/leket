@@ -70,7 +70,7 @@
   function attach(panel) {
     if (!panel || panel.querySelector("[data-leket-move]")) return;
     let corner = valid(panel.dataset.leketCorner) ? panel.dataset.leketCorner : "top-right";
-    // a move made before the stored corner arrives wins over it
+    // a move made before the stored corner arrives wins over it; a put-down is not a move
     let moved = false;
 
     const grip = document.createElement("button");
@@ -208,8 +208,8 @@
       if (e.type !== "pointerup") { settle(corner, false, true); return; }
       // a drop in the corner quarter the panel started in is a put-down, not a move:
       // snap (animated) back, but save and announce only a real move. A put-down leaves
-      // `moved` false, so a stored corner still to arrive is this same corner — its
-      // settle is a no-op placement, not a jump
+      // `moved` false, so a stored corner still to arrive — possibly a different corner,
+      // from an earlier visit — still applies, landing without animation
       const to = nearest(panel.getBoundingClientRect(), innerWidth, innerHeight);
       settle(to, to !== corner, true);
     };
