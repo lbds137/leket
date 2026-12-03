@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 // a red line under every test, like etsy.test.js: an un-injected fetch is a bug
 globalThis.fetch = async () => { throw new Error("no network in tests: inject a fetch stand-in"); };
 
-const { extractConversationsData, listInboxConversations, rowText, DEFAULT_MAX_PAGES } = await import("../src/modules/etsy/messages.js");
+const { extractConversationsData, listInboxConversations, rowText, withoutPickerId, DEFAULT_MAX_PAGES } = await import("../src/modules/etsy/messages.js");
 
 const DASH = String.fromCharCode(0x2014);
 const INBOX = "https://www.etsy.com/messages/";
@@ -177,6 +177,45 @@ test("extractor: junk quote-led candidates earlier in the page never hide the re
   assert.deepEqual(data.conversations.map((c) => c.conversation_id), [4]);
 });
 
+test("extractor: three unbalanced quote-led candidates exhaust the cap — null, even with a real embed behind them", () => {
+  // the junk braces sit INSIDE the real object's first string value (raw {\" units), so
+  // the backward walk — not string-aware, deliberately — meets them before the real
+  // opener, and each scan runs to the end of the document without balancing. Before the
+  // -2 sentinel those scans never counted against the cap, so the embed was still found
+  // after three full-page scans; now each unbalanced scan is a try and three exhaust
+  // the cap: the honest answer is null, not a page half-read
+  const embed = 'window.initial_data = {"j": "x {\\"a \\"b {\\"c \\"d {\\"e \\"f \\"g ", "hasConversationsData": true, "conversations": []};';
+  assert.equal(extractConversationsData(docWith(embed)), null);
+});
+
+test("extractor: two unbalanced quote-led candidates are under the cap — the embed is still found", () => {
+  // the count property of the cap: two unbalanced scans leave one try to spare, and the
+  // real opener behind them still wins
+  const embed = 'window.initial_data = {"j": "x {\\"a \\"b {\\"c \\"d ", "hasConversationsData": true, "conversations": []};';
+  const data = extractConversationsData(docWith(embed));
+  assert.ok(data && Array.isArray(data.conversations), "the real embed is still found under the cap");
+});
+
+test("extractor: mixed budget — a shape refusal is free, two unbalanced scans plus one failed parse exhaust the cap", () => {
+  // in ONE backward window: { not json is refused by braceSpan without a scan (-1, free),
+  // {"p":} balances and costs a failed parse (try 1), then the two in-string {\" braces
+  // each scan to the document's end (-2, tries 2 and 3) — the cap is hit by the counted
+  // tries alone, and the embed behind them is never reached: null
+  const embed = 'window.initial_data = {"j": "x {\\"a \\"b {\\"c ", "k": {"p":}, "note": { not json, "hasConversationsData": true};';
+  assert.equal(extractConversationsData(docWith(embed)), null);
+});
+
+test("extractor: mixed budget — one unbalanced scan and one failed parse leave a try to spare, the refusal stays free, the embed is found", () => {
+  // the same window under the cap: the {\"a... brace's odd \" units leave it open at the
+  // object's close, so its scan runs to the end (-2, try 1); {\"p\": \"q\"} balances and
+  // costs a parse to a row-less object (try 2); { not json is refused without a scan and
+  // — the point — consumes nothing, or tries would hit 3 right here and the walk would
+  // break before the real opener. It parses, and the embed is found
+  const embed = 'window.initial_data = {"j": "{ not json {\\"p\\": \\"q\\"} {\\"a \\"b \\"c ", "hasConversationsData": true, "conversations": [{"conversation_id": 4}]};';
+  const data = extractConversationsData(docWith(embed));
+  assert.deepEqual(data.conversations.map((c) => c.conversation_id), [4]);
+});
+
 test("extractor: a conversations array over 2000 chars before its marker is outside the backward window — null, not a wrong inner object", () => {
   // the walk looks back at most 2000 chars from the marker (the real payload's marker
   // sits near its object's outer brace); here the rows stretch further than that, so
@@ -289,9 +328,43 @@ test("pager: a !ok page throws the transport message too (an interstitial, a red
   await assert.rejects(listInboxConversations({ fetch, sleep: async () => {} }), /check your connection and try again/);
 });
 
+test("pager: a mid-walk transport failure carries the rows so far and the page it stopped at", async () => {
+  // page 1 listed 20 rows, page 2's fetch died: the error rides with what was gathered,
+  // so the page can show a partial list without passing it off as the whole inbox
+  const fetch = pager([pageDoc(rows20), new Error("network gone")]);
+  await assert.rejects(listInboxConversations({ fetch, sleep: async () => {} }),
+    (err) => err.message === `Couldn't load your inbox pages ${DASH} check your connection and try again.`
+      && Array.isArray(err.rows) && err.rows.length === 20 && err.rows[0].id === "100"
+      && err.stoppedAt === 2);
+});
+
+test("pager: a page-1 transport failure attaches no rows — nothing was collected", async () => {
+  const fetch = pager([new Error("network gone")]);
+  await assert.rejects(listInboxConversations({ fetch, sleep: async () => {} }),
+    (err) => err.message === `Couldn't load your inbox pages ${DASH} check your connection and try again.`
+      && err.rows === undefined && err.stoppedAt === undefined);
+});
+
 test("pager: a page with no conversations data throws the same honest message, mid-walk too", async () => {
   // page 1 fine, page 2 an out-of-range answer that is not the inbox
   const fetch = pager([pageDoc(rows20), { body: "<!doctype html><html><body>sorry, moved</body></html>" }]);
+  await assert.rejects(listInboxConversations({ fetch, sleep: async () => {} }), /signed out of Etsy, or Etsy changed its pages/);
+});
+
+test("pager: an embed whose < rides as a \\u003c escape parses (the serializer-common case)", async () => {
+  // JSON-shared escapes decode through the parse: serializers escape < to \\u003c to
+  // keep </script> from closing the tag, and the row comes out with the real character
+  const html = 'window.initial_data = {"hasConversationsData": true, "conversations": [{"conversation_id": 11, "title": "a \\u003cwidget\\u003e"}]};';
+  const fetch = standIn({ [INBOX]: () => ({ body: docWith(html) }) });
+  const out = await listInboxConversations({ fetch, sleep: async () => {} });
+  assert.deepEqual(out.rows, [{ id: "11", title: "a <widget>", displayName: "", timestamp: undefined, isUnread: false }]);
+});
+
+test("pager: an embed using a JS-only \\x3c escape fails the read and throws the honest read error", async () => {
+  // \\x3c is not a JSON escape: both parses fail and the page says so by name — the
+  // known, accepted failure mode, not a silent skip
+  const html = 'window.initial_data = {"hasConversationsData": true, "conversations": [{"conversation_id": 11, "title": "a \\x3cwidget\\x3e"}]};';
+  const fetch = standIn({ [INBOX]: () => ({ body: docWith(html) }) });
   await assert.rejects(listInboxConversations({ fetch, sleep: async () => {} }), /signed out of Etsy, or Etsy changed its pages/);
 });
 
@@ -396,4 +469,34 @@ test("rowText: missing fields fall back to (no name), (no subject), (no date)", 
     `(no name) ${DASH} (no subject) ${DASH} (no date)`);
   assert.equal(rowText({ displayName: "A", title: "B", timestamp: "3w" }),
     `A ${DASH} B ${DASH} 3w`, "any non-empty timestamp string rides verbatim");
+});
+
+// ---- withoutPickerId ----
+
+test("withoutPickerId: removes one whole token equal to the id, with its separator run", () => {
+  assert.equal(withoutPickerId("111, 222", "111"), "222");
+  assert.equal(withoutPickerId("111, 222", "222"), "111");
+});
+
+test("withoutPickerId: tidies the trailing separator the dropped token leaves behind", () => {
+  assert.equal(withoutPickerId("111, 222, 333", "222"), "111, 333");
+  assert.equal(withoutPickerId("111 , 222", "222"), "111");
+});
+
+test("withoutPickerId: an absent id leaves the text byte-identical", () => {
+  assert.equal(withoutPickerId("111, 222", "999"), "111, 222");
+});
+
+test("withoutPickerId: an absent id still tidies a trailing separator run", () => {
+  // the trailing-run tidy is unconditional — nothing matched here, yet the run goes
+  assert.equal(withoutPickerId("111, 222,  ", "999"), "111, 222");
+});
+
+test("withoutPickerId: a token merely containing the id is not a match", () => {
+  assert.equal(withoutPickerId("1111, 222", "111"), "1111, 222");
+  assert.equal(withoutPickerId("1111, 222", "1111"), "222");
+});
+
+test("withoutPickerId: interior whitespace between kept tokens survives", () => {
+  assert.equal(withoutPickerId("111  222   333", "111"), "222   333");
 });

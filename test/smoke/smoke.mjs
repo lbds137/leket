@@ -1901,21 +1901,68 @@ async function scenarios(cdp, downloads) {
       checked: document.querySelector('#etsy-pick input[value="${ETSY_ID}"]').checked }))()`);
     check(refused.ids === ETSY_ID && refused.checked === true,
       `etsy inbox: a refused uncheck keeps the id and re-checks its row (${JSON.stringify(refused)})`);
+    // the refusal names the box in the list status, in exactly the const's words
+    const warned = await evalIn(kp, `document.getElementById("etsy-list-status").textContent`);
+    check(warned === "That conversation is already in the box — remove it there.",
+      `etsy inbox: a refused uncheck names the box in the list status (${JSON.stringify(warned)})`);
     // the box is the user's now: hand-add the second id back for the save flow
     await evalIn(kp, `(() => { const box = document.getElementById("ids"); box.value = ${JSON.stringify(`${ETSY_ID}, ${ETSY_PICK2}`)};
       box.dispatchEvent(new Event("input")); return true; })()`);
     const handRestored = await evalIn(kp, `(() => { const boxes = [...document.querySelectorAll("#etsy-pick input[type=checkbox]")];
       return boxes.filter((b) => b.checked).length; })()`);
     check(handRestored === 2, `etsy inbox: the hand-added id's row renders checked too (${handRestored} checked)`);
-    // the existing save flow completes over the picked ids against the stubbed API
-    await evalIn(kp, `(() => { const p = document.getElementById("etsy-status"); p.textContent = ""; p.className = "";
-      document.getElementById("etsy-run").click(); return true; })()`);
+    // that hand edit also cleared the refused-uncheck warning: only that exact text
+    // clears, so a "Found" line in the same element would have survived it
+    const warningCleared = await evalIn(kp, `(() => { const s = document.getElementById("etsy-list-status");
+      return { hidden: s.hidden, text: s.textContent }; })()`);
+    check(warningCleared.hidden === true && warningCleared.text === "",
+      `etsy inbox: a hand edit clears the refused-uncheck warning (${JSON.stringify(warningCleared)})`);
+    // the mid-flight hazard: the old checklist stays interactive while a re-list walk
+    // runs, so a refused uncheck followed by a hand edit hides the status line mid-walk
+    // (the clear only knows the warning) — the walk's own writes must un-hide it again,
+    // or the result lands on a hidden element and the find is never seen
+    await evalIn(kp, `globalThis.__leketSmokePauseMs = 700, true`);
+    await evalIn(kp, `document.getElementById("etsy-list").click(), true`);
+    // the walk answers page 1 and then sleeps before page 2: that sleep is the window
+    await waitFor(() => evalIn(kp, `(() => { const s = document.getElementById("etsy-list-status");
+      return !s.hidden && s.textContent.startsWith("Reading your inbox, page 1"); })()`),
+      "the mid-flight re-list's page-1 progress line", 10000);
+    // mid-pause, with the box hand-edited (the picker owns nothing): unchecking the
+    // second row is refused — the warning shows — and the hand edit that follows clears
+    // it, leaving the status line hidden while the walk is still in flight
+    await evalIn(kp, `document.querySelector('#etsy-pick input[value="${ETSY_PICK2}"]').click(), true`);
+    await evalIn(kp, `(() => { const box = document.getElementById("ids"); box.value = ${JSON.stringify(`${ETSY_ID}, ${ETSY_PICK2}`)};
+      box.dispatchEvent(new Event("input")); return true; })()`);
+    const midWalk = await evalIn(kp, `(() => { const s = document.getElementById("etsy-list-status");
+      return { hidden: s.hidden, cleared: s.textContent === "" , box: document.getElementById("ids").value }; })()`);
+    check(midWalk.hidden === true && midWalk.cleared && midWalk.box === `${ETSY_ID}, ${ETSY_PICK2}`,
+      `etsy inbox: the mid-walk refusal + hand edit left the status line hidden (${JSON.stringify(midWalk)})`);
+    // the walk's own result must un-hide the line: the find is on screen, not written
+    // into a hidden element
+    const relisted = await waitFor(() => evalIn(kp, `(() => { const s = document.getElementById("etsy-list-status");
+      return s.hidden === false && s.textContent.startsWith("Found") && s.textContent; })()`),
+      "the mid-flight-cleared status line to come back with the find", 20000);
+    check(relisted === "Found 37 conversations across 2 pages.",
+      `etsy inbox: the result survives a mid-walk refusal + hand edit — the line un-hides (${relisted})`);
+    await evalIn(kp, `globalThis.__leketSmokePauseMs = 20, true`);
+    // the existing save flow completes over the picked ids against the stubbed API; the
+    // click handler runs synchronously inside click(), so both buttons are already
+    // asleep in the same tick that started the save
+    const saveBusy = await evalIn(kp, `(() => { const p = document.getElementById("etsy-status"); p.textContent = ""; p.className = "";
+      document.getElementById("etsy-run").click();
+      return { list: document.getElementById("etsy-list").disabled, run: document.getElementById("etsy-run").disabled }; })()`);
+    check(saveBusy.list === true && saveBusy.run === true,
+      `etsy inbox: both buttons sleep while the save runs (${JSON.stringify(saveBusy)})`);
     const pickEnd = `(() => { const s = document.getElementById("etsy-status");
       return { t: s.hidden ? "" : s.textContent, cls: s.className }; })()`;
     const end = await waitFor(() => evalIn(kp, pickEnd).then((s) => (s.t.startsWith("Saved") || s.cls === "warn") && s),
       "the picker page's save end line", 20000).catch(soft((e) => ({ t: e.message, cls: "" })));
     check(end.t === "Saved 2 conversations, 3 messages." && end.cls === "ok",
       `etsy inbox: the picked conversations save through the existing flow (it said: ${end.t} [${end.cls}])`);
+    const awake = await evalIn(kp, `(() => ({ list: document.getElementById("etsy-list").disabled,
+      run: document.getElementById("etsy-run").disabled }))()`);
+    check(awake.list === false && awake.run === false,
+      `etsy inbox: both buttons wake when the save ends (${JSON.stringify(awake)})`);
   });
 
   // ---- youtube: popup -> the module's page (opened inactive, so the video tab stays

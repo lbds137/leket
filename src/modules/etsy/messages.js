@@ -41,6 +41,16 @@ const ignoredLine = (ignored) => "Not a conversation id or link: "
   + ignored.slice(0, 5).map((t) => `"${t}"`).join(", ") + (ignored.length > 5 ? `, and ${ignored.length - 5} more` : "")
   + ". Give ids (123456789) or etsy.com/messages/<id> links, then save again.";
 
+// whole tokens equal to the id — every one of them, duplicates included — out of the
+// box's text, each with its surrounding separator run; the trailing separator run is
+// tidied away even when nothing matched (withoutPickerId("111, 222,  ", "999") → "111, 222")
+const withoutPickerId = (text, id) =>
+  [...text.matchAll(/([\s,]*)([^\s,]+)([\s,]*)/g)]
+    .filter((m) => m[2] !== id)
+    .map((m) => m[0])
+    .join("")
+    .replace(/[\s,]+$/, "");
+
 const collectConversations = async (ids, {
   fetch = (...args) => globalThis.fetch(...args),
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
@@ -143,8 +153,10 @@ const serializePayload = (conversations, { extractedAt = new Date().toISOString(
 // client-rendered out of an initial_data blob embedded in the page's own HTML ----
 
 // the span of the balanced-brace object starting at html[start] === "{": the index just
-// past its closing brace, or -1 when the candidate isn't JSON-shaped, the document ends
-// first, or the scan runs past maxScan (a bounded forward cost: a real listing page runs
+// past its closing brace, -1 when the candidate isn't JSON-shaped (refused without a
+// scan), or -2 when the scan ran to the maxScan bound or the end of the document and the
+// span never closed. The two failures cost different amounts, so they count differently
+// in the caller: -1 is free, -2 was a full bounded scan (a real listing page runs
 // ~250 KB and the escaped form doubles its quotes, so the bound is 1 MiB — a linear scan
 // that costs milliseconds because the shape refusal below keeps the candidate count
 // low). A JSON object's first key opens with a quote in both embed regimes, so a
@@ -196,7 +208,7 @@ const braceSpan = (html, start, maxScan = 1_048_576) => {
       if (!depth) return i + 1;
     }
   }
-  return -1;
+  return -2; // the bound or the document's end came first: an unbalanced scan, the caller's costliest miss
 };
 
 // a candidate span as JSON: plain, or — when the blob rides inside a JSON.parse("…")
@@ -225,7 +237,10 @@ const parseSpan = (text) => {
 // between the outer brace and the marker) parses but holds no array, so the walk keeps
 // going back, then on to the next occurrence; at most the nearest 3 quote-led candidates
 // are tried per occurrence (in the real blob the outer brace sits right before the
-// marker, so the first candidate wins — the cap only bounds a pathological page). The
+// marker, so the first candidate wins — the cap only bounds a pathological page). A try
+// is any candidate that cost a parse or an unbalanced braceSpan scan (-2, the scan ran
+// to the bound or the document's end); a shape refusal (-1) was free and doesn't count.
+// The
 // window holds because the probe showed the marker first in the blob, near its object's
 // opening brace; a marker placed after a large rows array would fall outside it
 const extractConversationsData = (html) => {
@@ -237,7 +252,11 @@ const extractConversationsData = (html) => {
     for (let open = at; open >= from; open--) {
       if (text[open] !== "{") continue;
       const end = braceSpan(text, open);
-      if (end === -1) continue; // not JSON-shaped: refused by braceSpan, not a try
+      if (end === -1) continue; // not JSON-shaped: refused by braceSpan without a scan, not a try
+      if (end === -2) { // an unbounded-feeling scan to the bound or EOF: it cost real work, it counts
+        if (++tried >= 3) break;
+        continue;
+      }
       const obj = parseSpan(text.slice(open, end));
       if (obj && Array.isArray(obj.conversations)) return obj;
       if (++tried >= 3) break;
@@ -265,8 +284,11 @@ const DEFAULT_MAX_PAGES = 50;
 // page), so a contributing page shorter than page 1's raw count is the last one, counts
 // as a page, and ends the walk on itself. The maxPages cap ends the walk too, never
 // silently and never past one last useless sleep, and the result carries the cap it ran
-// with. A transport failure throws INBOX_TRANSPORT_ERROR, a page with no conversations
-// data INBOX_READ_ERROR — so the loop can neither spin nor pass a half-read inbox off
+// with. A transport failure throws INBOX_TRANSPORT_ERROR — with the rows gathered so
+// far riding on the error as `rows`, and `stoppedAt` naming the page that failed, so a
+// failure at page n ≥ 2 can be shown as the partial list it is; a page-1 failure
+// attaches nothing, because nothing was collected. A page with no conversations data
+// throws INBOX_READ_ERROR — so the loop can neither spin nor pass a half-read inbox off
 // as the whole thing
 const listInboxConversations = async ({
   fetch = (...args) => globalThis.fetch(...args),
@@ -291,7 +313,15 @@ const listInboxConversations = async ({
       if (!r.ok) throw new Error(`HTTP ${r.status} at page ${n}`);
       text = await r.text();
     } catch {
-      throw new Error(INBOX_TRANSPORT_ERROR);
+      const err = new Error(INBOX_TRANSPORT_ERROR);
+      // the rows listed before this page ride on the error (the message stays the whole
+      // inbox's honest refusal — the page decides to show the partial list or not); at
+      // page 1 nothing was collected, so the error carries nothing
+      if (pages >= 1) {
+        err.rows = rows;
+        err.stoppedAt = n;
+      }
+      throw err;
     }
     const data = extractConversationsData(text);
     if (!data) throw new Error(INBOX_READ_ERROR);
@@ -414,4 +444,4 @@ const prefillState = (pathname = "", { hasTab = true } = {}) => {
   };
 };
 
-export { messagesIn, parseIds, ignoredTokens, ignoredLine, prefillState, collectConversations, serializePayload, outputName, finishMessage, failureLines, counted, extractConversationsData, listInboxConversations, rowText, DEFAULT_MAX_PAGES };
+export { messagesIn, parseIds, ignoredTokens, ignoredLine, withoutPickerId, prefillState, collectConversations, serializePayload, outputName, finishMessage, failureLines, counted, extractConversationsData, listInboxConversations, rowText, DEFAULT_MAX_PAGES };
