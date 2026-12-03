@@ -47,7 +47,7 @@ export const MODULES = [
     matches: (url) => /^https:\/\/discord\.com\/channels\/(@me|\d+)\/\d+/.test(url),
     title: "Discord",
     blurb: "Save this DM, channel or thread, with its attachments, as one zip you can open offline.",
-    commands: [{ id: "save", label: "Save this conversation" }],
+    commands: [{ id: "save", label: "Save this thread" }],
   },
   {
     id: "messenger",
@@ -64,7 +64,7 @@ export const MODULES = [
     },
     title: "Messenger",
     blurb: "Save this conversation, with its photos and videos, as one zip.",
-    commands: [{ id: "save", label: "Save this conversation" }],
+    commands: [{ id: "save", label: "Save this thread" }],
   },
   {
     id: "reddit",
