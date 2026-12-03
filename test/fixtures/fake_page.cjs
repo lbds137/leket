@@ -429,6 +429,8 @@ const bar = (label, rows, sticks) => {
   return b;
 };
 let growing = null, returning = null, redraw = null;
+// the never-opens bar (guild-hidden): shut group A for the MUTATE_AFTER_SAVE_SWAP case
+let stuckBar = null;
 if (scenario.startsWith("guild-hidden")) {
   const blocked = { id: "7", username: "blocked_u", globalName: "Blocked" };
   // one at the top of the loaded range, with no message above it yet. Its row is a piece
@@ -457,7 +459,9 @@ if (scenario.startsWith("guild-hidden")) {
   msgs.slice(3, 5).forEach((m) => list.add(rowNode(m)));
   list.add(bar("1 Ignored Message", [{ id: hiddenId(5, 1), author: blocked, content: "ignored 1" }]));
   list.add(rowNode(msgs[5]));
-  list.add(bar("3 blocked messages", [1, 2, 3].map((k) => ({ id: hiddenId(6, k), author: blocked, content: "never" })), true));
+  // MUTATE_AFTER_SAVE_SWAP keeps a handle to this never-opens bar: at Save it is the shut
+  // group A; after the save it flips open while a new group B shuts (the count-swap case)
+  stuckBar = list.add(bar("3 blocked messages", [1, 2, 3].map((k) => ({ id: hiddenId(6, k), author: blocked, content: "never" })), true));
   // a message that only talks about blocked messages, with a button of its own
   const decoy = list.add(rowNode(msgs[6]));
   decoy.add(new Node({ text: "I have 2 blocked messages" })).add(new Node({ role: "button", text: "Show more" }));
@@ -869,6 +873,43 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
     await mutated([{ target: document.body }]);
     const statusAfterShut = status.textContent;
     out.shutReport = { statusAfterArrival, statusAfterShut };
+  }
+  if (process.env.MUTATE_AFTER_SAVE_SWAP === "1") {
+    // the count-swap case (TASK-87's never-hide guarantee): group A (the never-opens
+    // "3 blocked messages" bar) must be SHUT when the hold snapshots, then A OPENS while a
+    // new bar B newly shuts — the shut COUNT is unchanged (1 -> 1), so a count snapshot
+    // would keep the hold up and hide B's fresh WOULD NOT OPEN warning; a KEYS snapshot
+    // releases it. The clock shifts (same trick as the shut block) drive A past the
+    // 1.5 s re-click throttle to tries >= 3, then a second Save takes the snapshot with A
+    // shut. B mounts after a poison-eater bar: the first new bar consumes the transferred
+    // "blocked|null" group (the top bar's, legitimately opened — its object would poison B
+    // with opened: true), so B's own group starts clean and can shut for real
+    let shiftMs = 0;
+    sandbox.Date = class extends Date { static now() { return Date.now() + shiftMs; } };
+    const blockedAuthor = { id: "7", username: "blocked_u", globalName: "Blocked" };
+    shiftMs = 2000;
+    await mutated([{ target: document.body }]);
+    shiftMs = 4000;
+    await mutated([{ target: document.body }]);
+    await save.onclick();
+    // A opens: its Show button reads Hide (Discord opened it server-side); the next harvest
+    // sees the open state
+    stuckBar.children.find((c) => c.role === "button").text = "Hide messages";
+    const poisonBar = bar("1 blocked message", [{ id: hiddenId(11, 1), author: blockedAuthor, content: "poison bar" }], true);
+    const swapBar = bar("1 blocked message", [{ id: hiddenId(12, 1), author: blockedAuthor, content: "swap bar" }], true);
+    const arrival = { id: snowflake(97), author: users.alice, content: "after save, swap bar" };
+    const at = list.children.length;
+    list.add(poisonBar, at);
+    list.add(rowNode(arrival), at + 1);
+    list.add(swapBar, at + 2);
+    shiftMs = 6000;
+    await mutated([{ target: document.body }]);
+    shiftMs = 8000;
+    await mutated([{ target: document.body }]);
+    shiftMs = 10000;
+    await mutated([{ target: document.body }]);
+    const statusAfterSwap = status.textContent;
+    out.swapReport = { statusAfterSwap };
   }
   process.stdout.write(JSON.stringify({ ...out, status: status.textContent, panel, downloaded: !!link, fieldLabels, ...dateReport(), ...liveReport() }));
 })();
