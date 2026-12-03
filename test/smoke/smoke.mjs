@@ -2106,8 +2106,9 @@ async function scenarios(cdp, downloads) {
     // launch matches the same video tab and starts run 2
     await waitFor(async () => !(await cdp.send("Target.getTargets")).targetInfos.some((t) => t.targetId === p1.targetId),
       "the first popup to close", 10000);
-    // defensive: open() has already activated the watch tab — no launch requires this,
-    // but keeping it states the precondition and fails fast with a name if that changes
+    // defensive: open() has already activated the watch tab — no launch requires this.
+    // The call itself only throws if the target is gone; it re-asserts the precondition,
+    // and a real activation problem shows later (clickPopup, the second-page wait)
     await cdp.send("Target.activateTarget", { targetId: video.targetId });
     await clickPopup("Save transcript and comments");
     const yp2Target = await target((s) => s.type === "page" && s.targetId !== yp1Target.targetId
@@ -2120,9 +2121,10 @@ async function scenarios(cdp, downloads) {
     const end1 = await ytEnd(yp1, "the first youtube page's superseded end line");
     check(end1.t.startsWith("A newer save took over the YouTube tab") && end1.cls === "warn",
       `youtube-superseded: run 1 reports it was superseded and saved nothing (it said: ${end1.t} [${end1.cls}])`);
-    // documents the expected end state, not a plausible regression: the superseded path
-    // (driver.js) returns before any say()/fadeOut(), and both are owned()-guarded anyway,
-    // so this only fails if both guards were removed
+    // a real regression guard for two things: the owned() checks in say()/fadeOut(), and
+    // run 2's log reset on takeover — run 1's transcript line is written its final text on
+    // the aborted path (driver.js) with no owned() check on that write, so only run 2's
+    // replaceChildren() keeps the stale line out of run 2's overlay
     const midPanel = await evalIn(video.sessionId, `(() => {
       const panel = document.getElementById("leket-youtube-panel");
       const log = panel && panel.querySelector('[role="status"]');
