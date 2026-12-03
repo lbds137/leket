@@ -57,3 +57,16 @@ test("CLI: a commit from another PR above the bump refuses", () => {
   assert.equal(out.status, 1);
   assert.match(out.stderr, /::error::Not releasing .* came in with PR #6/);
 });
+
+// the lag case: GitHub answers an empty PR list first (the rebase's link not in yet),
+// the retry asks again and the PR is there
+test("CLI: an empty PR answer retries once, then the PR arrives", () => {
+  const r = repo([[5], [5]]);
+  const bin = join(r.dir, ".bin");
+  const calls = join(bin, "calls");
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\nc=$(cat "${calls}" 2>/dev/null || echo 0)\necho $((c+1)) > "${calls}"\nif [ "$c" = 0 ]; then echo '[]'; else echo '[5]'; fi\n`);
+  chmodSync(join(bin, "gh"), 0o755);
+  const out = spawnSync(process.execPath, [PLAN], { cwd: r.dir, env: r.env, encoding: "utf8", timeout: 30000 });
+  assert.equal(out.status, 0, out.stderr);
+  assert.equal(out.stdout.trim(), `bump=${r.bump}`);
+});

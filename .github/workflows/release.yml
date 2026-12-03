@@ -67,13 +67,20 @@ jobs:
           fi
           # a tag already there (a run that died after creating it) must name this commit,
           # or the zip would ship this commit's code under another commit's tag. Asked via
-          # gh api like everything else in this step; matching-refs matches prefixes, so
-          # select the exact ref. An annotated tag's ref names the tag object: peel it
-          refout=$(gh api "repos/$REPO/git/matching-refs/tags/v$v" --jq ".[] | select(.ref == \"refs/tags/v$v\") | .object.sha + \" \" + .object.type" 2>&1) || { echo "::error::Could not read tag v$v: $refout"; exit 1; }
+          # gh api like everything else in this step (stderr goes to the log, not into the
+          # capture); matching-refs matches prefixes, so select the exact ref. A tag's ref
+          # names a tag object (annotated), peel until it names the commit
+          if ! refout=$(gh api "repos/$REPO/git/matching-refs/tags/v$v" --jq ".[] | select(.ref == \"refs/tags/v$v\") | [.object.sha, .object.type] | @tsv"); then
+            echo "::error::Could not read tag v$v; see the gh diagnostic above."; exit 1
+          fi
           if [ -n "$refout" ]; then
-            sha=$(awk '{ print $1 }' <<< "$refout")
-            if [ "$(awk '{ print $2 }' <<< "$refout")" = tag ]; then
-              sha=$(gh api "repos/$REPO/git/tags/$sha" --jq .object.sha)
+            IFS=$'\t' read -r sha type <<< "$refout"
+            while [ "$type" = tag ]; do
+              obj=$(gh api "repos/$REPO/git/tags/$sha" --jq '[.object.sha, .object.type] | @tsv') || { echo "::error::Could not peel tag v$v; see the gh diagnostic above."; exit 1; }
+              IFS=$'\t' read -r sha type <<< "$obj"
+            done
+            if [ "$type" != commit ]; then
+              echo "::error::Tag v$v names a $(printf '%s' "$type"), not a commit; delete the tag and its release by hand and run this again."; exit 1
             fi
             if [ "$sha" != "$GITHUB_SHA" ]; then
               echo "::error::Tag v$v names $sha, not $GITHUB_SHA (main's head), and its release has no leket-$v.zip. Bump the version, or delete the tag and its release by hand and run this again."
