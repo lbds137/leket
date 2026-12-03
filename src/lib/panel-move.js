@@ -207,7 +207,9 @@
       // a cancel, or capture lost (the panel left the page mid-drag), puts it back
       if (e.type !== "pointerup") { settle(corner, false, true); return; }
       // a drop in the corner quarter the panel started in is a put-down, not a move:
-      // snap (animated) back, but save and announce only a real move
+      // snap (animated) back, but save and announce only a real move. A put-down leaves
+      // `moved` false, so a stored corner still to arrive is this same corner — its
+      // settle is a no-op placement, not a jump
       const to = nearest(panel.getBoundingClientRect(), innerWidth, innerHeight);
       settle(to, to !== corner, true);
     };

@@ -66,8 +66,6 @@ async function load({ panels = {}, stored = {}, noChrome = false, gate = null, r
   // the document holds the Escape and drag-end listeners a drag adds while it lasts
   const document = new El("html");
   document.createElement = (tag) => new El(tag);
-  // nothing holds focus unless a test says so; settle() reads this to skip the label
-  document.activeElement = null;
   document.getElementById = (id) => panels[id] || null;
   document.removeEventListener = (type, fn, opts = false) => {
     const capture = Boolean(typeof opts === "boolean" ? opts : opts?.capture);
@@ -593,12 +591,13 @@ test("a drag released in the corner quarter it started in snaps back without sav
   assert.deepEqual(writes, [], "a same-corner drop wrote storage");
 });
 
-test("a panel attach() met before insertion still gets its corner and its label (forced settle)", async () => {
+// the label is asserted at attach() time (above), not here: a static name is set before
+// settle() runs, so it cannot tell the two paths apart
+test("a panel attach() met before insertion still gets its corner (forced settle)", async () => {
   const { panel } = panelWithHeading();
   panel.connected = false;
   await load({ panels: { "leket-messenger-panel": panel } });
   assert.equal(corner(panel), "64px 12px auto auto");
-  assert.equal(grip(panel).getAttribute("aria-label"), "Move panel");
 });
 
 test("a captured drag's pointerup delivered at document, then again at the handle, ends the drag once", async () => {
@@ -634,10 +633,10 @@ test("a captured drag's pointerup delivered at document, then again at the handl
 
 test("the Move button's name is static; moves announce through the live region alone", async () => {
   const { panel } = panelWithHeading();
-  const { document } = await load({ panels: { "leket-messenger-panel": panel } });
+  await load({ panels: { "leket-messenger-panel": panel } });
   const g = grip(panel);
-  // a keyboard move happens with Move focused — where a corner-carrying name went stale
-  document.activeElement = g;
+  // in a real browser a keyboard move happens with Move focused — the smoke presses
+  // ArrowUp on a focused Move; a static name does not depend on focus either way
   g.fire("keydown", { key: "ArrowLeft" });
   assert.equal(corner(panel), "64px auto auto 12px");
   assert.equal(g.getAttribute("aria-label"), "Move panel", "the name carried the corner");
