@@ -499,7 +499,8 @@ const WEB = new Map([
   [etsyPage(2), { type: "application/json", body: JSON.stringify({ messages: [] }) }],
   // a second conversation whose first page fails: the failure list's one line
   [etsyPage(0, ETSY_GONE), { type: "application/json", body: "{}", status: 500 }],
-  // TASK-75: the inbox listing pages the picker walks (page 3 repeats page 2: nothing new)
+  // TASK-75: the inbox listing pages the picker walks. Page 2 is short (17 < 20), so the
+  // walk ends on it; page 3 stays routed as the never-fetched guard the scenario pins
   [`${ETSY_INBOX}/?page=1`, { type: "text/html", body: etsyInboxDoc(etsyInboxPage1) }],
   [`${ETSY_INBOX}/?page=2`, { type: "text/html", body: etsyInboxDoc(etsyInboxPage2) }],
   [`${ETSY_INBOX}/?page=3`, { type: "text/html", body: etsyInboxDoc(etsyInboxPage2) }],
@@ -1838,9 +1839,11 @@ async function scenarios(cdp, downloads) {
     check(listed.labels.some((t) => t.includes("Betsy Fakeperson")) && listed.labels.some((t) => t.includes("unread"))
       && listed.labels.every((t) => !t.includes("undefined")),
       `etsy inbox: row labels show names and the unread marker as text (first: ${listed.labels[0]})`);
-    // the listing paged exactly the three synthetic inbox pages
-    check(["1", "2", "3"].every((n) => requested.includes(`https://www.etsy.com/messages/?page=${n}`)),
-      "etsy inbox: the picker fetched exactly page 1, 2 and 3 of the inbox");
+    // the listing paged pages 1 and 2, and the short second page ended the walk: page 3
+    // is routed but must never be asked for
+    check(["1", "2"].every((n) => requested.includes(`https://www.etsy.com/messages/?page=${n}`))
+      && !requested.includes("https://www.etsy.com/messages/?page=3"),
+      "etsy inbox: the picker fetched pages 1 and 2, and the short page 2 ended the walk (page 3 never fetched)");
     // checking two rows puts both ids in the box, comma-space joined, and clears the note
     await evalIn(kp, `(() => { for (const id of ${JSON.stringify([ETSY_ID, ETSY_PICK2])}) {
       document.querySelector('#etsy-pick input[value="' + id + '"]').click(); } return true; })()`);
@@ -1861,6 +1864,24 @@ async function scenarios(cdp, downloads) {
     const bold = await evalIn(kp, `(() => ({ inText: [...document.querySelectorAll("#etsy-pick label")]
       .some((l) => l.textContent.includes("<b>bold</b>")), asHtml: !!document.querySelector("#etsy-pick b") }))()`);
     check(bold.inText && !bold.asHtml, `etsy inbox: a title's markup stays text, never elements (${JSON.stringify(bold)})`);
+    // re-listing resyncs the checkboxes with what the box already holds, and the picker's
+    // ownership of its appended ids survives the re-list
+    await evalIn(kp, `document.getElementById("etsy-list").click(), true`);
+    await waitFor(() => evalIn(kp, `(() => { const s = document.getElementById("etsy-list-status");
+      return !s.hidden && s.textContent.startsWith("Found ") && document.querySelectorAll("#etsy-pick label").length === 37; })()`),
+    "the re-listed inbox checklist", 20000);
+    const resynced = await evalIn(kp, `(() => { const ids = ${JSON.stringify([ETSY_ID, ETSY_PICK2])};
+      const boxes = [...document.querySelectorAll("#etsy-pick input[type=checkbox]")];
+      return { checked: ids.map((id) => boxes.find((b) => b.value === id).checked),
+        othersUnchecked: boxes.filter((b) => !ids.includes(b.value)).every((b) => !b.checked) }; })()`);
+    check(resynced.checked.every(Boolean) && resynced.othersUnchecked,
+      `etsy inbox: a re-list renders the box's ids checked and the rest unchecked (${JSON.stringify(resynced)})`);
+    await evalIn(kp, `document.querySelector('#etsy-pick input[value="${ETSY_PICK2}"]').click(), true`);
+    const afterRelist = await evalIn(kp, `document.getElementById("ids").value`);
+    check(afterRelist === ETSY_ID, `etsy inbox: unchecking after the re-list still removes the picker's id (${afterRelist})`);
+    await evalIn(kp, `document.querySelector('#etsy-pick input[value="${ETSY_PICK2}"]').click(), true`);
+    const readded = await evalIn(kp, `document.getElementById("ids").value`);
+    check(readded === `${ETSY_ID}, ${ETSY_PICK2}`, `etsy inbox: re-ticking after the re-list appends it again (${readded})`);
     // the existing save flow completes over the picked ids against the stubbed API
     await evalIn(kp, `(() => { const p = document.getElementById("etsy-status"); p.textContent = ""; p.className = "";
       document.getElementById("etsy-run").click(); return true; })()`);

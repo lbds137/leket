@@ -143,17 +143,39 @@ const serializePayload = (conversations, { extractedAt = new Date().toISOString(
 // client-rendered out of an initial_data blob embedded in the page's own HTML ----
 
 // the span of the balanced-brace object starting at html[start] === "{": the index just
-// past its closing brace, or -1 when the document ends first. A backslash skips the next
-// character in both regimes — inside a plain object's strings (an escaped quote) and all
-// through a JSON.parse("…") payload, where every quote rides escaped and the braces alone
-// carry the structure — so neither an escaped quote nor a brace inside JSON text can end
-// the walk early
-const braceSpan = (html, start) => {
-  let depth = 0;
+// past its closing brace, or -1 when the candidate isn't JSON-shaped, the document ends
+// first, or the scan runs past maxScan (a bounded forward cost). A JSON object's first
+// key opens with a quote in both embed regimes, so a candidate whose next non-space
+// character is neither `"` nor `\` is refused without a scan. The regime is read off the
+// candidate itself: a plain window.initial_data = {...} opens with a quote, a
+// JSON.parse("…") payload with an escaped one. Plain: a backslash skips the next
+// character and quotes toggle strings. Escaped: every quote rides as \" (which toggles)
+// and a literal backslash as \\ (which skips both), so braces inside string values can't
+// desync the depth
+const braceSpan = (html, start, maxScan = 65536) => {
+  let probe = start + 1;
+  while (probe < html.length && /\s/.test(html[probe])) probe++;
+  const escaped = html[probe] === "\\";
+  if (!escaped && html[probe] !== '"') return -1;
+  const end = Math.min(html.length, start + maxScan);
+  let depth = 1;
   let inString = false;
-  for (let i = start; i < html.length; i++) {
+  for (let i = start + 1; i < end; i++) {
     const c = html[i];
-    if (c === "\\") i++;
+    if (escaped) {
+      if (c !== "\\") {
+        if (!inString) {
+          if (c === "{") depth++;
+          else if (c === "}") {
+            depth--;
+            if (!depth) return i + 1;
+          }
+        }
+        continue;
+      }
+      if (html[i + 1] === '"') inString = !inString; // \" toggles
+      i++; // \\ skips both, a stray backslash skips itself
+    } else if (c === "\\") i++;
     else if (inString) {
       if (c === '"') inString = false;
     } else if (c === '"') inString = true;
@@ -181,14 +203,18 @@ const parseSpan = (text) => {
 };
 
 // the conversations data embedded in an inbox page's HTML, or null when the page holds
-// none. The marker is searched unquoted so both embed forms match — a plain
-// window.initial_data = {...} and an initial_data = JSON.parse("…") whose quotes ride
-// escaped — and every occurrence is walked (an inline mention in unrelated script can
-// sit before the real embed). From each marker the walk goes back over { candidates
-// (a bounded window: the marker sits near its object's opening brace) and takes the
-// first span that parses to an object with a conversations array — an inner candidate
-// (a row object between the outer brace and the marker) parses but holds no array, so
-// the walk keeps going back, then on to the next occurrence
+// none. The marker is hasConversationsData — seen in Deck's 12-02 field-probe container
+// dump (initial_data -> {"hasConversationsData":true,"conversations":[...]}), relayed
+// through the driver; it is the parser's only anchor. It is searched unquoted so both
+// embed forms match — a plain window.initial_data = {...} and an initial_data =
+// JSON.parse("…") whose quotes ride escaped — and every occurrence is walked (an inline
+// mention in unrelated script can sit before the real embed). From each marker the walk
+// goes back over { candidates within a bounded 2000-char window and takes the first span
+// that parses to an object with a conversations array — an inner candidate (a row object
+// between the outer brace and the marker) parses but holds no array, so the walk keeps
+// going back, then on to the next occurrence. The window holds because the probe showed
+// the marker first in the blob, near its object's opening brace; a marker placed after a
+// large rows array would fall outside it
 const extractConversationsData = (html) => {
   const text = html || "";
   let at = text.indexOf("hasConversationsData");
@@ -212,19 +238,24 @@ const extractConversationsData = (html) => {
 const INBOX_TRANSPORT_ERROR = "Couldn't load your inbox pages — check your connection and try again.";
 const INBOX_READ_ERROR = "Couldn't read your inbox list — you may be signed out of Etsy, or Etsy changed its pages.";
 
+// the walk's own ceiling when no caller names one; the page's capped line quotes it
+const DEFAULT_MAX_PAGES = 50;
+
 // every conversation in the signed-in inbox: /messages/?page=N from page 1, each page's
 // embedded data extracted and mapped to checklist rows, ids deduped across pages (a
-// null row or one without a conversation_id is skipped, not listed). A page that adds
-// nothing new ends the walk (pages counts the pages that contributed); the maxPages cap
-// ends it too, never silently and never past one last useless sleep. A transport
-// failure throws INBOX_TRANSPORT_ERROR, a page with no conversations data
-// INBOX_READ_ERROR — so the loop can neither spin nor pass a half-read inbox off as
-// the whole thing
+// null row, one without a conversation_id, or one whose id isn't digits is skipped, not
+// listed — only ids the save flow could use). A fixed-size pagination never returns a
+// short non-final page, so a page shorter than page 1's raw count ends the walk on
+// itself (probe: 20 rows a page); a full-length page that adds nothing new is the
+// backup stop. The maxPages cap ends the walk too, never silently and never past one
+// last useless sleep. A transport failure throws INBOX_TRANSPORT_ERROR, a page with no
+// conversations data INBOX_READ_ERROR — so the loop can neither spin nor pass a
+// half-read inbox off as the whole thing
 const listInboxConversations = async ({
   fetch = (...args) => globalThis.fetch(...args),
   sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
   pauseMs = 400,
-  maxPages = 50,
+  maxPages = DEFAULT_MAX_PAGES,
   timeoutMs = 60_000,
   onProgress,
 } = {}) => {
@@ -233,6 +264,7 @@ const listInboxConversations = async ({
   const rows = [];
   const seen = new Set();
   let pages = 0;
+  let pageSize = null;
   for (;;) {
     const n = pages + 1;
     let text;
@@ -246,10 +278,12 @@ const listInboxConversations = async ({
     }
     const data = extractConversationsData(text);
     if (!data) throw new Error(INBOX_READ_ERROR);
+    if (pageSize == null) pageSize = data.conversations.length;
     let added = 0;
     for (const c of data.conversations) {
-      // a row that carries no id has nothing to check or save: skip it, keep its neighbors
-      if (c == null || c.conversation_id == null) continue;
+      // a row without a digits-only id has nothing to check or save (and the page's
+      // removal helper only ever sees digits): skip it, keep its neighbors
+      if (c == null || !/^\d+$/.test(String(c.conversation_id))) continue;
       const id = String(c.conversation_id);
       if (seen.has(id)) continue;
       seen.add(id);
@@ -264,11 +298,15 @@ const listInboxConversations = async ({
       });
     }
     if (onProgress) onProgress(n, rows.length);
-    if (!added) break;
+    // the short page is the last one: it still contributed its rows and counts as a
+    // page, but the walk ends on it, without a sleep after
+    const short = data.conversations.length < pageSize;
+    if (!added && !short) break;
     pages++;
     // the cap ends the walk without an error, but never silently — and without a final
     // sleep nobody waits on
     if (pages >= maxPages) return { rows, pages, stoppedAtCap: true };
+    if (short) break;
     await sleep(pauseMs);
   }
   return { rows, pages, stoppedAtCap: false };
@@ -356,4 +394,4 @@ const prefillState = (pathname = "", { hasTab = true } = {}) => {
   };
 };
 
-export { messagesIn, parseIds, ignoredTokens, ignoredLine, prefillState, collectConversations, serializePayload, outputName, finishMessage, failureLines, counted, extractConversationsData, listInboxConversations, rowText };
+export { messagesIn, parseIds, ignoredTokens, ignoredLine, prefillState, collectConversations, serializePayload, outputName, finishMessage, failureLines, counted, extractConversationsData, listInboxConversations, rowText, DEFAULT_MAX_PAGES };
