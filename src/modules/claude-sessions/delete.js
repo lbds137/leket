@@ -128,7 +128,8 @@ export async function deleteAll(hits, { fetch: doFetch = fetch, timeoutMs = 60_0
         }
         if (rb.status === 404) return { tookAfterError: true, status: r.status, diag };
         if (rb.status === 200) {
-          const e = new Error(`${label} (still present, read back 200)`);
+          // a 408/504 read back unchanged isn't proof the delete didn't take: the gateway may still commit
+          const e = new Error(`${label} (still present, read back 200${r.status === 408 || r.status === 504 ? " — a late commit is still possible" : ""})`);
           e.kind = "confirmedNotTaken";
           e.status = r.status;
           e.diag = diag;
@@ -184,8 +185,12 @@ export async function deleteAll(hits, { fetch: doFetch = fetch, timeoutMs = 60_0
     }
     if (e.kind === "confirmedNotTaken") {
       const detail = e.diag ? ` (${e.diag})` : "";
+      // a 408/504 read back unchanged isn't proof the delete didn't take, as in del() above
+      const took = e.status === 408 || e.status === 504
+        ? "it didn't take, but a late commit is still possible"
+        : "it didn't take";
       return { deleted: 0, failed: [], uncertain: 0, stopped: true,
-        error: `First delete answered ${e.status}${detail}, and the read-back still found it (200) — it didn't take: stopped, nothing deleted.` };
+        error: `First delete answered ${e.status}${detail}, and the read-back still found it (200) — ${took}: stopped, nothing deleted.` };
     }
     if (e.kind === "errorUnverified") {
       const detail = e.diag ? ` (${e.diag})` : "";

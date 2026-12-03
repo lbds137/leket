@@ -195,7 +195,7 @@ export async function archiveAll(hits, { fetch: doFetch = fetch, list, timeoutMs
     }
     return r;
   };
-  if (!hits.length) return { archived: 0, failed: [], uncertain: 0, verifiedAfterError: 0, stopped: false };
+  if (!hits.length) return { archived: 0, failed: [], uncertain: 0, stopped: false };
   let firstStatus = null; // the POST's own answer, when it answered without erroring
   let firstErr = null; // the ambiguous outcome (5xx/408), when that's what answered
   try {
@@ -203,15 +203,15 @@ export async function archiveAll(hits, { fetch: doFetch = fetch, list, timeoutMs
     firstStatus = r.status;
   } catch (e) {
     if (e.unanswered) {
-      return { archived: 0, failed: [], uncertain: 1, verifiedAfterError: 0, stopped: true,
+      return { archived: 0, failed: [], uncertain: 1, stopped: true,
         error: `First archive got ${e.message}: stopped, nothing else archived — check the session list before running again.` };
     }
     if (e.notSent) {
-      return { archived: 0, failed: [], uncertain: 0, verifiedAfterError: 0, stopped: true,
+      return { archived: 0, failed: [], uncertain: 0, stopped: true,
         error: `First archive wasn't sent (${e.message}): stopped, nothing archived.` };
     }
     if (e.kind !== "errorUnverified") {
-      return { archived: 0, failed: [], uncertain: 0, verifiedAfterError: 0, stopped: true,
+      return { archived: 0, failed: [], uncertain: 0, stopped: true,
         error: `First archive answered with an error (${e.message}): stopped, nothing else archived.` };
     }
     // 5xx/408: the server may have committed before erroring — the proof decides
@@ -221,21 +221,23 @@ export async function archiveAll(hits, { fetch: doFetch = fetch, list, timeoutMs
   const proof = await proveFirst(hits[0], list);
   const answered = firstErr ? `${firstErr.status}${firstErr.diag ? ` (${firstErr.diag})` : ""}` : firstStatus;
   if (proof.verdict === "unverified") {
-    return { archived: 0, failed: [], uncertain: 1, verifiedAfterError: 0, stopped: true,
+    return { archived: 0, failed: [], uncertain: 1, stopped: true,
       error: `First archive answered ${answered}, but the proof ${proof.detail}: stopped, nothing else archived — it may have been archived; check the session list before running again.` };
   }
   if (proof.verdict === "notTaken") {
-    return { archived: 0, failed: [], uncertain: 0, verifiedAfterError: 0, stopped: true,
+    return { archived: 0, failed: [], uncertain: 0, stopped: true,
       error: `First archive answered ${answered}, but the fresh listing still shows it "${proof.status}", not archived: stopped, nothing else archived — it didn't take, or the list hasn't caught up; check the session list before running again.` };
   }
   if (firstErr) {
-    return { archived: 1, failed: [], uncertain: 0, verifiedAfterError: 1, stopped: true,
+    // Stop here where delete continues: archive's proof is first-item-only by design (later 5xx/408
+    // are counted uncertain, never read back), so continuing past an endpoint that has shown it can
+    // error after committing would pile up uncertains archive can't resolve; delete reads every item back inline.
+    return { archived: 1, failed: [], uncertain: 0, stopped: true,
       error: `First archive answered ${answered}, but the fresh listing shows it archived — it took despite the error: stopped, nothing else archived.` };
   }
   const failed = [];
   let archived = 1;
   let uncertain = 0;
-  let verifiedAfterError = 0;
   if (onProgress) onProgress(1, hits.length); // the proven first archive counts too: the bar never jumps 0 → 2
   for (let i = 1; i < hits.length; i++) {
     try {
@@ -260,11 +262,11 @@ export async function archiveAll(hits, { fetch: doFetch = fetch, list, timeoutMs
           remaining: hits.length - i - 1,
           uncertainLabel: "may have been archived (check the session list)",
         });
-        return { archived, failed, uncertain, ...(verifiedAfterError ? { verifiedAfterError } : {}), stopped: true,
+        return { archived, failed, uncertain, stopped: true,
           error: `Stopped after ${archived} archived${summary}: the tab left claude.ai on "${hits[i].title}" (not sent: ${e.message}).${tail}` };
       }
     }
     if (onProgress) onProgress(i + 1, hits.length);
   }
-  return { archived, failed, uncertain, ...(verifiedAfterError ? { verifiedAfterError } : {}), stopped: false };
+  return { archived, failed, uncertain, stopped: false };
 }

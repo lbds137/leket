@@ -185,7 +185,8 @@ export async function renameAll(list, { fetch: doFetch = fetch, timeoutMs = 60_0
           throw e;
         }
         if (now === title) return { tookAfterError: true, status: r.status, diag };
-        const e = new Error(`${label} (read back "${now}")`);
+        // a 408/504 read back unchanged isn't proof the write didn't take: the gateway may still commit
+        const e = new Error(`${label} (read back "${now}"${r.status === 408 || r.status === 504 ? " — a late commit is still possible" : ""})`);
         e.kind = "confirmedNotTaken";
         e.status = r.status;
         e.diag = diag;
@@ -246,9 +247,13 @@ export async function renameAll(list, { fetch: doFetch = fetch, timeoutMs = 60_0
         }
         if (err.kind === "confirmedNotTaken") {
           const detail = err.diag ? ` (${err.diag})` : "";
+          // a 408/504 read back unchanged isn't proof the write didn't take, as in the construction above
+          const took = err.status === 408 || err.status === 504
+            ? "it didn't take, but a late commit is still possible"
+            : "it didn't take";
           failed.push(`${id}: ${err.message}`);
           return { ok, failed, uncertain: 0, stopped: true,
-            error: `Stopped: the first rename answered ${err.status}${detail} and read back "${err.readBack}" — it didn't take. Nothing else was changed.` };
+            error: `Stopped: the first rename answered ${err.status}${detail} and read back "${err.readBack}" — ${took}. Nothing else was changed.` };
         }
         if (err.kind === "errorUnverified") {
           const detail = err.diag ? ` (${err.diag})` : "";

@@ -63,11 +63,12 @@ ul{padding-left:20px}
 
 <section id="archive">
 <h2>Archive sessions</h2>
-<p class="advice">Archive hides a session from the active list without deleting it: it still lists (status archived), so it can be found and brought back. The dry run lists the matches; Archive archives every one of them, shown by the search or not. Sessions already archived are skipped, never sent again.</p>
+<p class="advice">Archive hides a session from the active list without deleting it: it still lists (status archived), so it can still be found — Leket has no un-archive. The dry run lists the matches; Archive archives every one of them, shown by the search or not. Sessions already archived are skipped, never sent again.</p>
 <p><button id="archive-preset" type="button">Preset: finished cloud runs</button></p>
-<p class="advice">The preset fills the boxes for finished cloud-test runs — titles carrying "&#183; cloud test", or the old label-sha10-date form — finished only (status_bucket completed), running ones left alone (worker_status isn't running) — and lists them.</p>
+<p class="advice">The preset fills the boxes for finished cloud-test runs — titles ending in "&#183; cloud test", or the old label-sha10-date form — finished only (status_bucket completed), running ones left alone (worker_status isn't running) — and lists them.</p>
 <p><label>Title prefix <input id="archive-prefix" size="40" placeholder="titles starting with this"></label></p>
 <p><label>Title regex <input id="archive-regex" size="40" placeholder="titles matching this; prefix and regex must both match when both are set"></label></p>
+<p class="advice">The regex you type here runs in this tab, so a pathological pattern can freeze the page while it matches — your tab only; the server never sees it.</p>
 <p><label><input type="checkbox" id="archive-completed"> finished runs only (status_bucket is completed)</label> <label><input type="checkbox" id="archive-not-running"> leave running ones (worker_status isn't running)</label></p>
 <p><button id="archive-dry-run">Dry run</button></p>
 <p class="advice">The dry run lists every session and shows the ones matching the boxes: Archive archives every one of them. The search below only narrows what's shown, never what's archived.</p>
