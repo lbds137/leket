@@ -355,6 +355,15 @@
   const httpError = (status) => Object.assign(new Error(`HTTP ${status}`), { status });
   // only a numeric status counts: a timeout or network error carries none
   const refusedForGood = (status) => Number.isInteger(status) && status >= 400 && status < 500 && status !== 408 && status !== 429;
+  // Reads in flight, each with its own abort: Close and a move to another conversation abort
+  // them all at once (a deadline abort stays per-read). An aborted read surfaces exactly like
+  // its deadline twin — the fetch is cancelled and the promise rejects with the deadline's
+  // "timed out" — but the source is not blacklisted: the stall was the panel's, not the
+  // link's, so a later save may read it.
+  const cdnReads = new Set();
+  const abortCdnReads = () => {
+    for (const read of cdnReads) read.abort();
+  };
   const readCdnBlob = (src) => new Promise((resolve, reject) => {
     if (timedOutSources.has(src)) return reject(new Error("timed out"));
     if (refusedSources.has(src)) return reject(httpError(refusedSources.get(src)));
@@ -362,10 +371,17 @@
     // one of the browser's few connections to that CDN host after its deadline; the deadline
     // rejects on its own too, so a fetch that ignores the signal still cannot hold the sweep
     const ctl = new AbortController();
+    const read = {
+      abort() {
+        cdnReads.delete(read);
+        ctl.abort();
+        reject(new Error("timed out"));
+      },
+    };
+    cdnReads.add(read);
     const timer = setTimeout(() => {
       timedOutSources.add(src);
-      ctl.abort();
-      reject(new Error("timed out"));
+      read.abort();
     }, CDN_READ_MS);
     (async () => {
       const res = await fetch(src, { credentials: "omit", signal: ctl.signal });
@@ -379,9 +395,9 @@
       if (!blob.size) throw new Error("empty answer");
       return blob;
     })().then(
-      (blob) => { clearTimeout(timer); resolve(blob); },
+      (blob) => { clearTimeout(timer); cdnReads.delete(read); resolve(blob); },
       // a refused answer's unread body is cancelled too
-      (err) => { clearTimeout(timer); ctl.abort(); reject(err); },
+      (err) => { clearTimeout(timer); cdnReads.delete(read); ctl.abort(); reject(err); },
     );
   });
   // an error page starts with markup or JSON (after any UTF-8 byte-order mark and blank
@@ -906,8 +922,19 @@
       leaveHiddenPause(true);
     }
   };
+  // An idle return re-checks the move: the conversation can change while the tab sat idle
+  // (or the user navigated away and back) with no sweep running to notice it. It is the same
+  // guarded path the hidden-pause resume branch uses, and it acts only when no run is
+  // active — a running sweep's own steps, or its hidden pause (handled by
+  // onVisibilityChange above), own the check.
+  const onIdleReturn = () => {
+    if (closed || sweeping || pausedHidden) return;
+    checkMoved();
+  };
   if (typeof document.addEventListener === "function") {
     document.addEventListener("visibilitychange", onVisibilityChange);
+    document.addEventListener("focus", onIdleReturn);
+    document.addEventListener("popstate", onIdleReturn);
   }
 
   const checkMoved = () => {
@@ -917,10 +944,16 @@
       if (wasMoved && !closed) renderCounts();
       return false;
     }
+    // on the false→true transition the in-flight CDN reads have lost their page: abort them
+    // (each rejects deadline-class; callers discard on the move either way)
+    if (!wasMoved) abortCdnReads();
     stopRequested = true;
     cancelWait();
-    if (!closed) renderCounts();
-    setStatus(MOVED_TEXT, { withGroup: false, announce: true });
+    // the counts redraw once, on the false→true transition: later calls find the move
+    // already known and leave the line alone
+    if (!closed && !wasMoved) renderCounts();
+    // a confirmed Close has taken the panel away: no status, no announcement after it
+    if (!closed) setStatus(MOVED_TEXT, { withGroup: false, announce: true });
     return true;
   };
 
@@ -1025,7 +1058,12 @@
               }
               try {
                 const photo = await readPhoto(img, src);
-                if (closed || checkMoved() || !photo) return;
+                // the panel closed mid-read: nothing left to record
+                if (closed) return;
+                // the tab moved to another conversation mid-read (TASK-90)
+                if (checkMoved()) return;
+                // readPhoto bailed — itself a close or move, or nothing readable
+                if (!photo) return;
                 const { size, head, tail, blob, mime, width, height, fullSize, why, stalled } = photo;
                 clearNotCaptured(entry, slot, key);
                 entry.capturedKeys.add(key);
@@ -1053,7 +1091,10 @@
                 totalBytes += size;
                 totalPhotos++;
               } catch (err) {
-                if (closed || checkMoved()) return;
+                // the panel closed mid-read: nothing left to record
+                if (closed) return;
+                // the tab moved to another conversation mid-read (TASK-90)
+                if (checkMoved()) return;
                 if (isSlotOrKeyCaptured(entry, slot, key)) continue;
                 setNotCaptured(entry, slot, key, "photo", `fetch failed: ${(err && err.message) || String(err)}`);
               }
@@ -1611,9 +1652,13 @@
     }
     closed = true;
     stopRequested = true;
+    // nothing may keep a CDN connection open for a panel that is going away
+    abortCdnReads();
     cancelWait();
     if (typeof document.removeEventListener === "function") {
       document.removeEventListener("visibilitychange", onVisibilityChange);
+      document.removeEventListener("focus", onIdleReturn);
+      document.removeEventListener("popstate", onIdleReturn);
     }
     if (cancelHandOver) cancelHandOver();
     panel.remove();
@@ -1622,6 +1667,10 @@
   const closeAsk = document.createElement("div");
   closeAsk.id = "leket-messenger-close-ask";
   closeAsk.setAttribute("role", "status");
+  // role=status implies both; they are set explicitly so the region keeps its semantics on
+  // the implicit-role variance some engines show (the Discord collector has the same)
+  closeAsk.setAttribute("aria-live", "polite");
+  closeAsk.setAttribute("aria-atomic", "true");
   closeAsk.style.cssText = srOnly;
   panel.appendChild(closeAsk);
   panel.appendChild(statusLive);

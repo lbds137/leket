@@ -631,17 +631,28 @@
 
   // Terminal or Save status kept across later render() calls (e.g. a background Discord DOM
   // mutation, a Save fallback's temporary <a>, or pauseHidden/resumeHidden while Auto-scroll
-  // runs alongside an earlier Save message). Cleared when a new Auto-scroll run starts or
-  // right before Save's pre-export harvest (TASK-87).
+  // runs alongside an earlier Save message). Cleared when a new Auto-scroll run starts, or
+  // right before Save's pre-export harvest (TASK-87), or — for a held Save result — when an
+  // arrival carries fresh warning content (the clear matrix, kept deliberately):
+  // - Auto-scroll start clears ANY kind (the run owns the line from its first step on);
+  // - Save's pre-harvest clears ONLY save-kind holds, so a terminal Auto-scroll outcome
+  //   survives the second Save's blocked-bar wait;
+  // - an arrival releases a save-kind hold ONLY when fresh warning content appeared with it
+  //   (a blocked/ignored group newly shut, or an expand error that appeared or changed) —
+  //   the warnings render inside countsText() below, invisible while the hold stands, so
+  //   they must never be hidden (TASK-87's guarantee); a plain arrival keeps the result line.
   // kind "suffix": appended to the live counts line (Auto-scroll terminal outcomes).
   // kind "save": replaces the counts line with Save's result; live pause/rest notes still
-  // append if Auto-scroll runs alongside it, and it releases back to live counts once new
-  // unsaved messages arrive (unsaved() > 0) so fresh counts and warnings are never hidden.
+  // append if Auto-scroll runs alongside it. A save-kind hold snapshots the warning state at
+  // its set (warnShut, warnError) so render() can tell a fresh warning from a plain arrival.
   // savingWait tracks Save's 1 s blocked-bar wait separately so Auto-scroll starting or
   // finishing during that wait neither erases "Opening blocked/ignored messages…" nor gets
   // wiped when the wait ends.
   let statusHold = null;
   let savingWait = false;
+  // the blocked/ignored groups that never opened after their tries — the "WOULD NOT OPEN"
+  // count countsText() shows
+  const shutGroups = () => [...hidden.values()].filter((g) => !g.opened && g.tries >= 3).length;
   function countsText() {
     const ids = [...seen.keys()].sort((x, y) => (BigInt(x) < BigInt(y) ? -1 : 1));
     const oldest = ids.length ? seen.get(ids[0]).datetime.slice(0, 10) : "-";
@@ -652,7 +663,7 @@
     }
     const groups = [...hidden.values()];
     const opened = groups.filter((g) => g.opened).length;
-    const shut = groups.filter((g) => !g.opened && g.tries >= 3).length;
+    const shut = shutGroups();
     return `${seen.size} message${seen.size === 1 ? "" : "s"}, oldest ${oldest}` +
       (fromDom ? ` (${fromDom} from page text only)` : "") +
       (files && fileBytes >= 1048576 ? `, ≈ ${sized < files ? "at least " : ""}${humanSize(fileBytes)} in ${files} attachment file${files === 1 ? "" : "s"}` : "") +
@@ -661,7 +672,15 @@
       (expandError ? `, ERROR opening blocked/ignored messages: ${expandError}` : "");
   }
   function render() {
-    if (statusHold && statusHold.kind === "save" && unsaved() > 0) statusHold = null;
+    if (statusHold && statusHold.kind === "save" && unsaved() > 0) {
+      // an arrival releases the held Save result only when it brought fresh warning content:
+      // a group newly shut, or an expand error that appeared or changed (expandError never
+      // clears). A plain arrival keeps the result line — the held result is a real result,
+      // not a stale claim (the carried low's ask).
+      const freshWarnings = shutGroups() > statusHold.warnShut
+        || (expandError !== null && expandError !== statusHold.warnError);
+      if (freshWarnings) statusHold = null;
+    }
     const liveNote = pausedHidden ? " — paused while this tab is in the background: switch back to continue"
       : Date.now() < restUntil ? " — resting for up to a minute so the history loads at a person's pace" : "";
     let next;
@@ -832,7 +851,12 @@
     stopAuto();
     statusHold = { kind: "suffix", text: suffix };
     render();
-    announce(savingWait ? countsText() + suffix : status.textContent);
+    // what is spoken splits on Save's 1 s blocked-bar wait: while it runs, render() showed
+    // "Opening blocked/ignored messages…" without the outcome, so the outcome is assembled
+    // from the live counts plus the suffix; otherwise the line render() just wrote is
+    // already the counts line carrying it, and that exact text is spoken
+    const spoken = savingWait ? countsText() + suffix : status.textContent;
+    announce(spoken);
   };
   const step = () => {
     if (!timer) return;
@@ -964,6 +988,7 @@
     const check = dateCheck();
     if (check.first) return void check.first.focus();
     const hadHold = statusHold !== null;
+    const heldKind = statusHold ? statusHold.kind : null;
     statusHold = null;
     idle = 0;
     stopAtBadSteps = 0;
@@ -983,7 +1008,10 @@
     } else if (hadHold) {
       render();
     }
-    if (!resting && !savingWait) announce("");
+    // a released save-kind hold keeps its text in the live region until the run's first
+    // progress announce overwrites it: AT may still be reading the result the line just
+    // gave way to. The visible line still clears — the run owns it now.
+    if (!resting && !savingWait && heldKind !== "save") announce("");
     restCut = false;
     timer = setTimeout(step, left);
   });
@@ -1165,10 +1193,12 @@
       // Save never refuses (collected messages are not held back), but says what it left out
       (startDayProblem ? `; "start at" could not be read, so this save records no start-at (fix it and save again to have it checked)` : "");
     savedCount = messages.length;
-    statusHold = { kind: "save", text: resultText };
+    // the warning state rides on the hold: render() releases it on an arrival only when
+    // that state grew (see the clear matrix above countsText)
+    statusHold = { kind: "save", text: resultText, warnShut: shutGroups(), warnError: expandError };
     render();
-    // announce from local resultText: render() may release statusHold if newer unsaved
-    // messages arrived while handOver() was in flight
+    // announce from local resultText: render() keeps statusHold unless an arrival carried
+    // fresh warning content (see render()); either way the result is spoken once, here
     announce(resultText);
   }
   // one Save at a time, held until its handoff or download is done: a second press would
@@ -1207,6 +1237,10 @@
   const closeAsk = document.createElement("div");
   closeAsk.id = "leket-close-ask";
   closeAsk.setAttribute("role", "status");
+  // role=status implies both; they are set explicitly so the region keeps its semantics on
+  // the implicit-role variance some engines show
+  closeAsk.setAttribute("aria-live", "polite");
+  closeAsk.setAttribute("aria-atomic", "true");
   closeAsk.style.cssText = srOnly;
   panel.appendChild(closeAsk);
   panel.appendChild(statusLive);
