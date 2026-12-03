@@ -7,7 +7,7 @@ status: Done
 assignee:
   - leket
 created_date: '2026-11-30T19:03:00Z'
-updated_date: '2026-12-03T00:57:33Z'
+updated_date: '2026-12-03T02:45:37Z'
 labels: []
 dependencies: []
 priority: medium
@@ -43,4 +43,6 @@ Marker provenance (claude-review low 6, PR #311): the parser's only anchor, hasC
 
 - Probe 12-03 (Lila's signed-in tab via Deck, read-only GETs; raw line verbatim): `{"p1":200,"ts1":null,"p3":200,"p3redirected":false,"p3url":"https://www.etsy.com/messages/?page=3","p3len":200021,"p3hasMarker":true,"p3hasConversations":true,"p3emptyConversations":true}`. Page 3 PAST THE END: 200, not redirected, marker present, conversations array EMPTY — the exact shape the pager's empty-page stop (round 4) handles; claude-review r3 Medium 2's 404/redirect scenario is ruled out by truth, no failure-contract change.
 - Same probe, page 1: "timestamp" is NOT an epoch — 40 occurrences, first reads "timestamp":"Nov DD, YYYY" (preformatted display string, day resolution), "timestamp_short" is relative ("3w"). Deck scanned page 1 for any key holding a 10- or 13-digit number: only uuid, request_start_time, conversation_id (20x, 10 digits). NO per-conversation epoch exists in the listing. r3 Medium 1's ms/seconds frame was wrong either way; the row's date is Etsy display text and must be carried verbatim, not re-parsed through Date (the current new Date(...).toLocaleDateString only coincidentally round-trips in a US-locale browser).
+
+Merged 12-02 21:43: PR #311 (merge e891cd8, 0.20.40) — claude-review round 4 PASS on 5ad8e6a (no blocking; 6 lows carried per Lila 11-26, roles/leket-carried-lows.md #311); automerge + post-merge green; main checkout detached at e891cd8; mirror-inbox append done per the mirror rule (messages.js diff verbatim).
 <!-- SECTION:NOTES:END -->
