@@ -99,24 +99,31 @@
     let sliding = null;
     const stopSlide = () => { if (sliding) { sliding.cancel(); sliding = null; } };
     // `animate`: a move she made (a click, a key, a drag let go or called off) slides;
-    // the first placement and a stored corner arriving at load just land
-    const settle = (to, save = true, animate = save) => {
-      if (!panel.isConnected) { stopSlide(); return; }
+    // the first placement and a stored corner arriving at load just land. `force`: the
+    // initial placement runs while the panel may not be in the page yet (attach() can
+    // meet a panel before its collector inserts it), so it places anyway
+    const settle = (to, save = true, animate = save, force = false) => {
+      if (!force && !panel.isConnected) { stopSlide(); return; }
       corner = to;
       // measured with any slide still applied, so the next one starts where the panel is seen
       const from = animate ? panel.getBoundingClientRect() : null;
       stopSlide();
       place(panel, corner);
       if (from) sliding = slide(panel, from);
-      // the name starts with the visible word, so a voice command "click Move" finds it
-      grip.setAttribute("aria-label", `Move panel, now ${words(corner)}`);
+      // the name starts with the visible word, so a voice command "click Move" finds it.
+      // While the button itself holds focus, a label change is announced twice over
+      // (label + live region below); it catches up on blur instead
+      if (document.activeElement !== grip) grip.setAttribute("aria-label", `Move panel, now ${words(corner)}`);
       if (save) {
         moved = true;
         live.textContent = `Panel moved to ${words(corner)}`;
         storage()?.set({ [storageKey(panel)]: corner }).catch(() => {});
       }
     };
-    settle(corner, false);
+    settle(corner, false, false, true);
+
+    // a label settle skipped while Move held focus (above) lands here, when focus leaves
+    grip.addEventListener("blur", () => grip.setAttribute("aria-label", `Move panel, now ${words(corner)}`));
 
     grip.addEventListener("click", (e) => {
       // a keyboard press (Enter/Space: detail 0) is never a drag's trailing click
@@ -153,6 +160,14 @@
       document[fn]("keydown", cancelOnEscape, true);
       for (const type of DRAG_END_EVENTS) document[fn](type, end, true);
     };
+    // the teardown every drag end shares; callers keep their own releasePointerCapture
+    const stopDrag = () => {
+      const was = drag;
+      drag = null;
+      listenDrag(false);
+      if (was) grabbed(was.el, false);
+      return was;
+    };
     const start = (e) => {
       if (e.button !== 0 || drag) return;
       // a drag that ended without its click (a cancel) leaves no suppression behind
@@ -187,35 +202,26 @@
     };
     const end = (e) => {
       if (!drag || e.pointerId !== drag.id) return;
-      const was = drag;
-      drag = null;
-      listenDrag(false);
-      grabbed(was.el, false);
+      const was = stopDrag();
       try { was.el.releasePointerCapture(e.pointerId); } catch { /* released already */ }
       if (!was.on || !panel.isConnected) return;
       // the click that follows a drag on the Move button is the drag's, not a "next corner"
       if (was.el === grip) suppressClick = true;
       // a cancel, or capture lost (the panel left the page mid-drag), puts it back
       if (e.type !== "pointerup") { settle(corner, false, true); return; }
-      settle(nearest(panel.getBoundingClientRect(), innerWidth, innerHeight));
+      // a drop in the corner quarter the panel started in is a put-down, not a move:
+      // snap (animated) back, but save and announce only a real move
+      const to = nearest(panel.getBoundingClientRect(), innerWidth, innerHeight);
+      settle(to, to !== corner, true);
     };
     function cancelOnEscape(e) {
       // a press that hasn't moved yet is still a click in the making: pointerup ends it
       if (e.key !== "Escape" || !drag) return;
-      if (!panel.isConnected) {
-        const was = drag;
-        drag = null;
-        listenDrag(false);
-        grabbed(was.el, false);
-        return;
-      }
+      if (!panel.isConnected) { stopDrag(); return; }
       if (!drag.on) return;
-      const was = drag;
-      drag = null;
-      listenDrag(false);
+      const was = stopDrag();
       e.preventDefault();
       e.stopPropagation();
-      grabbed(was.el, false);
       try { was.el.releasePointerCapture(was.id); } catch { /* released already */ }
       if (was.el === grip) suppressClick = true;
       settle(corner, false, true);
