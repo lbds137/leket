@@ -488,6 +488,8 @@ test("page.js wires the pure decisions, and no redact remnant is left on the pag
   assert.match(src, /parseIds\(box, tabPathname\)/);
   // the failure list comes from the pure helper, not an inline copy
   assert.match(src, /failures\(failureLines\(conversations\)\)/);
+  // the picker's removal helper is the pure half's, imported — not a page copy
+  assert.match(src, /import \{[^}]*\bwithoutPickerId\b[^}]*\} from "\.\/messages\.js"/);
   // the page serializes plainly and reads no config: whoever reads the file hides names
   assert.match(src, /serializePayload\(conversations\)/);
   const html = readFileSync(new URL("../src/modules/etsy/page.html", import.meta.url), "utf8");
@@ -499,6 +501,20 @@ test("page.js wires the pure decisions, and no redact remnant is left on the pag
   assert.equal(counted(1, "message"), "1 message");
   assert.equal(counted(0, "message"), "0 messages");
   assert.equal(counted(2, "conversation"), "2 conversations");
+  // the refused-uncheck warning is one const: set once, and cleared by the three picker
+  // paths that hand the box back (a successful uncheck, a successful append, a hand
+  // edit) — while a "Found" line in the same element survives a clear that isn't its own
+  assert.match(src, /const boxWarning = "That conversation is already in the box/);
+  assert.equal([...src.matchAll(/clearBoxWarning\(\)/g)].length, 3, "the box warning clears at exactly three sites");
+  // both buttons sleep together: a Save leaves List clickable and a click there would
+  // blank the save's status line and start a second walk (and symmetric), so either
+  // handler passes the whole pair to busy
+  assert.equal([...src.matchAll(/busy\(\[/g)].length, 2, "both click handlers pass the button pair to busy");
+  assert.match(src, /busy\(\[e\.currentTarget, \$\("etsy-run"\)\]/);
+  assert.match(src, /busy\(\[e\.currentTarget, \$\("etsy-list"\)\]/);
+  // the partial list's line composes "warn" onto the element's at-rest advice class —
+  // "warn" alone would strip .advice{color:var(--muted)} and the line loses its muted look
+  assert.match(src, /className = "advice warn"/);
   // a download Chrome refuses outright frees its blob URL before the run's catch narrates it
   const code = src.split("\n").filter((l) => !/^\s*\/\//.test(l)).join("\n");
   assert.match(code, /saved = await trackDownload\([\s\S]*?\} catch \(err\) \{\s*URL\.revokeObjectURL\(blobUrl\);\s*throw err;\s*\}/);

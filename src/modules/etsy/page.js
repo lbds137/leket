@@ -4,7 +4,7 @@
 // riding the manifest's etsy.com host permission; the popup passes the matched tab's id
 // as a query, so the ids box can prefill from the open /messages/<id> tab.
 import { match } from "../registry.js";
-import { parseIds, ignoredTokens, ignoredLine, prefillState, collectConversations, serializePayload, outputName, finishMessage, failureLines, counted, listInboxConversations, rowText } from "./messages.js";
+import { parseIds, ignoredTokens, ignoredLine, withoutPickerId, prefillState, collectConversations, serializePayload, outputName, finishMessage, failureLines, counted, listInboxConversations, rowText } from "./messages.js";
 import { trackDownload } from "../../lib/download.js";
 
 const $ = (id) => document.getElementById(id);
@@ -19,6 +19,16 @@ const failures = (items) => fails.replaceChildren(...items.map((t) => {
   li.textContent = t;
   return li;
 }));
+// the refused uncheck's one warning — named once so the set site and the clear sites can
+// never drift apart. A clear erases only this exact text (a "Found" line in the same
+// element survives), and the three picker paths that hand the box back — a successful
+// uncheck, a successful append, a hand edit — all run it
+const boxWarning = "That conversation is already in the box — remove it there.";
+const clearBoxWarning = () => {
+  if (listStatus.textContent !== boxWarning) return;
+  listStatus.hidden = true;
+  listStatus.textContent = "";
+};
 
 // runs are one-at-a-time in practice, but a no-word save outlives its click: a second
 // run must not have the first run's late end overwrite its line, so every run carries
@@ -58,6 +68,7 @@ const syncPickBoxes = () => {
 };
 idsInput.addEventListener("input", () => {
   idsTouched();
+  clearBoxWarning();
   syncPickBoxes();
 });
 const applyPrefill = (pathname, opts) => {
@@ -89,32 +100,25 @@ const prefill = async () => {
 };
 const prefillDone = prefill();
 
-// a button sleeps while its run is in flight, so a double click can't double-download
-const busy = async (button, run) => {
-  button.disabled = true;
+// a run sleeps BOTH buttons while it is in flight: a Save leaves List clickable, and a
+// click there would blank the save's status line and start a second concurrent etsy.com
+// walk — a List during a Save is symmetric — so the whole pair disables for the duration
+// of either run and wakes after it
+const busy = async (buttons, run) => {
+  for (const b of buttons) b.disabled = true;
   try {
     await run();
   } finally {
-    button.disabled = false;
+    for (const b of buttons) b.disabled = false;
   }
 };
-
-// one whole token equal to the id — with its surrounding separator run — out of the
-// box's text; every other byte stays exactly as it was written, and the trailing
-// separator the dropped token leaves behind is tidied away
-const withoutPickerId = (text, id) =>
-  [...text.matchAll(/([\s,]*)([^\s,]+)([\s,]*)/g)]
-    .filter((m) => m[2] !== id)
-    .map((m) => m[0])
-    .join("")
-    .replace(/[\s,]+$/, "");
 
 // the inbox checklist: page the inbox itself, one checkbox per conversation, and a
 // checked row adds its id to the box above the paste flow — never clobbering what the
 // box already holds (the prefilled tab id included), so the Save button stays the only
 // save path. Unchecking takes back only what the picker appended while it still owns the
 // box. Errors reach the main status line, like the save flow's
-$("etsy-list").addEventListener("click", (e) => busy(e.target, async () => {
+$("etsy-list").addEventListener("click", (e) => busy([e.currentTarget], async () => {
   await prefillDone;
   // a listing clears the main status line: a previous run's warn must not survive into
   // the picker's own status flow
@@ -125,16 +129,10 @@ $("etsy-list").addEventListener("click", (e) => busy(e.target, async () => {
   // onProgress overwrites this at page 1; without it a rerun shows the previous list's
   // last line until the first page lands
   listStatus.textContent = "Reading your inbox — keep this tab open.";
-  try {
-    const { rows, pages, stoppedAtCap, maxPages } = await listInboxConversations({
-      // the smoke harness seeds a fast pause on its Etsy page, as for the save flow
-      ...(globalThis.__leketSmokePauseMs ? { pauseMs: Number(globalThis.__leketSmokePauseMs) } : {}),
-      onProgress: (n, found) => {
-        listStatus.textContent = `Reading your inbox, page ${n} — ${counted(found, "conversation")} so far — keep this tab open.`;
-      },
-    });
-    // the new rows are built off-DOM and swapped in only after the await succeeded: a
-    // failed re-list keeps the previous checklist on screen, boxes and all
+  // the rows become checkboxes off-DOM and swap in only once there is a swap-worthy
+  // result: a failure without renderable rows keeps the previous checklist on screen,
+  // boxes and all
+  const renderRows = (rows) => {
     const fresh = document.createDocumentFragment();
     for (const row of rows) {
       const box = document.createElement("input");
@@ -148,12 +146,13 @@ $("etsy-list").addEventListener("click", (e) => busy(e.target, async () => {
             // claims a removal that didn't happen, and the picker's own line says where
             // to remove it
             listStatus.hidden = false;
-            listStatus.textContent = "That conversation is already in the box — remove it there.";
+            listStatus.textContent = boxWarning;
             syncPickBoxes();
             return;
           }
           idsInput.value = withoutPickerId(idsInput.value, row.id);
           pickerIds.delete(row.id);
+          clearBoxWarning();
           syncPickBoxes();
           return;
         }
@@ -165,6 +164,7 @@ $("etsy-list").addEventListener("click", (e) => busy(e.target, async () => {
         pickerIds.add(row.id);
         pickerOwnsBox = true;
         markBoxEdited();
+        clearBoxWarning();
         syncPickBoxes();
       });
       const label = document.createElement("label");
@@ -179,15 +179,37 @@ $("etsy-list").addEventListener("click", (e) => busy(e.target, async () => {
     // not reset — the box content is unchanged, so the picker's ownership claims stay
     // valid
     syncPickBoxes();
+  };
+  try {
+    const { rows, pages, stoppedAtCap, maxPages } = await listInboxConversations({
+      // the smoke harness seeds a fast pause on its Etsy page, as for the save flow
+      ...(globalThis.__leketSmokePauseMs ? { pauseMs: Number(globalThis.__leketSmokePauseMs) } : {}),
+      onProgress: (n, found) => {
+        listStatus.hidden = false;
+        listStatus.textContent = `Reading your inbox, page ${n} — ${counted(found, "conversation")} so far — keep this tab open.`;
+      },
+    });
+    renderRows(rows);
+    listStatus.hidden = false;
     listStatus.textContent = `Found ${counted(rows.length, "conversation")} across ${counted(pages, "page")}`
       + (stoppedAtCap ? `, stopped at the ${maxPages}-page cap — some may be missing` : "") + ".";
   } catch (err) {
-    listStatus.hidden = true;
-    say((err && err.message) || String(err), "warn");
+    // a mid-walk transport failure names what it gathered (err.rows, err.stoppedAt):
+    // those rows render as the partial list they are — never as the whole inbox
+    if (Array.isArray(err && err.rows) && err.rows.length) {
+      renderRows(err.rows);
+      listStatus.hidden = false;
+      listStatus.className = "advice warn";
+      listStatus.textContent = `Found ${counted(err.rows.length, "conversation")} on pages 1..${err.stoppedAt - 1}`
+        + ` — page ${err.stoppedAt} failed to load; re-list to try again.`;
+    } else {
+      listStatus.hidden = true;
+      say((err && err.message) || String(err), "warn");
+    }
   }
 }));
 
-$("etsy-run").addEventListener("click", (e) => busy(e.target, async () => {
+$("etsy-run").addEventListener("click", (e) => busy([e.currentTarget], async () => {
   await prefillDone;
   const seq = ++runSeq;
   prefillNote.textContent = "";
