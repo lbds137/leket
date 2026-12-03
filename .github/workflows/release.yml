@@ -66,12 +66,20 @@ jobs:
             esac
           fi
           # a tag already there (a run that died after creating it) must name this commit,
-          # or the zip would ship this commit's code under another commit's tag. ^{} is an
-          # annotated tag's commit; a lightweight tag has only the plain line
-          tags=$(git ls-remote --tags "https://github.com/$REPO.git" "refs/tags/v$v" "refs/tags/v$v^{}")
-          tagged=$(awk '$2 ~ /\^\{\}$/ { print $1 }' <<< "$tags")
-          [ -n "$tagged" ] || tagged=$(awk 'NR==1 { print $1 }' <<< "$tags")
-          if [ -n "$tagged" ] && [ "$tagged" != "$GITHUB_SHA" ]; then
+          # or the zip would ship this commit's code under another commit's tag. Asked via
+          # gh api like everything else in this step; matching-refs matches prefixes, so
+          # select the exact ref. An annotated tag's ref names the tag object: peel it
+          refout=$(gh api "repos/$REPO/git/matching-refs/tags/v$v" --jq ".[] | select(.ref == \"refs/tags/v$v\") | .object.sha + \" \" + .object.type" 2>&1) || { echo "::error::Could not read tag v$v: $refout"; exit 1; }
+          if [ -n "$refout" ]; then
+            sha=$(awk '{ print $1 }' <<< "$refout")
+            if [ "$(awk '{ print $2 }' <<< "$refout")" = tag ]; then
+              sha=$(gh api "repos/$REPO/git/tags/$sha" --jq .object.sha)
+            fi
+            if [ "$sha" != "$GITHUB_SHA" ]; then
+              echo "::error::Tag v$v names $sha, not $GITHUB_SHA (main's head), and its release has no leket-$v.zip. Bump the version, or delete the tag and its release by hand and run this again."
+              exit 1
+            fi
+          fi
             echo "::error::Tag v$v names $tagged, not $GITHUB_SHA (main's head), and its release has no leket-$v.zip. Bump the version, or delete the tag and its release by hand and run this again."
             exit 1
           fi

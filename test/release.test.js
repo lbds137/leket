@@ -25,7 +25,10 @@ test("the release holds the manifest, LICENSE and the files only a string names"
 
 // the inverse: a file the walker can't see (a new kind of reference) would quietly drop
 // out of the release. Every file under src/ and icons/ ships, is the CLI's (reachable
-// from bin/leket.js), or is named here with its reason
+// from bin/leket.js), or is named here with its reason. Gap: a file both sides use
+// counts as the CLI's even when the extension loads it in a form the scanner misses
+// (shared modules like src/modules/youtube/extract.js), so for those this guard alone
+// proves nothing — the release smoke covers only the flows it runs
 const NOT_SHIPPED = {
   "icons/source/": "the SVGs the PNGs are drawn from; Chrome loads the PNGs",
 };
@@ -68,6 +71,10 @@ test("references: a root path with a leading slash, and image or font types", ()
 test("references: .mjs modules, data-src and stylesheets", () => {
   assert.deepEqual(references("src/a.mjs", `import { x } from "./b.mjs";`), ["src/b.mjs"]);
   assert.deepEqual(references("src/p.html", `<img data-src="lazy.png" src="real.png">`), ["src/real.png"]);
+  // an HTML attribute resolves relatively and never also reads as a root path
+  // (the root-literal scan is scripts-only)
+  assert.deepEqual(references("src/modules/x/p.html", `<img src="icons/a.png"><script src="/src/popup.js"></script>`),
+    ["src/modules/x/icons/a.png", "src/popup.js"]);
   assert.deepEqual(references("src/s.css", `@import "base.css"; .a { background: url(img/bg.png) } .b { src: url("data:x") }`),
     ["src/base.css", "src/img/bg.png"]);
 });
@@ -88,6 +95,8 @@ test("closure: a missing file, a climb out, a symlink or an unknown manifest key
   writeFileSync(join(dir, "src", "plain.js"), "");
   assert.throws(() => closure(dir, ["linked/plain.js"]), /loads linked\/plain\.js, under the symlink linked/);
   assert.throws(() => manifestFiles({ manifest_version: 3, sandbox: { pages: ["s.html"] } }), /"sandbox", which tools\/release\.js doesn't read/);
+  assert.throws(() => manifestFiles({ manifest_version: 3, web_accessible_resources: [{ resources: ["icons/*.png"], matches: [] }] }),
+    /names a pattern \(icons\/\*\.png\)/);
   // LICENSE goes through the same check
   writeFileSync(join(dir, "manifest.json"), JSON.stringify({ manifest_version: 3, version: "1.0.0" }));
   assert.throws(() => releaseFiles(dir), /loads LICENSE, which isn't there/);
