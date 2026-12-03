@@ -114,18 +114,22 @@ test("the zip holds leket/<each release file>, deflated, named for the manifest'
   assert.deepEqual(readdirSync(dir), [`leket-${version()}.zip`], "the staging folder is gone");
 });
 
-// release.yml's shell has no CI check that catches a broken block (a review round of
-// #229 left a stray `fi` behind an edit, and the workflow only fails live), so parse it
-test("every run block in release.yml parses as bash", (t) => {
+// the workflows' shell has no CI check that catches a broken block (a review round of
+// #229 left a stray `fi` behind an edit, and the workflow only fails live), so parse them
+test("every run block in every workflow file parses as bash", (t) => {
   try { execFileSync("python3", ["-I", "-c", "import yaml"], { stdio: "ignore" }); }
   catch { t.skip("PyYAML not installed"); return; }
+  const files = readdirSync(join(ROOT, ".github", "workflows")).filter((f) => f.endsWith(".yml") || f.endsWith(".yaml"));
   execFileSync("python3", ["-I", "-c", [
     "import subprocess, sys, yaml",
-    "wf = yaml.safe_load(open(sys.argv[1]))",
-    "blocks = [s['run'] for j in wf['jobs'].values() for s in j.get('steps', []) if s.get('run')]",
-    "assert blocks, 'no run blocks found'",
-    "for b in blocks:",
-    "    p = subprocess.run(['bash', '-n'], input=b, text=True, capture_output=True)",
-    "    assert p.returncode == 0, 'a run block fails bash -n:\\n' + p.stderr",
-  ].join("\n"), join(ROOT, ".github", "workflows", "release.yml")], { stdio: "inherit" });
+    "checked = 0",
+    "for path in sys.argv[1:]:",
+    "    wf = yaml.safe_load(open(path))",
+    "    blocks = [s['run'] for j in wf['jobs'].values() for s in j.get('steps', []) if s.get('run')]",
+    "    for b in blocks:",
+    "        p = subprocess.run(['bash', '-n'], input=b, text=True, capture_output=True)",
+    "        assert p.returncode == 0, path + ': a run block fails bash -n:\\n' + p.stderr",
+    "    checked += len(blocks)",
+    "assert checked, 'no run blocks found in any workflow'",
+  ].join("\n"), ...files.map((f) => join(ROOT, ".github", "workflows", f))], { stdio: "inherit" });
 });

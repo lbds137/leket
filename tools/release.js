@@ -8,7 +8,8 @@
 //     a manifest key this file doesn't know throws, since it may name files;
 //   - an HTML page's <script src>, <link href> and <img src> (<iframe>, <source>,
 //     <video> and <audio> src, importScripts() and new Worker() are not followed — none
-//     today; a new one reds the orphan test unless the CLI loads the file too);
+//     today; a new one reds the orphan test unless something else already reaches the
+//     file, the CLI included);
 //   - a script's static imports (`import ... from`, `export ... from`, bare `import "x"`)
 //     and literal dynamic imports;
 //   - a stylesheet's @import and url(...);
@@ -170,7 +171,7 @@ export function writeZip(outDir, root = ROOT) {
       utimesSync(join(stage, FOLDER, f), STAMP, STAMP);
     }
     // -X: no extra attributes (uid/gid, times beyond the DOS stamp); -D: no folder entries;
-    // TZ=UTC: a DOS stamp is local time, so pin the zone for byte-identical builds anywhere
+    // TZ=UTC: a DOS stamp is local time, so the stamps don't vary with the builder's zone
     execFileSync("zip", ["-qrXD", join(stage, "out.zip"), FOLDER], { cwd: stage, stdio: ["ignore", "ignore", "inherit"], env: { ...process.env, TZ: "UTC" } });
     renameSync(join(stage, "out.zip"), zip);
     return zip;
