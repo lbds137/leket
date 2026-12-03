@@ -37,3 +37,11 @@ test("Messenger's read.js copy gives the same answers (a page script can't impor
   vm.runInNewContext(src, { module: mod });
   for (const [args, want] of CASES) assert.equal(mod.exports.plural(...args), want, JSON.stringify(args));
 });
+
+test("the YouTube driver's inline copy gives the same answers (executeScript serializes it, so it can't import)", () => {
+  const src = readFileSync(new URL("../src/modules/youtube/driver.js", import.meta.url), "utf8");
+  const line = src.match(/^  const plural = (.+);$/m);
+  assert.ok(line, "driver.js no longer carries a `  const plural = …;` line");
+  const plural = vm.runInNewContext(`(${line[1]})`);
+  for (const [args, want] of CASES) assert.equal(plural(...args), want, JSON.stringify(args));
+});

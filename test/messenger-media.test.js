@@ -191,3 +191,11 @@ test("exportStatus uses 'it' for 1 unfinished part and 'them' for more", () => {
     cls: "warn",
   });
 });
+
+test("exportStatus defaults both counts to zero when they are omitted", () => {
+  const countsText = "2 messages saved";
+  assert.deepEqual(exportStatus({ countsText }), {
+    text: `Saved ${countsText}. Every part is downloaded.`,
+    cls: "ok",
+  });
+});
