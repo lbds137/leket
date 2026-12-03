@@ -191,8 +191,10 @@ Gem: # \*G\* \[a\](b) \<i\> \`x\`, -  Studio
   assert.ok(gemOf("y was used in this chat  was used in this chat").includes("\nGem: y was used in this chat\n"));
   const t0 = performance.now();
   gemOf(`x${" ".repeat(20000)}y`);
+  assert.ok(performance.now() - t0 < 500, "long non-matching space run finishes within its own regression budget");
+  const t1 = performance.now();
   const matchedGem = gemOf(`x${" ".repeat(20000)} was used in this chat`);
-  assert.ok(performance.now() - t0 < 1000, "long matching and non-matching space runs finish within the regression budget");
+  assert.ok(performance.now() - t1 < 500, "long matching space run finishes within its own regression budget");
   assert.ok(matchedGem.includes("\nGem: x\n"), matchedGem);
   // a chat sent by --folders into the canvas folder never takes a canvas's file name
   const at = "2025-01-01T01:00:00Z";
@@ -580,6 +582,21 @@ test("readSiteCopies: follows symlinks to files, skips broken and directory syml
   const copies = await readSiteCopies(site);
   assert.deepEqual(copies.map((c) => c.id), ["aaa111"]);
   assert.equal(copies[0].text, sample);
+});
+
+test("readSiteCopies: a non-hex symlink to a file throws like a regular file would", async (t) => {
+  const dir = tmp(), site = join(dir, "site"), real = join(dir, "real");
+  mkdirSync(site); mkdirSync(real);
+  writeFileSync(join(real, "copy.txt"), siteCopy("aaa111", [{ at: at("2025-03-01T09:00:00.000Z"), prompt: "hi", drafts: [] }]));
+  try {
+    symlinkSync(join(real, "copy.txt"), join(site, "notes.txt"), "file");
+  } catch (err) {
+    if (err.code === "EPERM" || err.code === "EACCES") { t.skip("cannot create symlinks in this environment"); return; }
+    throw err;
+  }
+  // a symlink whose target is a file reaches the same name check as a regular file
+  // (a broken or folder symlink is skipped before it)
+  await assert.rejects(readSiteCopies(site), /notes\.txt isn't named for a chat id/);
 });
 
 test("readSiteCopies: rejects duplicate chat ids across .txt/.TXT", async (t) => {

@@ -603,6 +603,22 @@ test("redact: underscore-delimited paths and filename-derived ids are redacted a
   const explicit = { ...run([{ ...prompt(0, "Hi"), sessionId: "zorblat-0001" }]), id: "zorblat-0001", source: "/home/zorblat_project/zorblat-0001.jsonl" };
   assert.match(plan([explicit], { redaction }).files[0].text, /Claude Code session `zorblat-0001`, .*Source: `\/home\/\[old name\]_project\/\[old name\]-0001\.jsonl`\./);
 
+  // a redacted-id session and an explicit-sessionId session on one base title draw suffixes
+  // from the same taken set: the sort runs on raw ids before redaction, so with equal times
+  // the explicit one takes the plain name and the redacted one the plain counter, while an
+  // earlier redacted session leaves the explicit one the 8-character tag
+  const mixedExplicit = (n) => ({ ...run([{ ...prompt(n, "Same title"), sessionId: "aaaaaaaa-1111" }]), id: "aaaaaaaa-1111", source: "/home/me/aaaaaaaa-1111.jsonl" });
+  const mixedRedacted = (n) => noSid("quimby_fenn", "/home/quimby_fenn/quimby_fenn.jsonl", [prompt(n, "Same title"), reply(n + 1, text("From R."))]);
+  const tie = plan([mixedRedacted(0), mixedExplicit(0)], { redaction });
+  assert.deepEqual(tie.files.map((f) => f.name), ["2024-03-05 Same title.md", "2024-03-05 Same title (2).md"]);
+  assert.match(tie.files[0].text, /Claude Code session `aaaaaaaa-1111`/);
+  assert.match(tie.files[1].text, /From R\./);
+  assert.doesNotMatch(tie.files[1].text, /quimby|fenn/i);
+  const early = plan([mixedRedacted(0), mixedExplicit(2)], { redaction });
+  assert.deepEqual(early.files.map((f) => f.name), ["2024-03-05 Same title.md", "2024-03-05 Same title (aaaaaaaa).md"]);
+  assert.match(early.files[0].text, /From R\./);
+  assert.match(early.files[1].text, /Claude Code session `aaaaaaaa-1111`/);
+
   // --segments matches the raw filename-derived id, then renders the redacted id and source
   const seg = planSegments([a], [row(2, "chat.md", "quimby_fenn", at(0), at(9), "Talk")], { index: true, redaction });
   assert.doesNotMatch(seg.files[0].text, /quimby|fenn|zorblat/i);
