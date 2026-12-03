@@ -1669,8 +1669,6 @@
   closeAsk.setAttribute("role", "status");
   // role=status implies both; they are set explicitly so the region keeps its semantics on
   // the implicit-role variance some engines show (the Discord collector has the same)
-  closeAsk.setAttribute("aria-live", "polite");
-  closeAsk.setAttribute("aria-atomic", "true");
   closeAsk.style.cssText = srOnly;
   panel.appendChild(closeAsk);
   panel.appendChild(statusLive);
