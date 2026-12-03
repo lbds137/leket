@@ -192,7 +192,7 @@ test("archiveAll: the happy run POSTs each hit, proves the first in the list, an
     { fetch, list: async () => listingOf([{ id: "cse_a", status: "archived" }]), onProgress: (d, t) => progress.push([d, t]) },
   );
   assert.deepEqual({ archived: done.archived, failed: done.failed, uncertain: done.uncertain, stopped: done.stopped }, { archived: 2, failed: [], uncertain: 0, stopped: false });
-  assert.equal(done.verifiedAfterError, undefined); // absent when zero, as deleteAll's result omits it
+  assert.equal(done.verifiedAfterError, undefined); // an archiveAll result never carries it (delete's is a live, delete-side field)
   assert.deepEqual(progress, [[1, 2], [2, 2]]); // the bar never jumps 0 → 2
   assert.equal(calls.length, 2);
   assert.equal(calls[0].url, "https://claude.ai/v1/code/sessions/session_a/archive"); // cse_ in, session_ out
@@ -204,7 +204,7 @@ test("archiveAll: the happy run POSTs each hit, proves the first in the list, an
 test("archiveAll: nothing to do makes no calls", async () => {
   const { calls, fetch } = apiFetch([]);
   const done = await archiveAll([], { fetch, list: async () => new Map() });
-  assert.deepEqual(done, { archived: 0, failed: [], uncertain: 0, verifiedAfterError: 0, stopped: false });
+  assert.deepEqual(done, { archived: 0, failed: [], uncertain: 0, stopped: false });
   assert.equal(calls.length, 0);
 });
 
@@ -244,9 +244,19 @@ test("archiveAll: a 5xx that archived anyway is counted and stops the run", asyn
   const done = await archiveAll([session("cse_a", "one"), session("cse_b", "two")],
     { fetch, list: async () => listingOf([{ id: "cse_a", status: "archived" }]) });
   assert.equal(done.stopped, true);
-  assert.deepEqual({ archived: done.archived, verifiedAfterError: done.verifiedAfterError }, { archived: 1, verifiedAfterError: 1 });
+  assert.equal(done.archived, 1); // and the result no longer carries verifiedAfterError at all (delete keeps its own, live)
+  assert.equal(Object.hasOwn(done, "verifiedAfterError"), false); // the field is gone from every archiveAll result, this branch included
   assert.match(done.error, /answered 502 \(bad gateway\), but the fresh listing shows it archived — it took despite the error/);
   assert.equal(calls.length, 1); // the rest was never sent
+});
+
+test("archiveAll: the first-item proof runs through the list argument passed in", async () => {
+  const { fetch } = apiFetch([archiveRoute("cse_a", { status: 502, text: "bad gateway" })]);
+  let listed = 0;
+  const done = await archiveAll([session("cse_a", "one")],
+    { fetch, list: async () => { listed++; return listingOf([{ id: "cse_a", status: "archived" }]); } });
+  assert.equal(done.archived, 1);
+  assert.equal(listed, 1); // the proof used the caller's list, not some other listing
 });
 
 test("archiveAll: a 5xx that didn't archive is a confirmed stop, nothing archived", async () => {

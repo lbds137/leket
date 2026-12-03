@@ -442,7 +442,7 @@ const runRenames = async (list) => {
     renamePanel.say(`Renaming ${plural(ordered.length, "session")}… keep this tab open.`);
     const done = await renameAll(ordered, {
       fetch: send,
-      onProgress: (d, t) => { renamePanel.progress(d, t); renamePanel.say(`Renamed ${d} of ${t}…`); },
+      onProgress: (d, t) => { renamePanel.progress(d, t); renamePanel.say(`Processed ${d} of ${t}…`); },
     });
     renamePanel.failures(done.failed);
     if (done.stopped) {
@@ -617,7 +617,7 @@ $("delete-run").addEventListener("click", () => deleteBusy(async () => {
     deletePanel.say(`Deleting ${plural(hits.length, "session")} — the first is read back before the rest… keep this tab open.`);
     const done = await deleteAll(hits, {
       fetch: send,
-      onProgress: (d, t) => { deletePanel.progress(d, t); deletePanel.say(`Deleted ${d} of ${t}…`); },
+      onProgress: (d, t) => { deletePanel.progress(d, t); deletePanel.say(`Processed ${d} of ${t}…`); },
     });
     deletePanel.failures(done.failed);
     if (done.stopped) {
@@ -786,7 +786,7 @@ $("archive-run").addEventListener("click", () => archiveBusy(async () => {
     const done = await archiveAll(hits, {
       fetch: send,
       list: () => listSessions({ fetch: send }),
-      onProgress: (d, t) => { archivePanel.progress(d, t); archivePanel.say(`Archived ${d} of ${t}…`); },
+      onProgress: (d, t) => { archivePanel.progress(d, t); archivePanel.say(`Processed ${d} of ${t}…`); },
     });
     archivePanel.failures(done.failed);
     if (done.stopped) {
