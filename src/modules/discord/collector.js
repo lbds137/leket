@@ -644,7 +644,10 @@
   // kind "suffix": appended to the live counts line (Auto-scroll terminal outcomes).
   // kind "save": replaces the counts line with Save's result; live pause/rest notes still
   // append if Auto-scroll runs alongside it. A save-kind hold snapshots the warning state at
-  // its set (warnShut, warnError) so render() can tell a fresh warning from a plain arrival.
+  // its set (warnShutKeys, warnError) so render() can tell a fresh warning from a plain
+  // arrival. warnShutKeys is the SET of shut-group keys, not a count: a shut group can open
+  // while another newly shuts, leaving the count unchanged while the warning is fresh —
+  // only a key absent from the snapshot counts as fresh.
   // savingWait tracks Save's 1 s blocked-bar wait separately so Auto-scroll starting or
   // finishing during that wait neither erases "Opening blocked/ignored messages…" nor gets
   // wiped when the wait ends.
@@ -653,6 +656,10 @@
   // the blocked/ignored groups that never opened after their tries — the "WOULD NOT OPEN"
   // count countsText() shows
   const shutGroups = () => [...hidden.values()].filter((g) => !g.opened && g.tries >= 3).length;
+  // the same groups as shutGroups(), as a key Set: render()'s hold release compares
+  // membership, not a count — a shut group opening while another newly shuts leaves the
+  // count equal while the warning is fresh
+  const shutGroupKeys = () => new Set([...hidden].filter(([, g]) => !g.opened && g.tries >= 3).map(([k]) => k));
   function countsText() {
     const ids = [...seen.keys()].sort((x, y) => (BigInt(x) < BigInt(y) ? -1 : 1));
     const oldest = ids.length ? seen.get(ids[0]).datetime.slice(0, 10) : "-";
@@ -676,8 +683,10 @@
       // an arrival releases the held Save result only when it brought fresh warning content:
       // a group newly shut, or an expand error that appeared or changed (expandError never
       // clears). A plain arrival keeps the result line — the held result is a real result,
-      // not a stale claim (the carried low's ask).
-      const freshWarnings = shutGroups() > statusHold.warnShut
+      // not a stale claim (the carried low's ask). The shut side compares KEYS, not a count:
+      // a shut group opening while another newly shuts leaves the count equal but the
+      // warning fresh, and the fresh one must still show (TASK-87).
+      const freshWarnings = [...shutGroupKeys()].some((k) => !statusHold.warnShutKeys.has(k))
         || (expandError !== null && expandError !== statusHold.warnError);
       if (freshWarnings) statusHold = null;
     }
@@ -1194,8 +1203,10 @@
       (startDayProblem ? `; "start at" could not be read, so this save records no start-at (fix it and save again to have it checked)` : "");
     savedCount = messages.length;
     // the warning state rides on the hold: render() releases it on an arrival only when
-    // that state grew (see the clear matrix above countsText)
-    statusHold = { kind: "save", text: resultText, warnShut: shutGroups(), warnError: expandError };
+    // that state grew (see the clear matrix above countsText). The shut side snapshots the
+    // SET of shut-group keys, so a shut group opening while another newly shuts (equal
+    // count, fresh warning) still releases
+    statusHold = { kind: "save", text: resultText, warnShutKeys: shutGroupKeys(), warnError: expandError };
     render();
     // announce from local resultText: render() keeps statusHold unless an arrival carried
     // fresh warning content (see render()); either way the result is spoken once, here

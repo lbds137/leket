@@ -107,6 +107,7 @@ const WARM = [
   ["cdn-video-remount"],
   ["cdn-slot-shift"],
   ["cdn-close-abort"],
+  ["cdn-abort-keeps-source"],
 ];
 const POOL = 8;
 const warmQueue = [...WARM];
@@ -1276,4 +1277,17 @@ test("47. Close aborts a stalled CDN read in flight, deadline-class, well before
   assert.equal(page.announcedError, false, `no late error: ${JSON.stringify(page.statusAnnouncements)}`);
   assert.equal(page.postCount, 0);
   assert.equal(page.downloaded, false);
+});
+
+test("48. an external abort (a thread move) must not blacklist its CDN source: a later save reads it again (carried low)", async () => {
+  const page = await runPage("cdn-abort-keeps-source");
+  assert.equal(page.cdnAborts, 1,
+    `the move's external abort fired the stalled fetch's signal once: ${page.cdnAborts}`);
+  assert.equal(page.fetchCalls.filter((u) => u.includes("aborted_stall.jpg")).length, 2,
+    `the later save fetched the source a second time, blacklist-free: ${JSON.stringify(page.fetchCalls)}`);
+  const media = page.export.messages.find((x) => x.id === "msg-049").media;
+  assert.equal(media.length, 1,
+    `the externally aborted source is captured by the later save, not rejected "timed out": ${JSON.stringify(page.export.media_not_captured)}`);
+  assert.equal(page.export.media_not_captured.filter((x) => x.message_id === "msg-049").length, 0,
+    `no timed-out entry for the externally aborted source: ${JSON.stringify(page.export.media_not_captured)}`);
 });

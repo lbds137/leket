@@ -359,7 +359,9 @@
   // them all at once (a deadline abort stays per-read). An aborted read surfaces exactly like
   // its deadline twin — the fetch is cancelled and the promise rejects with the deadline's
   // "timed out" — but the source is not blacklisted: the stall was the panel's, not the
-  // link's, so a later save may read it.
+  // link's, so a later save may read it. The external abort also clears the read's deadline
+  // timer first, so a fetch that ignores the signal is never blacklisted by a deadline that
+  // no longer runs; only a deadline that actually fires blacklists its source.
   const cdnReads = new Set();
   const abortCdnReads = () => {
     for (const read of cdnReads) read.abort();
@@ -372,7 +374,13 @@
     // rejects on its own too, so a fetch that ignores the signal still cannot hold the sweep
     const ctl = new AbortController();
     const read = {
+      // the abort clears the deadline timer first: on the external path (abortCdnReads —
+      // Close, a move) a fetch that ignores the signal must not be blacklisted later by a
+      // deadline that no longer runs; on the deadline path the timer has already fired and
+      // blacklisted, so this clear is a no-op. Either path rejects "timed out" — an external
+      // abort must still settle the awaiting sweep. `timer` is declared below; call-time only
       abort() {
+        clearTimeout(timer);
         cdnReads.delete(read);
         ctl.abort();
         reject(new Error("timed out"));
@@ -933,8 +941,12 @@
   };
   if (typeof document.addEventListener === "function") {
     document.addEventListener("visibilitychange", onVisibilityChange);
-    document.addEventListener("focus", onIdleReturn);
-    document.addEventListener("popstate", onIdleReturn);
+  }
+  // popstate is dispatched at window and never reaches document, and a tab-regain focus
+  // fires on window (element focus does not bubble): the idle-return pair listens there
+  if (typeof window.addEventListener === "function") {
+    window.addEventListener("focus", onIdleReturn);
+    window.addEventListener("popstate", onIdleReturn);
   }
 
   const checkMoved = () => {
@@ -1657,8 +1669,10 @@
     cancelWait();
     if (typeof document.removeEventListener === "function") {
       document.removeEventListener("visibilitychange", onVisibilityChange);
-      document.removeEventListener("focus", onIdleReturn);
-      document.removeEventListener("popstate", onIdleReturn);
+    }
+    if (typeof window.removeEventListener === "function") {
+      window.removeEventListener("focus", onIdleReturn);
+      window.removeEventListener("popstate", onIdleReturn);
     }
     if (cancelHandOver) cancelHandOver();
     panel.remove();
