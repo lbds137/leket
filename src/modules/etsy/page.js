@@ -109,7 +109,7 @@ const busy = async (buttons, run) => {
   try {
     await run();
   } finally {
-    for (const b of buttons) b.disabled = false;
+    buttons[0].disabled = false;
   }
 };
 
@@ -118,7 +118,7 @@ const busy = async (buttons, run) => {
 // box already holds (the prefilled tab id included), so the Save button stays the only
 // save path. Unchecking takes back only what the picker appended while it still owns the
 // box. Errors reach the main status line, like the save flow's
-$("etsy-list").addEventListener("click", (e) => busy([e.currentTarget], async () => {
+$("etsy-list").addEventListener("click", (e) => busy([e.currentTarget, $("etsy-run")], async () => {
   await prefillDone;
   // a listing clears the main status line: a previous run's warn must not survive into
   // the picker's own status flow
@@ -209,7 +209,7 @@ $("etsy-list").addEventListener("click", (e) => busy([e.currentTarget], async ()
   }
 }));
 
-$("etsy-run").addEventListener("click", (e) => busy([e.currentTarget], async () => {
+$("etsy-run").addEventListener("click", (e) => busy([e.currentTarget, $("etsy-list")], async () => {
   await prefillDone;
   const seq = ++runSeq;
   prefillNote.textContent = "";
