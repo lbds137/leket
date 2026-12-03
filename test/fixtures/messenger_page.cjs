@@ -80,6 +80,10 @@ const cdnStore = new Map([
   ["https://scontent.xx.fbcdn.net/v/t1/moved.jpg", { bytes: makeJpegBytes(112), type: "image/jpeg", url: "https://images.example.org/moved.jpg" }],
   ["https://scontent.xx.fbcdn.net/v/t1/partial.jpg", { status: 206 }],
   ["https://scontent.xx.fbcdn.net/v/t1/stalled.jpg", { stall: true }],
+  // cdn-abort-keeps-source: a fetch that ignores its signal and never settles — the shape
+  // only a deadline abort may blacklist; see the fakeFetch hardStall branch. The bytes
+  // answer once the external abort has been observed (a later save reads it again)
+  ["https://scontent.xx.fbcdn.net/v/t1/aborted_stall.jpg", { hardStall: true, bytes: makeJpegBytes(160), type: "image/jpeg" }],
   ["https://scontent.xx.fbcdn.net/v/t1/labelled_html.jpg", { bytes: makeJpegBytes(113), type: "text/html" }],
   ["https://scontent.xx.fbcdn.net/v/t1/octet.jpg", { bytes: makeJpegBytes(114), type: "application/octet-stream" }],
   ["https://scontent.xx.fbcdn.net/v/t1/fake_jpeg.jpg", { bytes: Buffer.from("\n<!doctype html><p>error</p>"), type: "image/jpeg" }],
@@ -463,7 +467,7 @@ for (let i = 0; i < TOTAL_ROWS; i++) {
   } else if (i === 40) {
     bits = 3;
     text = "media row with small icons and one real photo";
-  } else if ((i >= 44 && i <= 48 && (scenario === "settled" || scenario === "cdn" || scenario === "cdn-full")) || (((i >= 49 && i <= 59) || i === 36 || i === 37) && scenario === "cdn-full") || (i === 48 && (scenario === "cdn-stall" || scenario === "cdn-mime" || scenario === "cdn-close-abort")) || ((i === 44 || i === 45) && scenario === "cdn-remount-outcome") || (i === 44 && isReadPhotoInterrupt) || (i === 44 && scenario === "cdn-slot-shift") || (i === 45 && scenario === "cdn-video-remount")) {
+  } else if ((i >= 44 && i <= 48 && (scenario === "settled" || scenario === "cdn" || scenario === "cdn-full")) || (((i >= 49 && i <= 59) || i === 36 || i === 37) && scenario === "cdn-full") || (i === 48 && (scenario === "cdn-stall" || scenario === "cdn-mime" || scenario === "cdn-close-abort" || scenario === "cdn-abort-keeps-source")) || ((i === 44 || i === 45) && scenario === "cdn-remount-outcome") || (i === 44 && isReadPhotoInterrupt) || (i === 44 && scenario === "cdn-slot-shift") || (i === 45 && scenario === "cdn-video-remount")) {
     bits = 3;
     text = `https media row ${i}`;
   } else if (i === 42 || i === 43) {
@@ -907,14 +911,16 @@ function buildRowDom(spec) {
       naturalHeight: late ? 200 : 0,
       getBoundingClientRect: () => ({ width: 200, height: 200 }),
     }));
-  } else if (spec.index === 48 && (scenario === "cdn" || scenario === "cdn-stall" || scenario === "cdn-mime" || scenario === "cdn-close-abort")) {
+  } else if (spec.index === 48 && (scenario === "cdn" || scenario === "cdn-stall" || scenario === "cdn-mime" || scenario === "cdn-close-abort" || scenario === "cdn-abort-keeps-source")) {
     // CDN answers that are not a usable photo: an error page with 200, a redirect off the
     // CDN and a partial 206; cdn-stall: a read that never finishes; cdn-mime: labels that
-    // disagree with the bytes; cdn-close-abort: the same stall, with Close confirmed mid-read
+    // disagree with the bytes; cdn-close-abort: the same stall, with Close confirmed mid-read;
+    // cdn-abort-keeps-source: a signal-ignoring stall whose source must survive a move's abort
     const names = {
       cdn: ["error_page", "moved", "partial"],
       "cdn-stall": ["stalled"],
       "cdn-close-abort": ["stalled"],
+      "cdn-abort-keeps-source": ["aborted_stall"],
       "cdn-mime": ["labelled_html", "octet", "fake_jpeg", "bom_json", "plain_error", "blank_text", "bom_blank", "avif"],
     }[scenario];
     for (const name of names) {
@@ -1146,9 +1152,13 @@ const fireVisibility = (hidden) => {
   document.visibilityState = hidden ? "hidden" : "visible";
   for (const fn of [...docListeners.visibilitychange]) fn({ type: "visibilitychange" });
 };
-// dispatch a non-visibility document event (focus, popstate) at the collector's listeners
-const fireDocEvent = (type) => {
-  for (const fn of [...(docListeners[type] || [])]) fn({ type });
+// window-level listeners live in their own registry: the sandbox global is the collector's
+// `window` (sandbox.window = sandbox below), so its add/removeEventListener take the
+// non-message types. fireWinEvent calls ONLY the window registry — a fall-through to
+// document's listeners would hide a wrong registration target again
+const winListeners = {};
+const fireWinEvent = (type) => {
+  for (const fn of [...(winListeners[type] || [])]) fn({ type });
 };
 
 const document = {
@@ -1268,6 +1278,9 @@ let lateBitmapCloses = 0;
 let bitmapCalls = 0;
 let releaseHang = null;
 let interruptDone = false;
+// cdn-abort-keeps-source: flips once the stalled fetch's signal observes the external abort;
+// the same source then answers 200 so a second read can prove it was not blacklisted
+let hardStallAborted = false;
 let startDisabledAtClose = null;
 const triggerConfirmedClose = () => {
   const cb = findButton("Close");
@@ -1308,6 +1321,22 @@ const fakeFetch = async (url, opts) => {
           triggerConfirmedClose();
         }
       });
+    }
+    // cdn-abort-keeps-source: the first read is a fetch that ignores its signal and NEVER
+    // settles (the shape only a real deadline may blacklist). The move is observed through
+    // the hidden-pause resume path — the only move check that can run while this read is
+    // parked: hide, move, come back, synchronously, exactly as cdn-close-abort arms its
+    // Close mid-fetch, before the virtual pump can advance to the read's deadline (a real
+    // browser would not advance five minutes in a tick either). The signal listener only
+    // records the external abort's arrival. Once aborted, the same source answers from its
+    // bytes, so a later save's second read proves the source was not blacklisted
+    if (cdn.hardStall && !hardStallAborted) {
+      const signal = opts && opts.signal;
+      if (signal) signal.addEventListener("abort", () => { cdnAborts++; hardStallAborted = true; });
+      fireVisibility(true);
+      doMove();
+      fireVisibility(false);
+      return new Promise(() => {});
     }
     // the stuck decode's bitmap arrives as the next row's preview is read (cdn-full)
     if (releaseHang && s.includes("/after.jpg?stp=")) {
@@ -1457,12 +1486,18 @@ const sandbox = {
   clearTimeout: virtualClearTimeout,
   addEventListener(type, fn) {
     if (type === "message") messageListeners.push(fn);
+    else (winListeners[type] ||= []).push(fn);
   },
   removeEventListener(type, fn) {
     if (type === "message") {
       const i = messageListeners.indexOf(fn);
       if (i >= 0) messageListeners.splice(i, 1);
+      return;
     }
+    const arr = winListeners[type];
+    if (!arr) return;
+    const i = arr.indexOf(fn);
+    if (i >= 0) arr.splice(i, 1);
   },
   postMessage(data, targetOrigin) {
     if (data && data.type === "leket:messenger-export") {
@@ -1930,18 +1965,19 @@ const settleTicks = async () => { for (let i = 0; i < 80; i++) await new Promise
     return;
   } else if (scenario === "idle-focus-move") {
     // carried low: a conversation moved while the tab sat idle is re-checked when the window
-    // regains focus (or on popstate) — no run is active to notice it otherwise
+    // regains focus (or on popstate) — no run is active to notice it otherwise. focus and
+    // popstate are dispatched at WINDOW (a real browser never delivers them to document)
     await waitUntil(() => isSweepTerminal(getStatusText()));
     const statusIdle = getStatusText();
     const countsBeforeFocus = countsLineSets;
     doMove();
-    fireDocEvent("focus");
+    fireWinEvent("focus");
     await settleTicks();
     const statusAfterFocus = getStatusText();
     const countsAfterFocus = countsLineSets;
     const announcedAfterFocus = [...statusAnnouncements];
     comeBack();
-    fireDocEvent("popstate");
+    fireWinEvent("popstate");
     await settleTicks();
     const statusAfterPopstate = getStatusText();
     process.stdout.write(JSON.stringify({
@@ -1986,6 +2022,30 @@ const settleTicks = async () => { for (let i = 0; i < 80; i++) await new Promise
       fetchCalls,
       postCount,
       downloaded: Boolean(downloadedFile),
+    }));
+    return;
+  } else if (scenario === "cdn-abort-keeps-source") {
+    // fix 2: the move's external abort (seen through the hidden-pause resume's checkMoved)
+    // must not blacklist the source — its deadline never fired, so the panel's next sweep
+    // reads the same source again successfully
+    await waitUntil(() => hardStallAborted);
+    await settleTicks();
+    // the timer map going quiet is the honest wait: at base the externally aborted read's
+    // deadline is still armed and its firing (the blacklisting) empties the map; a fixed
+    // build cleared the timer at the abort, so the map is already empty
+    await waitUntil(() => timers.size === 0);
+    comeBack();
+    startBtn.click();
+    await waitUntil(() => isSweepTerminal(getStatusText()));
+    await settleTicks();
+    await saveBtn.click();
+    await settleTicks();
+    process.stdout.write(JSON.stringify({
+      cdnAborts,
+      hardStallAborted,
+      elapsedMs: vnow - startVnow,
+      fetchCalls,
+      export: posted ? JSON.parse(posted.data.json) : null,
     }));
     return;
   } else if (isReadPhotoInterrupt) {

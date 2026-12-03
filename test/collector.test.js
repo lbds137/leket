@@ -112,6 +112,7 @@ const WARM = [
   ["auto", [], { AUTO_RESTART_AFTER_SAVE: "1" }],
   ["auto", [], { AUTO_HIDE_AT_STEP: "rest", AUTO_HIDE_STOP: "1", AUTO_HIDE_STOP_RESTART: "1" }],
   ["guild-hidden", [], { MUTATE_AFTER_SAVE_SHUT: "1" }],
+  ["guild-hidden", [], { MUTATE_AFTER_SAVE_SWAP: "1" }],
   ["dm", [], { MUTATE_AFTER_SAVE: "1" }],
   ["dm", [], { MUTATE_AFTER_SAVE: "1", BRIDGE: "1" }],
   ["dm", [], { BRIDGE: "1", BRIDGE_HARVEST_MID_HANDOVER: "1" }],
@@ -739,6 +740,17 @@ test("a held Save result survives a plain arrival; a newly shut blocked group br
     `live counts return once a group turns shut: ${statusAfterShut}`);
   assert.match(statusAfterShut, /WOULD NOT OPEN/,
     `the fresh warning shows in the counts line: ${statusAfterShut}`);
+});
+
+test("a shut group opening while another newly shuts still releases the hold: the hold compares the shut KEYS, not the count (TASK-87)", async () => {
+  const page = await runPage("guild-hidden", [], { MUTATE_AFTER_SAVE_SWAP: "1" });
+  const { statusAfterSwap } = page.swapReport;
+  // group A (shut at Save) opened and group B newly shut: the shut count is unchanged, but
+  // the fresh warning is real and must never be hidden
+  assert.match(statusAfterSwap, /^12 messages, oldest/,
+    `live counts return when the shut SET changes even at an equal count: ${statusAfterSwap}`);
+  assert.match(statusAfterSwap, /WOULD NOT OPEN/,
+    `the new group's fresh warning shows: ${statusAfterSwap}`);
 });
 
 test("long rest interrupted by hide, Stop while hidden, then restart: the climb finishes and announces exactly rest, pause, stop, outcome", async () => {
