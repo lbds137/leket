@@ -2121,10 +2121,11 @@ async function scenarios(cdp, downloads) {
     const end1 = await ytEnd(yp1, "the first youtube page's superseded end line");
     check(end1.t.startsWith("A newer save took over the YouTube tab") && end1.cls === "warn",
       `youtube-superseded: run 1 reports it was superseded and saved nothing (it said: ${end1.t} [${end1.cls}])`);
-    // a real regression guard for two things: the owned() checks in say()/fadeOut(), and
-    // run 2's log reset on takeover — run 1's transcript line is written its final text on
-    // the aborted path (driver.js) with no owned() check on that write, so only run 2's
-    // replaceChildren() keeps the stale line out of run 2's overlay
+    // a real regression guard for run 2's log reset on takeover: run 1's transcript line
+    // gets its final text on the aborted path (driver.js) with no owned() check on that
+    // write, so only run 2's replaceChildren() keeps the stale line out of run 2's overlay.
+    // The owned() checks in say()/fadeOut() are not exercised here, because the superseded
+    // path skips every later say() and returns before fadeOut()
     const midPanel = await evalIn(video.sessionId, `(() => {
       const panel = document.getElementById("leket-youtube-panel");
       const log = panel && panel.querySelector('[role="status"]');
