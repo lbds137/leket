@@ -1980,7 +1980,7 @@ async function scenarios(cdp, downloads) {
     const grip = await waitFor(() => evalIn(video.sessionId, `(() => { const g = document.querySelector("#leket-youtube-panel [data-leket-move]");
       return g && [g.getAttribute("aria-label"), getComputedStyle(g).pointerEvents].join(", "); })()`),
     "the overlay's Move button", 15000).catch(soft((e) => e.message));
-    check(grip === "Move panel, now top right, auto", `youtube: the overlay has its Move button, taking clicks (${grip})`);
+    check(grip === "Move panel, auto", `youtube: the overlay has its Move button, taking clicks (${grip})`);
     // keyboard focus on Move shows the ring; this panel has no button rule of its own, so the
     // ring can only come from the one panel-move.js adds (a lone Shift press moves nothing)
     await evalIn(video.sessionId, `document.querySelector("#leket-youtube-panel [data-leket-move]").focus(), true`);
@@ -2441,7 +2441,7 @@ async function scenarios(cdp, downloads) {
     const PANEL = `document.getElementById("leket-messenger-panel")`;
     const placed = () => evalIn(thread.sessionId, `(() => { const p = ${PANEL}; const s = p.style;
       return [p.dataset.leketCorner, s.top, s.right, s.bottom, s.left, p.querySelector("[data-leket-move]")?.getAttribute("aria-label")].join(" | "); })()`);
-    check(await placed() === "top-right | 64px | 12px | auto | auto | Move panel, now top right",
+    check(await placed() === "top-right | 64px | 12px | auto | auto | Move panel",
       `messenger-collector: the panel opens top right with its Move button (${await placed()})`);
     const [hx, hy, vh] = await evalIn(thread.sessionId, `(() => { const r = ${PANEL}.querySelector(":scope > div").getBoundingClientRect();
       return [r.left + r.width / 2, r.top + r.height / 2, innerHeight]; })()`);
@@ -2449,12 +2449,12 @@ async function scenarios(cdp, downloads) {
     await mouse("mousePressed", hx, hy);
     for (let i = 1; i <= 5; i++) await mouse("mouseMoved", hx + (60 - hx) * i / 5, hy + (vh - 60 - hy) * i / 5);
     await mouse("mouseReleased", 60, vh - 60);
-    check(await placed() === "bottom-left | auto | auto | 12px | 12px | Move panel, now bottom left",
+    check(await placed() === "bottom-left | auto | auto | 12px | 12px | Move panel",
       `messenger-collector: a drag by the heading settles bottom left (${await placed()})`);
     await evalIn(thread.sessionId, `${PANEL}.querySelector("[data-leket-move]").focus(), true`);
     await cdp.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "ArrowUp", code: "ArrowUp", windowsVirtualKeyCode: 38 }, thread.sessionId);
     await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "ArrowUp", code: "ArrowUp", windowsVirtualKeyCode: 38 }, thread.sessionId);
-    check(await placed() === "top-left | 64px | auto | auto | 12px | Move panel, now top left",
+    check(await placed() === "top-left | 64px | auto | auto | 12px | Move panel",
       `messenger-collector: ArrowUp on Move goes top left (${await placed()})`);
     // keyboard focus on Move shows the ring: a :focus-visible rule panel-move.js scopes to it
     const ring = await evalIn(thread.sessionId, `(() => { const c = getComputedStyle(${PANEL}.querySelector("[data-leket-move]"));

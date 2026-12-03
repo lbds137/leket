@@ -66,6 +66,8 @@ async function load({ panels = {}, stored = {}, noChrome = false, gate = null, r
   // the document holds the Escape and drag-end listeners a drag adds while it lasts
   const document = new El("html");
   document.createElement = (tag) => new El(tag);
+  // nothing holds focus unless a test says so; settle() reads this to skip the label
+  document.activeElement = null;
   document.getElementById = (id) => panels[id] || null;
   document.removeEventListener = (type, fn, opts = false) => {
     const capture = Boolean(typeof opts === "boolean" ? opts : opts?.capture);
@@ -103,14 +105,14 @@ test("the corner arithmetic: nearest by the panel's centre, next clockwise, arro
   assert.equal(api.toward("top-left", "Tab"), null);
 });
 
-test("a panel already on the page gets one Move button, first, named with its corner, at least 24px", async () => {
+test("a panel already on the page gets one Move button, first, statically named, at least 24px", async () => {
   const { panel, heading } = panelWithHeading();
   await load({ panels: { "leket-messenger-panel": panel } });
   const g = grip(panel);
   assert.ok(g, "no Move button");
   assert.equal(panel.children[0], g);
   assert.equal(g.textContent, "Move");
-  assert.equal(g.getAttribute("aria-label"), "Move panel, now top right");
+  assert.equal(g.getAttribute("aria-label"), "Move panel");
   assert.match(g.style.cssText, /min-width:24px/);
   assert.match(g.style.cssText, /min-height:24px/);
   // a long panel scrolled down keeps Move in view (sticky works on a float in Chromium)
@@ -132,7 +134,7 @@ test("a click on Move goes to the next corner clockwise and stores it for that p
   const { writes } = await load({ panels: { "leket-messenger-panel": panel } });
   grip(panel).fire("click");
   assert.equal(corner(panel), "auto 12px 12px auto");
-  assert.equal(grip(panel).getAttribute("aria-label"), "Move panel, now bottom right");
+  assert.equal(grip(panel).getAttribute("aria-label"), "Move panel");
   assert.equal(JSON.stringify(writes), JSON.stringify([{ "panelCorner:leket-messenger-panel": "bottom-right" }]));
 });
 
@@ -574,6 +576,75 @@ test("user-initiated moves announce via a visually hidden polite live <span> wit
   // re-attaching does not add a duplicate live <span>
   await load({ panels: { "leket-messenger-panel": panel } });
   assert.equal(panel.children.filter((c) => c.tagName === "SPAN" && c.getAttribute("aria-live") === "polite").length, 1);
+});
+
+test("a drag released in the corner quarter it started in snaps back without saving or announcing", async () => {
+  const { panel, heading } = panelWithHeading();
+  panel.rect = { left: 788, top: 64, width: 200, height: 100 };
+  const { writes } = await load({ panels: { "leket-messenger-panel": panel } });
+  heading.fire("pointerdown", { clientX: 800, clientY: 70 });
+  heading.fire("pointermove", { clientX: 880, clientY: 100 });
+  // clamped to the viewport's right edge (1000 - 200); the centre (900, 144) still sits
+  // in the top-right quarter of the 1000x800 viewport
+  assert.equal(panel.style.left, "800px");
+  heading.fire("pointerup", { clientX: 880, clientY: 100 });
+  assert.equal(corner(panel), "64px 12px auto auto");
+  assert.equal(live(panel).textContent, "", "a same-corner drop announced a move");
+  assert.deepEqual(writes, [], "a same-corner drop wrote storage");
+});
+
+test("a panel attach() met before insertion still gets its corner and its label (forced settle)", async () => {
+  const { panel } = panelWithHeading();
+  panel.connected = false;
+  await load({ panels: { "leket-messenger-panel": panel } });
+  assert.equal(corner(panel), "64px 12px auto auto");
+  assert.equal(grip(panel).getAttribute("aria-label"), "Move panel");
+});
+
+test("a captured drag's pointerup delivered at document, then again at the handle, ends the drag once", async () => {
+  // with capture up, the browser delivers pointerup at document (capture phase) first,
+  // then at the capture target; the second delivery must be a no-op
+  const { panel, heading } = panelWithHeading();
+  panel.rect = { left: 788, top: 64, width: 200, height: 100 };
+  const { document, writes } = await load({ panels: { "leket-messenger-panel": panel } });
+  heading.fire("pointerdown", { clientX: 800, clientY: 70 });
+  heading.fire("pointermove", { clientX: 100, clientY: 600 });
+  document.fire("pointerup", { clientX: 100, clientY: 600 });
+  heading.fire("pointerup", { clientX: 100, clientY: 600 });
+  assert.equal(JSON.stringify(writes), JSON.stringify([{ "panelCorner:leket-messenger-panel": "bottom-left" }]),
+    "the drag saved twice");
+  assert.equal(corner(panel), "auto auto 12px 12px");
+  assert.equal(docDragListeners(document), 0);
+
+  // same contract on the cancel path: lostpointercapture lands at document and at the handle
+  const slides = [];
+  const b = panelWithHeading("leket-panel");
+  b.panel.rect = { left: 788, top: 64, width: 200, height: 100 };
+  b.panel.animate = (frames, opts) => { const s = { frames, opts, cancelled: false, cancel() { this.cancelled = true; } }; slides.push(s); return s; };
+  const { document: docB, writes: writesB } = await load({ panels: { "leket-panel": b.panel } });
+  b.heading.fire("pointerdown", { clientX: 800, clientY: 70 });
+  b.heading.fire("pointermove", { clientX: 100, clientY: 600 });
+  docB.fire("lostpointercapture");
+  b.heading.fire("lostpointercapture");
+  assert.equal(slides.length, 1, "the cancel-path settle ran more than once");
+  assert.equal(corner(b.panel), "64px 12px auto auto");
+  assert.deepEqual(writesB, []);
+  assert.equal(docDragListeners(docB), 0);
+});
+
+test("the Move button's name is static; moves announce through the live region alone", async () => {
+  const { panel } = panelWithHeading();
+  const { document } = await load({ panels: { "leket-messenger-panel": panel } });
+  const g = grip(panel);
+  // a keyboard move happens with Move focused — where a corner-carrying name went stale
+  document.activeElement = g;
+  g.fire("keydown", { key: "ArrowLeft" });
+  assert.equal(corner(panel), "64px auto auto 12px");
+  assert.equal(g.getAttribute("aria-label"), "Move panel", "the name carried the corner");
+  assert.equal(live(panel).textContent, "Panel moved to top left");
+  g.fire("click");
+  assert.equal(g.getAttribute("aria-label"), "Move panel", "the name carried the corner");
+  assert.equal(live(panel).textContent, "Panel moved to top right");
 });
 
 test("the manifest asks for storage exactly when src/ uses chrome.storage", () => {
