@@ -656,6 +656,7 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
     close.click();
     const asking = { close: close.textContent, background: close.style.background, removed: !!panelEl.removed };
     const spokenAsking = spoken ? spoken.textContent : null;
+    const closeAskAttrs = spoken ? { ...spoken.attrs } : null;
     // a message harvested while Close asks: the button's count grows with it
     const late = { id: snowflake(99), author: users.alice, content: "late" };
     lis.push(el({ id: `chat-messages-${CHANNEL}-${late.id}`, parentElement: null,
@@ -664,7 +665,7 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
     const grown = { close: close.textContent, spoken: spoken ? spoken.textContent : null };
     close.click();
     const panelStyle = created.find((e) => e.tag === "style").textContent;
-    return void process.stdout.write(JSON.stringify({ saveOff, collected, heading, spokenBefore, asking, spokenAsking,
+    return void process.stdout.write(JSON.stringify({ saveOff, collected, heading, spokenBefore, asking, spokenAsking, closeAskAttrs,
       grown, panelStyle, countsStyle, removedAfterSecond: !!panelEl.removed, ...liveReport() }));
   }
   // CLOSE=midsave (with BRIDGE=1 BRIDGE_ACK=0): Save posts to an export tab that never
@@ -696,7 +697,7 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
     fillDates();
     const st = statusLine();
     const auto = autoButton();
-    let statusAfterPreSave = null, statusOnRestart = null;
+    let statusAfterPreSave = null, statusOnRestart = null, liveOnRestart = null;
     if (process.env.AUTO_RESTART_AFTER_SAVE === "1") {
       await save.onclick();
       statusAfterPreSave = st.textContent;
@@ -714,7 +715,18 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
       statusOnResume = st.textContent;
     } else {
       auto.onclick();
-      if (process.env.AUTO_RESTART_AFTER_SAVE === "1") statusOnRestart = st.textContent;
+      if (process.env.AUTO_RESTART_AFTER_SAVE === "1") {
+        statusOnRestart = st.textContent;
+        // the live region at run start, before the run's first progress announce
+        liveOnRestart = statusLiveEl().textContent;
+      }
+      if (process.env.AUTO_HIDE_STOP_RESTART === "1") {
+        // hide at the long rest, Stop while hidden, back to visible, Auto-scroll again: the
+        // combined long-rest interruption the separate stop-mid-rest and hide-mid-rest runs
+        // don't cover; the hide machinery above needs AUTO_HIDE_AT_STEP=rest + AUTO_HIDE_STOP=1
+        while (auto.textContent !== "Auto-scroll") await new Promise((r) => setTimeout(r, 1));
+        auto.onclick();
+      }
     }
     while (auto.textContent !== "Auto-scroll") await new Promise((r) => setTimeout(r, 1));
     let mutReport = null;
@@ -740,7 +752,7 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
     return void process.stdout.write(JSON.stringify({
       paces, restNotes, restLoads, loads, status: st.textContent, ...dateReport(), blocked,
       statusWhileHidden, loadsAtHide, loadsAfterHiddenWait, statusAfterStopWhileHidden, statusOnResume,
-      statusAfterMidSave, statusAfterPreSave, statusOnRestart, rafCancelled, mutReport, ...liveReport(),
+      statusAfterMidSave, statusAfterPreSave, statusOnRestart, liveOnRestart, rafCancelled, mutReport, ...liveReport(),
     }));
   }
   if (process.env.AUTO_DURING_BAR_WAIT === "1") {
@@ -832,6 +844,31 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
     await mutated([{ target: document.body }]);
     const afterNewMsg = status.textContent;
     out.mutReport = { beforeMut, qsaPanelDelta, afterPanelMut, qsaExtDelta, afterExtMut, afterNewMsg };
+  }
+  if (process.env.MUTATE_AFTER_SAVE_SHUT === "1") {
+    // guild-hidden: after the Save, a new unsaved message arrives under the held Save result
+    // and a blocked/ignored bar mounts under it whose group never opens. The arrival harvest
+    // runs on the real clock, still inside the 1.5 s re-click throttle, so it is plain (no
+    // bar is clicked, no warning changes); the fake then shifts the sandbox clock 2 s forward
+    // per harvest to let the clicks through — the third try makes a group shut, and its
+    // WOULD NOT OPEN warning grows past the snapshot the hold took at Save.
+    let shiftMs = 0;
+    const shutBar = bar("1 blocked message", [{ id: hiddenId(8, 1), author: { id: "7", username: "blocked_u", globalName: "Blocked" }, content: "shut bar" }], true);
+    const arrival = { id: snowflake(97), author: users.alice, content: "after save, shut bar" };
+    const at = list.children.length;
+    list.add(rowNode(arrival), at);
+    list.add(shutBar, at + 1);
+    await mutated([{ target: document.body }]);
+    const statusAfterArrival = status.textContent;
+    sandbox.Date = class extends Date { static now() { return Date.now() + shiftMs; } };
+    shiftMs = 2000;
+    await mutated([{ target: document.body }]);
+    shiftMs = 4000;
+    await mutated([{ target: document.body }]);
+    shiftMs = 6000;
+    await mutated([{ target: document.body }]);
+    const statusAfterShut = status.textContent;
+    out.shutReport = { statusAfterArrival, statusAfterShut };
   }
   process.stdout.write(JSON.stringify({ ...out, status: status.textContent, panel, downloaded: !!link, fieldLabels, ...dateReport(), ...liveReport() }));
 })();

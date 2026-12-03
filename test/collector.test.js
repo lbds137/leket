@@ -110,6 +110,8 @@ const WARM = [
   ["auto", [], { AUTO_QUOTE: "1", AUTO_MUTATE_AFTER_END: "1" }],
   ["auto", [], { AUTO_SAVE_THEN_HIDE: "1" }],
   ["auto", [], { AUTO_RESTART_AFTER_SAVE: "1" }],
+  ["auto", [], { AUTO_HIDE_AT_STEP: "rest", AUTO_HIDE_STOP: "1", AUTO_HIDE_STOP_RESTART: "1" }],
+  ["guild-hidden", [], { MUTATE_AFTER_SAVE_SHUT: "1" }],
   ["dm", [], { MUTATE_AFTER_SAVE: "1" }],
   ["dm", [], { MUTATE_AFTER_SAVE: "1", BRIDGE: "1" }],
   ["dm", [], { BRIDGE: "1", BRIDGE_HARVEST_MID_HANDOVER: "1" }],
@@ -666,8 +668,10 @@ test("terminal and Save statuses survive panel-only and external DOM mutations, 
     assert.equal(page.mutReport.afterPanelMut, page.mutReport.beforeMut);
     assert.ok(page.mutReport.qsaExtDelta > 0, "external DOM mutation still runs harvest");
     assert.equal(page.mutReport.afterExtMut, page.mutReport.beforeMut, "external harvest must not erase Save status");
-    assert.match(page.mutReport.afterNewMsg, /^8 messages, oldest 2021-01-01$/,
-      "new unsaved messages after Save must release the held Save status back to live counts");
+    // #295 low: the arrival is plain (no new warnings), so the held Save result stays up —
+    // only fresh warning content releases the hold back to live counts (see the shut test)
+    assert.match(page.mutReport.afterNewMsg, pattern,
+      "a plain arrival keeps the held Save result line (the carried low's ask)");
   }
 
   // #294 low: starting Auto-scroll during Save's 1 s blocked-bar wait keeps
@@ -690,11 +694,13 @@ test("terminal and Save statuses survive panel-only and external DOM mutations, 
   assert.match(barAutoFinish.statusAnnouncements[1], / — reached 2022-01-01$/);
   assert.match(barAutoFinish.statusAnnouncements[2], /^Saved to Downloads\/discord-_general_Test_Server-600\.json.*\(from 2022-01-01 on, as asked\)/);
 
-  // New message harvested while bridge handOver() is in flight: render() releases the
-  // held Save status back to live counts without throwing, and the Save result still announces
+  // New message harvested while bridge handOver() is in flight: the arrival was already in
+  // unsaved() when the hold was set, and carries no fresh warnings, so the result line stays
+  // up (the carried low's ask) and the Save result still announces
   const midHandover = await runPage("dm", [], { BRIDGE: "1", BRIDGE_HARVEST_MID_HANDOVER: "1" });
   assert.equal(midHandover.export.messages.length, 7);
-  assert.match(midHandover.status, /^8 messages, oldest 2021-01-01$/);
+  assert.match(midHandover.status, /^Handed to the export tab \(it opens next to this one\): 7 messages/,
+    "a plain mid-handover arrival keeps the held Save result line");
   assert.equal(midHandover.statusAnnouncements.length, 1);
   assert.match(midHandover.statusAnnouncements[0], /^Handed to the export tab \(it opens next to this one\): 7 messages/);
 
@@ -714,6 +720,39 @@ test("terminal and Save statuses survive panel-only and external DOM mutations, 
   assert.match(restart.statusOnRestart, /^7 messages, oldest 2021-01-01$/);
   assert.equal(restart.loads, 25);
   assert.match(restart.status, / — reached the start of the channel$/);
+  // #263 low: the line clears (the run owns it), but the live region keeps the released
+  // result text until the run's first progress announce overwrites it — AT may still be
+  // reading the result the line just gave way to
+  assert.match(restart.liveOnRestart, /^Saved to Downloads\/discord-_general_Test_Server-600\.json/,
+    `the live region keeps the released Save result at run start: ${JSON.stringify(restart.liveOnRestart)}`);
+});
+
+test("a held Save result survives a plain arrival; a newly shut blocked group brings the counts and warnings back (#295 low)", async () => {
+  const page = await runPage("guild-hidden", [], { MUTATE_AFTER_SAVE_SHUT: "1" });
+  const { statusAfterArrival, statusAfterShut } = page.shutReport;
+  // the arrival harvest runs inside the re-click throttle: no bar is clicked, no warning
+  // changes, so it is a plain arrival and the held Save result stays up
+  assert.match(statusAfterArrival, /^Saved to Downloads\/discord-_general_Test_Server-600\.json/,
+    `a plain arrival keeps the held Save result line: ${statusAfterArrival}`);
+  // a blocked/ignored group newly shut: the hold releases so the fresh warning is never hidden
+  assert.match(statusAfterShut, /^12 messages, oldest/,
+    `live counts return once a group turns shut: ${statusAfterShut}`);
+  assert.match(statusAfterShut, /WOULD NOT OPEN/,
+    `the fresh warning shows in the counts line: ${statusAfterShut}`);
+});
+
+test("long rest interrupted by hide, Stop while hidden, then restart: the climb finishes and announces exactly rest, pause, stop, outcome", async () => {
+  // the combined interruption the stop-mid-rest and hide-mid-rest runs don't cover: pacing
+  // state (restCut/restOwed/nextStepAt) must survive hide + stop + restart in one piece
+  const page = await runPage("auto", [], { AUTO_HIDE_AT_STEP: "rest", AUTO_HIDE_STOP: "1", AUTO_HIDE_STOP_RESTART: "1" });
+  assert.equal(page.loads, 25);
+  assert.match(page.status, / — reached the start of the channel$/);
+  assert.doesNotMatch(page.status, /resting|paused while this tab/);
+  assert.equal(page.statusAnnouncements.length, 4, JSON.stringify(page.statusAnnouncements));
+  assert.match(page.statusAnnouncements[0], /^Resting for up to a minute/);
+  assert.equal(page.statusAnnouncements[1], "Auto-scroll paused while this tab is in the background: switch back to continue.");
+  assert.match(page.statusAnnouncements[2], /^Auto-scroll stopped, \d+ messages\.$/);
+  assert.match(page.statusAnnouncements[3], / — reached the start of the channel$/);
 });
 
 test("status live region announces terminal, Save, and pause/resume transitions without spamming counts (TASK-88)", async () => {
@@ -798,6 +837,9 @@ test("panel controls (TASK-59): Save is off until a message is collected; Close 
   // region carries no count, which would go stale as the count grows (the button has it)
   assert.equal(ask.spokenBefore, "");
   assert.equal(ask.spokenAsking, "Close and discard the unsaved messages? Press Close again to discard.");
+  // role=status implies aria-live and aria-atomic; both are set explicitly so the region
+  // keeps its semantics against implicit-role variance
+  assert.deepEqual(ask.closeAskAttrs, { role: "status", "aria-live": "polite", "aria-atomic": "true" });
   // a count that grows while Close asks updates the button but isn't spoken again
   assert.equal(ask.grown.close, `Close and discard ${n + 1} messages?`);
   assert.equal(ask.grown.spoken, ask.spokenAsking, "the status region re-announced the ask on a count change");

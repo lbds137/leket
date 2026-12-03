@@ -102,6 +102,11 @@ const WARM = [
   ["e2ee-cipher-admin-timed"],
   ["e2ee-cipher-admin-hostless"],
   ["e2ee-cipher-group"],
+  ["idle-focus-move"],
+  ["move-twice"],
+  ["cdn-video-remount"],
+  ["cdn-slot-shift"],
+  ["cdn-close-abort"],
 ];
 const POOL = 8;
 const warmQueue = [...WARM];
@@ -1040,6 +1045,9 @@ test("39. panel controls (TASK-59): Start is off during a run and Stop when idle
   assert.ok(grownN > n, page.grown.collected);
   assert.equal(page.grown.close, `Close and discard ${grownN} messages?`);
   assert.equal(page.grown.spoken, page.asking.spoken, "the status region re-announced the ask on a count change");
+  // role=status implies aria-live and aria-atomic; both are set explicitly so the region
+  // keeps its semantics against implicit-role variance (the Discord collector has the same)
+  assert.deepEqual(page.closeAskAttrs, { role: "status", "aria-live": "polite", "aria-atomic": "true" });
   // the keyboard focus ring is a :focus-visible rule scoped to the panel (inline styles can't carry one)
   assert.match(page.panelStyle, /#leket-messenger-panel button:focus-visible\{outline:2px solid #b6beff/);
   assert.equal(page.asking.mounted, true, "Close with unsaved messages must ask before discarding them");
@@ -1208,4 +1216,64 @@ test("43. Close or thread move mid-readPhoto exits without extra fetches/decodes
   assert.match(hint.countsWhileMoved, /\(12 at preview size\),/, "retry hint hidden after moving to another thread");
   assert.doesNotMatch(hint.countsWhileMoved, /slow decode/);
   assert.match(hint.countsAfterReturnSave, /2 after a slow decode: Close and save again to retry them\)/, "retry hint returns once back on thread");
+});
+
+test("44. an idle return re-checks the move: focus (and popstate) notices a conversation change no run saw (carried low)", async () => {
+  const page = await runPage("idle-focus-move");
+  assert.match(page.statusIdle, /^Done: 60 messages/);
+  assert.equal(page.statusAfterFocus, MOVED_TEXT,
+    `focus after an idle move says so: ${page.statusAfterFocus}`);
+  assert.equal(page.countsDeltaFocus, 1,
+    `the counts line redraws once on the noticed move: ${page.countsDeltaFocus}`);
+  assert.ok(page.announcedAfterFocus.includes(MOVED_TEXT),
+    `the move is announced: ${JSON.stringify(page.announcedAfterFocus)}`);
+  // back on the launch path, popstate re-checks too: the counts line redraws (the status
+  // line keeps the moved text until Start or Save runs again)
+  assert.equal(page.countsDeltaPopstate, 1,
+    `popstate on return redraws the counts: ${page.countsDeltaPopstate}`);
+});
+
+test("45. a known move redraws the counts once (on the false->true transition), not on every checkMoved (carried low)", async () => {
+  const page = await runPage("move-twice");
+  assert.equal(page.statusWhileMoved, MOVED_TEXT);
+  // the Save attempt itself redraws twice (its opening redraw and the finally's retry-hint
+  // redraw, TASK-90); a re-check of an already-known move adds none
+  assert.equal(page.countsDeltaSaveWhileMoved, 2,
+    `expected the two Save-own redraws only, got ${page.countsDeltaSaveWhileMoved}`);
+});
+
+test("46. carried-low pins: a captured CDN video remounting with a rotated query saves once, and a slot-shift capture sweeps the stale slot's not-captured by key", async () => {
+  const video = await runPage("cdn-video-remount");
+  assert.ok(video.rowVisits["msg-046"] >= 2, "the video row mounted more than once");
+  const media = video.export.messages.find((x) => x.id === "msg-046").media;
+  const vids = media.filter((m) => m.kind === "video");
+  assert.equal(vids.length, 1, `the remounted video saves once: ${JSON.stringify(media)}`);
+  assert.equal(vids[0].mime, "video/mp4");
+  assert.ok(video.posted.files.some((f) => f.name === vids[0].file));
+  assert.equal(video.fetchCalls.filter((u) => u.includes("clip_9.mp4")).length, 1,
+    `the rotated-query remount is never fetched again: ${JSON.stringify(video.fetchCalls)}`);
+  assert.deepEqual(video.export.media_not_captured.filter((x) => x.message_id === "msg-046"), []);
+
+  const shift = await runPage("cdn-slot-shift");
+  const shiftMedia = shift.export.messages.find((x) => x.id === "msg-045").media;
+  assert.equal(shiftMedia.length, 1, `the shifted slot's photo saves once: ${JSON.stringify(shiftMedia)}`);
+  assert.equal(shift.export.media_not_captured.filter((x) => x.message_id === "msg-045").length, 0,
+    `the stale slot's not-captured entry is swept: ${JSON.stringify(shift.export.media_not_captured)}`);
+  // oh=v1 answers 500: a 5xx is retryable by design (refusedForGood is 4xx-only), so the
+  // collector may re-attempt it across visits — the pin only requires the attempt happened
+  assert.ok(shift.fetchCalls.some((u) => u.includes("shift.jpg?oh=v1")), "the first-mount source was attempted");
+  assert.equal(shift.fetchCalls.filter((u) => u.includes("shift.jpg?oh=v2")).length, 1,
+    `the rotated second-mount source is captured once: ${JSON.stringify(shift.fetchCalls)}`);
+});
+
+test("47. Close aborts a stalled CDN read in flight, deadline-class, well before its deadline (carried low)", async () => {
+  const page = await runPage("cdn-close-abort");
+  assert.equal(page.cdnAborts, 1,
+    `the stalled fetch's abort signal fired once: ${page.cdnAborts}`);
+  assert.ok(page.elapsedMs < 60000,
+    `the read settled long before its 5-minute deadline: ${page.elapsedMs}ms`);
+  assert.equal(page.mountedAfterClose, false);
+  assert.equal(page.announcedError, false, `no late error: ${JSON.stringify(page.statusAnnouncements)}`);
+  assert.equal(page.postCount, 0);
+  assert.equal(page.downloaded, false);
 });
