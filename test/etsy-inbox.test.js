@@ -123,6 +123,38 @@ test("extractor: an escaped form with a backslash and balanced quotes in a value
   assert.deepEqual(data.conversations.map((c) => c.conversation_id), [9]);
 });
 
+test("extractor: an escaped form with ONE embedded quote in a title parses", () => {
+  // the embedded quote rides as the 4-char \\\" unit; a parity flip there ended the
+  // span early and the whole listing failed — the round-4 finding
+  const escaped = `initial_data = JSON.parse(${JSON.stringify(JSON.stringify(DATA([convo(9, { title: `8" frame` })])))})`;
+  const data = extractConversationsData(docWith(escaped));
+  assert.deepEqual(data.conversations.map((c) => c.conversation_id), [9]);
+});
+
+test("extractor: an embedded quote right before a brace in a value parses (escaped form)", () => {
+  // parity flip plus a brace the miscounted walk would treat as the object's close
+  const escaped = `initial_data = JSON.parse(${JSON.stringify(JSON.stringify(DATA([convo(9, { title: `8" }` })])))})`;
+  const data = extractConversationsData(docWith(escaped));
+  assert.deepEqual(data.conversations.map((c) => c.conversation_id), [9]);
+});
+
+test("extractor: a value ending in a literal backslash closes on the true delimiter (escaped form)", () => {
+  // the value's backslash rides as \\\\, the delimiter after it as \" — six chars; the
+  // 4-char value-unit consume must not eat the delimiter
+  const escaped = `initial_data = JSON.parse(${JSON.stringify(JSON.stringify(DATA([convo(9, { title: `end\\` })])))})`;
+  const data = extractConversationsData(docWith(escaped));
+  assert.deepEqual(data.conversations.map((c) => c.conversation_id), [9]);
+});
+
+test("extractor: an escaped blob past the old 64 KB scan bound still parses", () => {
+  // a real listing page runs ~250 KB and the escaped form doubles its quotes: the
+  // forward scan must outlive a 64 KB payload
+  const big = convo(9, { title: "x".repeat(70000) });
+  const escaped = `initial_data = JSON.parse(${JSON.stringify(JSON.stringify(DATA([big])))})`;
+  const data = extractConversationsData(docWith(escaped));
+  assert.equal(data.conversations[0].title.length, 70000);
+});
+
 test("extractor: a non-JSON brace candidate before a real embed is skipped and the embed still parses", () => {
   // the unrelated mention's { not json at all never closes: a JSON object opens with a
   // quote in both regimes, so the candidate is refused without a scan, and the later
@@ -163,6 +195,25 @@ test("pager: a page shorter than page 1 ends the walk without fetching past it",
   assert.equal(out.pages, 2, "the short page contributed its rows and counts as a page");
   assert.equal(out.stoppedAtCap, false);
   assert.equal(fetch.calls.length, 2);
+});
+
+test("pager: an empty page past the end stops the walk uncounted", async () => {
+  // page 1 is exactly full (20 rows); the empty page 2 adds nothing — it is not a page
+  const fetch = pager([pageDoc(rows20), pageDoc([])]);
+  const out = await listInboxConversations({ fetch, sleep: async () => {} });
+  assert.equal(out.rows.length, 20);
+  assert.equal(out.pages, 1);
+  assert.equal(fetch.calls.length, 2);
+});
+
+test("pager: the result carries the cap actually used", async () => {
+  const repeat = pager([pageDoc([convo(1)]), pageDoc([convo(1)])]);
+  const out = await listInboxConversations({ fetch: repeat, sleep: async () => {} });
+  assert.equal(out.maxPages, 50, "a maxPages-less call reports the default it ran with");
+  let n = 0;
+  const capped = standIn({ [INBOX]: () => pageDoc([convo(1000 + ++n)]) });
+  const cappedOut = await listInboxConversations({ fetch: capped, sleep: async () => {}, maxPages: 3 });
+  assert.equal(cappedOut.maxPages, 3, "a capped call reports the cap it stopped at");
 });
 
 test("pager: a repeated id across pages is never listed twice", async () => {
