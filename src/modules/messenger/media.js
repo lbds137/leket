@@ -121,17 +121,17 @@ export function settleMedia(exp, listed, saved, whyNot, notCaptured, fallback = 
 }
 
 // Final status line for the Messenger export tab: names unfinished parts with the right
-// pronoun ("it" for 1, "them" for more), or confirms every part is downloaded.
+// pronoun ("it" for 1, "them" for more), or confirms every part is downloaded. Both counts
+// arrive as numbers (the callers pass .length), so defaults cover omission and nothing coerces.
 export function exportStatus({ countsText, badParts = 0, notCaptured = 0 }) {
-  const bad = Number(badParts) || 0;
-  if (bad > 0) {
+  if (badParts > 0) {
     return {
-      text: `${countsText}. ${plural(bad, "part")} didn't finish — click ${bad === 1 ? "it" : "them"} above to try again.`,
+      text: `${countsText}. ${plural(badParts, "part")} didn't finish — click ${badParts === 1 ? "it" : "them"} above to try again.`,
       cls: "warn",
     };
   }
   return {
     text: `Saved ${countsText}. Every part is downloaded.`,
-    cls: (Number(notCaptured) || 0) > 0 ? "warn" : "ok",
+    cls: notCaptured > 0 ? "warn" : "ok",
   };
 }
