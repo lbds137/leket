@@ -116,8 +116,10 @@ const withoutPickerId = (text, id) =>
 // box. Errors reach the main status line, like the save flow's
 $("etsy-list").addEventListener("click", (e) => busy(e.target, async () => {
   await prefillDone;
-  pick.replaceChildren();
-  pick.hidden = true;
+  // a listing clears the main status line: a previous run's warn must not survive into
+  // the picker's own status flow
+  line.textContent = "";
+  line.hidden = true;
   listStatus.hidden = false;
   listStatus.className = "advice";
   // onProgress overwrites this at page 1; without it a rerun shows the previous list's
@@ -131,6 +133,9 @@ $("etsy-list").addEventListener("click", (e) => busy(e.target, async () => {
         listStatus.textContent = `Reading your inbox, page ${n} — ${counted(found, "conversation")} so far — keep this tab open.`;
       },
     });
+    // the new rows are built off-DOM and swapped in only after the await succeeded: a
+    // failed re-list keeps the previous checklist on screen, boxes and all
+    const fresh = document.createDocumentFragment();
     for (const row of rows) {
       const box = document.createElement("input");
       box.type = "checkbox";
@@ -140,7 +145,10 @@ $("etsy-list").addEventListener("click", (e) => busy(e.target, async () => {
           // only the picker's own append, and only while no hand edit intervened
           if (!pickerOwnsBox || !pickerIds.has(row.id)) {
             // the id stays in the box, so the checkbox must say so again — the UI never
-            // claims a removal that didn't happen
+            // claims a removal that didn't happen, and the picker's own line says where
+            // to remove it
+            listStatus.hidden = false;
+            listStatus.textContent = "That conversation is already in the box — remove it there.";
             syncPickBoxes();
             return;
           }
@@ -162,8 +170,9 @@ $("etsy-list").addEventListener("click", (e) => busy(e.target, async () => {
       const label = document.createElement("label");
       // text nodes only: a title carrying markup rides as literal text, never as elements
       label.append(box, document.createTextNode(` ${rowText(row)}`));
-      pick.append(label);
+      fresh.append(label);
     }
+    pick.replaceChildren(fresh);
     pick.hidden = !rows.length;
     // the list shows the box as it stands: a row whose id is already in the box (picked
     // earlier, or prefilled) renders checked. pickerIds/pickerOwnsBox are deliberately
