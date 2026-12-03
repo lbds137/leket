@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 // a red line under every test, like etsy.test.js: an un-injected fetch is a bug
 globalThis.fetch = async () => { throw new Error("no network in tests: inject a fetch stand-in"); };
 
-const { extractConversationsData, listInboxConversations, rowText } = await import("../src/modules/etsy/messages.js");
+const { extractConversationsData, listInboxConversations, rowText, DEFAULT_MAX_PAGES } = await import("../src/modules/etsy/messages.js");
 
 const DASH = String.fromCharCode(0x2014);
 const INBOX = "https://www.etsy.com/messages/";
@@ -101,6 +101,38 @@ test("extractor: a real embed first wins over a later unrelated mention", () => 
   assert.deepEqual(data.conversations.map((c) => c.conversation_id), [3]);
 });
 
+test("extractor: an escaped form whose title value holds a stray brace still parses", () => {
+  // a brace inside a string VALUE desynced the depth-counting walk in the escaped form
+  // (every quote there rides as \", so the walk never saw a string and the stray brace
+  // ended the span early) — the round-3 finding
+  const escaped = `initial_data = JSON.parse(${JSON.stringify(JSON.stringify(DATA([convo(9, { title: "price :}" })])))})`;
+  const data = extractConversationsData(docWith(escaped));
+  assert.deepEqual(data.conversations.map((c) => c.conversation_id), [9]);
+});
+
+test("extractor: the same stray-brace title in the plain window form parses too", () => {
+  // the fix must not break the plain path: quotes there toggle strings natively
+  const data = extractConversationsData(dataDoc([convo(9, { title: "price :}" })]));
+  assert.deepEqual(data.conversations.map((c) => c.conversation_id), [9]);
+});
+
+test("extractor: an escaped form with a backslash and balanced quotes in a value still parses", () => {
+  const title = `back\\slash and "quoted" text`;
+  const escaped = `initial_data = JSON.parse(${JSON.stringify(JSON.stringify(DATA([convo(9, { title })])))})`;
+  const data = extractConversationsData(docWith(escaped));
+  assert.deepEqual(data.conversations.map((c) => c.conversation_id), [9]);
+});
+
+test("extractor: a non-JSON brace candidate before a real embed is skipped and the embed still parses", () => {
+  // the unrelated mention's { not json at all never closes: a JSON object opens with a
+  // quote in both regimes, so the candidate is refused without a scan, and the later
+  // real embed wins
+  const html = `<!doctype html><html><body><script>if (state.hasConversationsData) { not json at all, no close`
+    + `<script>window.initial_data = ${JSON.stringify(DATA([convo(4)]))};</script></body></html>`;
+  const data = extractConversationsData(html);
+  assert.deepEqual(data.conversations.map((c) => c.conversation_id), [4]);
+});
+
 test("extractor: no marker at all returns null, never throws", () => {
   assert.equal(extractConversationsData(docWith("window.something_else = {};")), null);
   assert.equal(extractConversationsData("<!doctype html><html><body>sign in</body></html>"), null);
@@ -117,30 +149,47 @@ test("extractor: corrupt JSON returns null — truncated, and JS-object-but-not-
 // ---- listInboxConversations ----
 
 const rows20 = Array.from({ length: 20 }, (_, i) => convo(100 + i));
+const rows20b = Array.from({ length: 20 }, (_, i) => convo(300 + i));
 const rows17 = Array.from({ length: 17 }, (_, i) => convo(200 + i));
 const pageDoc = (rows) => ({ body: dataDoc(rows) });
 const pager = (pages) => standIn({ [INBOX]: (n) => pages[n] });
 
-test("pager: two pages then a page adding nothing new stops the walk; pages counts the contributing pages", async () => {
+test("pager: a page shorter than page 1 ends the walk without fetching past it", async () => {
+  // page 2's 17 rows are fewer than page 1's 20 — a fixed-size pagination never returns
+  // a short non-final page, so the walk ends on it and page 3 is never fetched
   const fetch = pager([pageDoc(rows20), pageDoc(rows17), pageDoc(rows17)]);
   const out = await listInboxConversations({ fetch, sleep: async () => {} });
   assert.equal(out.rows.length, 37);
-  assert.equal(out.pages, 2, "the 0-new page is not counted as a contributing page");
+  assert.equal(out.pages, 2, "the short page contributed its rows and counts as a page");
   assert.equal(out.stoppedAtCap, false);
-  assert.equal(fetch.calls.length, 3);
+  assert.equal(fetch.calls.length, 2);
 });
 
 test("pager: a repeated id across pages is never listed twice", async () => {
-  const fetch = pager([pageDoc([convo(1), convo(2)]), pageDoc([convo(2), convo(3)]), pageDoc([convo(3)])]);
+  // page 3 repeats page 2 in full (the backup stop), so the walk ends on it
+  const fetch = pager([pageDoc([convo(1), convo(2)]), pageDoc([convo(2), convo(3)]), pageDoc([convo(2), convo(3)])]);
   const out = await listInboxConversations({ fetch, sleep: async () => {} });
   assert.deepEqual(out.rows.map((r) => r.id), ["1", "2", "3"]);
   assert.equal(out.pages, 2);
 });
 
 test("pager: null rows and rows without a conversation_id are skipped, not listed or fatal", async () => {
-  const fetch = pager([pageDoc([null, { title: "an id-less row" }, convo(1), convo(2)]), pageDoc([])]);
+  // page 2 repeats page 1 exactly (full length, nothing new): the backup stop
+  const fetch = pager([
+    pageDoc([null, { title: "an id-less row" }, convo(1), convo(2)]),
+    pageDoc([null, { title: "an id-less row" }, convo(1), convo(2)]),
+  ]);
   const out = await listInboxConversations({ fetch, sleep: async () => {} });
   assert.deepEqual(out.rows.map((r) => r.id), ["1", "2"]);
+  assert.equal(out.pages, 1);
+});
+
+test("pager: rows whose id isn't digits are skipped — only ids the save flow could use", async () => {
+  const odd = [{ conversation_id: "abc" }, { conversation_id: { nested: 1 } }, { conversation_id: [1, 2] }, convo(5), convo(6)];
+  // page 2 repeats page 1 (full length, nothing new): the backup stop
+  const fetch = pager([pageDoc(odd), pageDoc(odd)]);
+  const out = await listInboxConversations({ fetch, sleep: async () => {} });
+  assert.deepEqual(out.rows.map((r) => r.id), ["5", "6"]);
   assert.equal(out.pages, 1);
 });
 
@@ -181,12 +230,21 @@ test("pager: the cap stops the walk and says so; a walk that ends on its own is 
   assert.equal(capped.pages, 3);
   assert.equal(fetch.calls.length, 3);
   assert.equal(capped.stoppedAtCap, true);
-  // pages 1 and 2 contribute, page 3 adds nothing and breaks before the cap could fire
-  const naturalFetch = pager([pageDoc([convo(1)]), pageDoc([convo(2)]), pageDoc([convo(2)])]);
+  // the backup stop on full-length pages: page 2 repeats page 1's 20 rows, adds nothing
+  const naturalFetch = pager([pageDoc(rows20), pageDoc(rows20)]);
   const natural = await listInboxConversations({ fetch: naturalFetch, sleep: async () => {}, maxPages: 3 });
-  assert.equal(naturalFetch.calls.length, 3, "the third page was walked");
-  assert.equal(natural.pages, 2, "but it contributed nothing, so it is not counted");
+  assert.equal(naturalFetch.calls.length, 2, "the repeated full-length page was walked");
+  assert.equal(natural.pages, 1, "but it contributed nothing, so it is not counted");
   assert.equal(natural.stoppedAtCap, false);
+});
+
+test("pager: a maxPages-less call caps at the exported default", async () => {
+  let n = 0;
+  const fetch = standIn({ [INBOX]: () => pageDoc([convo(1000 + ++n)]) }); // every page adds something new
+  const out = await listInboxConversations({ fetch, sleep: async () => {} });
+  assert.equal(DEFAULT_MAX_PAGES, 50);
+  assert.equal(out.pages, 50);
+  assert.equal(out.stoppedAtCap, true);
 });
 
 test("pager: a cap below one page is refused before any fetch", async () => {
@@ -199,13 +257,16 @@ test("pager: a cap below one page is refused before any fetch", async () => {
 
 test("pager: onProgress hears every page walked, with the rows so far", async () => {
   const seen = [];
+  // the short second page ends the walk, so progress hears two pages
   const fetch = pager([pageDoc(rows20), pageDoc(rows17), pageDoc(rows17)]);
   await listInboxConversations({ fetch, sleep: async () => {}, onProgress: (n, found) => seen.push([n, found]) });
-  assert.deepEqual(seen, [[1, 20], [2, 37], [3, 37]]);
+  assert.deepEqual(seen, [[1, 20], [2, 37]]);
 });
 
 test("pager: each page is fetched on the exact URL, on the page's session, asking for HTML, with its own timeout", async () => {
-  const fetch = pager([pageDoc(rows20), pageDoc(rows17), pageDoc(rows17)]);
+  // three full-length pages (the third repeats the second: the backup stop), so the
+  // walk makes three fetches to pin
+  const fetch = pager([pageDoc(rows20), pageDoc(rows20b), pageDoc(rows20b)]);
   await listInboxConversations({ fetch, sleep: async () => {} });
   assert.deepEqual(fetch.calls.map((c) => c.url), [
     `${INBOX}?page=1`, `${INBOX}?page=2`, `${INBOX}?page=3`,
@@ -219,11 +280,12 @@ test("pager: each page is fetched on the exact URL, on the page's session, askin
   });
 });
 
-test("pager: one sleep per contributing page, none after the page that ends the walk", async () => {
+test("pager: one sleep per continuing page, none after the page that ends the walk", async () => {
   const sleeps = [];
+  // the short second page ends the walk: one sleep, after page 1 only
   const fetch = pager([pageDoc(rows20), pageDoc(rows17), pageDoc(rows17)]);
   await listInboxConversations({ fetch, sleep: async (ms) => { sleeps.push(ms); }, pauseMs: 400 });
-  assert.deepEqual(sleeps, [400, 400]);
+  assert.deepEqual(sleeps, [400]);
 });
 
 test("pager: a walk the cap stops sleeps only between pages, never after the last one", async () => {

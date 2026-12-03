@@ -4,7 +4,7 @@
 // riding the manifest's etsy.com host permission; the popup passes the matched tab's id
 // as a query, so the ids box can prefill from the open /messages/<id> tab.
 import { match } from "../registry.js";
-import { parseIds, ignoredTokens, ignoredLine, prefillState, collectConversations, serializePayload, outputName, finishMessage, failureLines, counted, listInboxConversations, rowText } from "./messages.js";
+import { parseIds, ignoredTokens, ignoredLine, prefillState, collectConversations, serializePayload, outputName, finishMessage, failureLines, counted, listInboxConversations, rowText, DEFAULT_MAX_PAGES } from "./messages.js";
 import { trackDownload } from "../../lib/download.js";
 
 const $ = (id) => document.getElementById(id);
@@ -125,6 +125,11 @@ $("etsy-list").addEventListener("click", (e) => busy(e.target, async () => {
       const box = document.createElement("input");
       box.type = "checkbox";
       box.value = row.id;
+      // a re-list shows the box as it stands: a row whose id is already in the box
+      // (picked earlier, or prefilled) renders checked, so the list never disagrees with
+      // the box. pickerIds/pickerOwnsBox are deliberately not reset — the box content
+      // is unchanged, so the picker's ownership claims stay valid
+      box.checked = parseIds(idsInput.value, "").includes(row.id);
       box.addEventListener("change", () => {
         if (!box.checked) {
           // only the picker's own append, and only while no hand edit intervened
@@ -149,7 +154,7 @@ $("etsy-list").addEventListener("click", (e) => busy(e.target, async () => {
     }
     pick.hidden = !rows.length;
     listStatus.textContent = `Found ${counted(rows.length, "conversation")} across ${counted(pages, "page")}`
-      + (stoppedAtCap ? ", stopped at the 50-page cap — some may be missing" : "") + ".";
+      + (stoppedAtCap ? `, stopped at the ${DEFAULT_MAX_PAGES}-page cap — some may be missing` : "") + ".";
   } catch (err) {
     listStatus.hidden = true;
     say((err && err.message) || String(err), "warn");
