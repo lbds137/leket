@@ -508,9 +508,11 @@ test("the CLOUD_SETUP_STOP fence fires between the refusals and the body", () =>
 test("the body head, behaviorally: prefix refusals and the stale-env drop", () => {
   // With the fence unset (CLOUD_SETUP_STOP "") and the hostname override keeping the
   // Deck out, the body runs its head on the fixture PATH: uname and dirname answer;
-  // mktemp, curl, wget and node do not — so the reachable exits are exactly the ones
-  // under test: the two prefix refusals (which must sit before the reuse probe) and
-  // the provision failure, each proven by the stale env file it must drop.
+  // mktemp, curl, wget and node do not — so the reachable exits are the prefix
+  // refusals (which must sit before the reuse probe) and the provision failure, each
+  // proven by the stale env file it must drop; one case plants a node binary that
+  // answers the pin so the reuse-accept path itself runs, pinning the trailing-slash
+  // strip's spelling in the PATH-leads line.
   const b = mkdtempSync(join(tmpdir(), "leket-cloud-body-"));
   try {
     const scratch = (name) => {
@@ -544,11 +546,43 @@ test("the body head, behaviorally: prefix refusals and the stale-env drop", () =
     assert.match(relpref.stderr, /must be an absolute path/);
     assert.ok(!existsSync(join(b, "env-rel")), `the stale env file is dropped on that refusal too (child stderr: ${JSON.stringify(relpref.stderr)})`);
 
+    // a slash-only knob: `//` is absolute-shaped but must refuse on the not-/ rule —
+    // the trailing-slash strip above the case turns it into `/` first. Unstripped it
+    // slipped the refusal and reached the reuse probe as a root-doubled path — too
+    // early for the install helper's strip, which only guards the install itself.
+    const slash2 = run(scratch("env-slash2"), { ...head, CLOUD_NODE_PREFIX: "//" });
+    assert.equal(slash2.status, 1, `a // prefix refuses (stderr: ${JSON.stringify(slash2.stderr)})`);
+    assert.match(slash2.stderr, /must not be \//);
+    assert.ok(!existsSync(join(b, "env-slash2")), `the stale env file is dropped on the // refusal (child stderr: ${JSON.stringify(slash2.stderr)})`);
+
+    const slash3 = run(scratch("env-slash3"), { ...head, CLOUD_NODE_PREFIX: "///" });
+    assert.equal(slash3.status, 1, `a /// prefix refuses too (stderr: ${JSON.stringify(slash3.stderr)})`);
+    assert.match(slash3.stderr, /must not be \//);
+    assert.ok(!existsSync(join(b, "env-slash3")), `the stale env file is dropped on the /// refusal (child stderr: ${JSON.stringify(slash3.stderr)})`);
+
     const stale = scratch("env-stale");
     const provision = run(stale, { ...head, CLOUD_NODE_PREFIX: join(b, "nodeprefix") });
     assert.equal(provision.status, 1, `the failed provision exits 1 (stderr: ${JSON.stringify(provision.stderr)})`);
     assert.match(provision.stdout, /VERSION PROBLEM/);
     assert.ok(!existsSync(stale), `no stale env file survives a failed provision (behavioral, not the presence pin; child stderr: ${JSON.stringify(provision.stderr)})`);
+
+    // a trailing slash on an otherwise valid prefix: a planted node binary answers
+    // the pin, so the reuse probe accepts and the run reaches the env-file step
+    // (which exits at mktemp on this PATH). The full PATH-leads line is asserted —
+    // "provisioning skipped" plus no //bin would pass even a run that stopped
+    // reporting the path — and it is the same $nodeprefix spelling
+    // leket_node_path_line renders into the env file. Unstripped, the probe ran
+    // <np>//bin/node and the line carried //bin (red-proven standalone).
+    const npdir = join(b, "np");
+    mkdirSync(join(npdir, "bin"), { recursive: true });
+    writeFileSync(join(npdir, "bin", "node"), "#!/bin/sh\necho v24.21.0\n", { mode: 0o755 });
+    const trail = run(scratch("env-trail"), { ...head, CLOUD_NODE_PREFIX: `${npdir}/` });
+    assert.equal(trail.status, 1, `the reuse-accept run still exits at the env-file step here (stderr: ${JSON.stringify(trail.stderr)})`);
+    assert.ok(
+      trail.stdout.split(/\r?\n/).includes(`node: PATH leads with ${npdir}/bin (v24.21.0); provisioning skipped`),
+      `expected the normalized prefix in the reuse log (stdout: ${JSON.stringify(trail.stdout)})`,
+    );
+    assert.match(trail.stderr, /can't create a temp file beside/, `the exit is the env-file step, not an earlier failure (stderr: ${JSON.stringify(trail.stderr)})`);
   } finally {
     rmSync(b, { recursive: true, force: true });
   }
