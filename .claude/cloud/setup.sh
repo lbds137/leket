@@ -40,15 +40,17 @@
 # Exit 0 = the env file was written (everything after it is best effort and reported);
 # 1 = refused (CLOUD_ENV_FILE names a tier-reserved path) or setup could not reach the
 # env-file step (cwd, temp file or write failure, or the node 24 provision failed);
-# 2 = refused (the local host's hostname). Every failure inside exit 0 prints a line the
+# 2 = refused (the local host's hostname); 3 = stopped by CLOUD_SETUP_STOP (the test
+# fence, right after the hostname case). Every failure inside exit 0 prints a line the
 # report must carry: MISSING / STILL MISSING, install FAILED,
 # npm ci FAILED, oracle warmup FAILED, test user FAILED.
 set -u
 
 # --- test seam (TASK-218 round 2 low): the pure helpers, defined before anything runs ---
 # test/cloud-setup.test.js sources this file with LEKET_CLOUD_SETUP_LIB=1 and calls these;
-# the guard below must therefore sit BEFORE every effectful line (the cd, the hostname
-# refusal, downloads), which is also why sourcing works with a garbage $0. When the file
+# the guard below must therefore sit BEFORE every effectful line (the cd, the two
+# refusals, the CLOUD_SETUP_STOP fence, downloads), which is also why sourcing works
+# with a garbage $0. When the file
 # is executed with the variable set (nothing does), `return` is unavailable at the top
 # level and the exit takes over.
 leket_node_major() {   # print the major of a `node --version` string; nothing unless vNN.NN[…]
@@ -57,6 +59,14 @@ leket_node_major() {   # print the major of a `node --version` string; nothing u
       local v=${1#v}
       printf '%s\n' "${v%%.*}" ;;
   esac
+}
+leket_node_major_matches() {   # $1 = reported version, $2 = expected version; exit 0 = same major
+  # The user-env node check's acceptance decision, in the seam so the test calls the
+  # same code the body calls. Both sides go through the parser, and an unparseable
+  # EXPECTED version accepts nothing.
+  local want
+  want=$(leket_node_major "$2")
+  [ -n "$want" ] && [ "$(leket_node_major "$1")" = "$want" ]
 }
 leket_render_root_env() {   # $1 = nodepathline ("" when the system node is the CI major)
   printf '%s\n' "# written by .claude/cloud/setup.sh; source before running repo tools"
@@ -79,6 +89,12 @@ leket_render_user_env() {   # $1 = nodepathline, $2 = browser dir, $3 = test use
   # it can search.
   printf '%s\n' '_p=; IFS=: read -ra _ds <<< "$PATH"; for _d in "${_ds[@]}"; do [ -n "$_d" ] && [ -x "$_d" ] && _p="${_p:+$_p:}$_d"; done; PATH=$_p; unset _p _d _ds'
 }
+leket_node_path_line() {   # $1 = provisioned prefix; print the env file's PATH export, prefix %q-quoted
+  # The line is shell SOURCE once the env file is sourced: the prefix must be quoted as
+  # data (%q), never interpolated into the text — a knob value with $ or spaces or a
+  # quote would otherwise mean something else at source time. "$PATH" stays expansion.
+  printf 'export PATH=%q/bin:"$PATH"\n' "$1"
+}
 leket_render_launcher() {   # $1 = test user, $2 = snapshot repo dir, $3 = user env file
   printf '%s\n' "# written by .claude/cloud/setup.sh; the run's smoke step goes through this launcher"
   printf 'runuser -u %q -- bash -c %q\n' "$1" "cd $(printf %q "$2") && . $(printf %q "$3") && node test/smoke/smoke.mjs"
@@ -91,9 +107,97 @@ leket_drop_tier_state() {   # $1 = tier base dir; $2+ = legacy /tmp addresses to
   local b=$1; shift
   rm -f -- "$@" "$b/leket-smoke.sh" "$b/env.user" "$b"/.env.* "$b"/.launcher.*
 }
+leket_envf_reserved() {   # $1 = spelling; $2 = tier base; $3 = base canonicalized; $4 = /tmp canonicalized; exit 0 = reserved
+  # The env-file guard's whole predicate, seam-extracted so tests can run it against
+  # fixture paths without touching real /tmp or /var/lib. Three views of the spelling:
+  # RAW — the old name-based refusal: a symlink parked AT a reserved name resolves
+  # through in the canonical views, and the env-file rename would replace that symlink
+  # entry for the tier's stale-state sweep to remove; the raw view also refuses
+  # ..-forms that merely start with the base's prefix even when they resolve outside —
+  # over-refusal in the safe direction, and the knob's default spelling never trips
+  # it. CANONICAL — realpath -m of the whole spelling (a symlinked parent resolves for
+  # real, a not-yet-existing path resolves lexically): catches ../.., // and /./
+  # spellings landing inside the tree, the symlinked-parent alias, and containment
+  # against the base and /tmp resolved the same way. ENTRY — the canonicalized parent
+  # with the original final component, the directory entry the rename would replace: a
+  # final symlink pointing OUT of the tree resolves through in the canonical view and
+  # misses it, while the rename still lands inside the tier; the snapshot tree is
+  # user-writable after the chown, so this gap needs no root attacker. The parent
+  # split is parameter expansion, not basename(1), so the guard needs no tool beyond
+  # realpath. Without realpath the canonical and entry views degrade to the raw
+  # spelling (the weaker textual guard): a point-in-time check against accidental
+  # collisions under stable path resolution, not a security boundary — the rest of
+  # the script expects a GNU userland anyway.
+  case "$1" in
+    /tmp/cloud-env.sh.user | /tmp/leket-smoke.sh | "$2" | "$2"/*) return 0 ;;
+  esac
+  local envc envd entryc
+  envc=$(realpath -m -- "$1" 2>/dev/null) || envc=$1
+  case $1 in
+    */*) envd=$(realpath -m -- "${1%/*}" 2>/dev/null) || envd= ;;
+    *) envd=$(realpath -m -- . 2>/dev/null) || envd= ;;
+  esac
+  entryc=${envd:+$envd/}${1##*/}
+  case $envc in
+    /tmp/cloud-env.sh.user | /tmp/leket-smoke.sh | "$4/cloud-env.sh.user" | "$4/leket-smoke.sh" | "$2" | "$2"/* | "$3" | "$3"/*) return 0 ;;
+  esac
+  case $entryc in
+    /tmp/cloud-env.sh.user | /tmp/leket-smoke.sh | "$4/cloud-env.sh.user" | "$4/leket-smoke.sh" | "$2" | "$2"/* | "$3" | "$3"/*) return 0 ;;
+  esac
+  return 1
+}
+leket_install_node_prefix() {   # $1 = pinned tarball; $2 = prefix; $3 = expected version; exit 0 = prefix usable
+  # The install step that runs after the download's sha256 check, seam-extracted so
+  # the failure branches are Deck-testable with a small fixture tarball. Replace-or-
+  # create rules: a symlink is never an owned entry whatever it points at (the marker
+  # check below follows links); a caller-supplied file, dangling link, or unmarked
+  # directory is refused, never deleted; only a real directory carrying the marker is
+  # replaced. Symlinked PARENTS are the operator's business and are followed. On any
+  # failure after mkdir, a prefix this invocation created is removed so the next run
+  # can retry instead of refusing a markerless partial. The spelling is stripped of a
+  # trailing slash before every check: `[ -L "link/"` resolves through the link and
+  # reports a directory, so the refusal would silently miss the symlink it exists to
+  # catch — and the strip keeps every later branch (remove, mkdir, marker) on the same
+  # entry the caller meant.
+  local tgz=$1 want=$3 created_prefix= nout= prefix=${2%/}
+  if [ -L "$prefix" ]; then
+    echo "node install FAILED: $prefix is a symlink; refusing to replace it"
+    return 1
+  fi
+  if [ -e "$prefix" ] && { [ ! -d "$prefix" ] || [ ! -f "$prefix/.leket-cloud-node" ]; }; then
+    echo "node install FAILED: $prefix exists and is not a leket-provisioned node (no .leket-cloud-node marker); refusing to replace it"
+    return 1
+  fi
+  if [ -e "$prefix" ] || [ -L "$prefix" ]; then
+    rm -rf -- "$prefix" || { echo "node install FAILED: remove the old $prefix"; return 1; }
+  fi
+  if ! mkdir -p -- "$prefix"; then
+    echo "node install FAILED: create $prefix"
+    return 1
+  fi
+  created_prefix=1
+  if ! tar -xzf "$tgz" -C "$prefix" --strip-components=1; then
+    echo "node install FAILED: unpack into $prefix"
+  elif ! nout=$("$prefix/bin/node" --version 2>/dev/null) || [ "$nout" != "$want" ]; then
+    echo "node install FAILED: $prefix/bin/node does not report $want (binary or library mismatch)"
+  elif ! echo "$want" > "$prefix/.leket-cloud-node"; then
+    echo "node install FAILED: write the version marker into $prefix"
+  else
+    return 0
+  fi
+  if [ -n "$created_prefix" ] && [ -d "$prefix" ]; then
+    if rm -rf -- "$prefix"; then
+      echo "node: removed the partial $prefix this run created; the next run re-provisions"
+    else
+      echo "node install FAILED: remove the partial prefix $prefix by hand before the next run"
+    fi
+  fi
+  return 1
+}
 if [ -n "${LEKET_CLOUD_SETUP_LIB:-}" ]; then return 0 2>/dev/null || exit 0; fi
 
-cd -- "$(dirname -- "$0")/../.." || { echo "cloud setup: can't reach the repo root from $0" >&2; exit 1; }
+script_dir=$(dirname -- "$0") || { echo "cloud setup: can't read the script's directory from $0" >&2; exit 1; }
+CDPATH= cd -- "$script_dir/../.." || { echo "cloud setup: can't reach the repo root from $0" >&2; exit 1; }
 envf=${CLOUD_ENV_FILE:-/tmp/cloud-env.sh}
 # CLOUD_ENV_FILE names the ROOT env file only. The test user's env file is not derived
 # from it: the browser tier below always writes $tbase/env.user (uenv), whatever this
@@ -104,19 +208,28 @@ envf=${CLOUD_ENV_FILE:-/tmp/cloud-env.sh}
 # this same run or fouls the tier's inputs (council round 1; #323 r1: the case
 # matches the whole base — the four old literals let
 # /var/lib/leket-cloud-smoke/.env.root through, and tier start swept it). The two /tmp
-# names stay literal: they are the tier's pre-/var/lib legacy addresses. Textual match
-# only — an alias through a symlinked parent still passes.
-# tbase lives here, not beside the tier, so the path is spelled exactly once and the
-# guard cannot drift from the tier's base (#323 r1; the tie test in
-# test/cloud-setup.test.js greps this exact line).
+# names stay literal: they are the tier's pre-/var/lib legacy addresses.
+# leket_envf_reserved (the seam helper above) enforces the rule raw-, canonical- and
+# entry-wise; its comment carries the per-view rationale. tbase lives here, not beside
+# the tier, so the path is spelled exactly once and the guard cannot drift from the
+# tier's base (#323 r1; the tie test in test/cloud-setup.test.js greps this line).
 tbase=/var/lib/leket-cloud-smoke
-case $envf in
-  /tmp/cloud-env.sh.user | /tmp/leket-smoke.sh | "$tbase" | "$tbase"/*)
-    echo "cloud setup: CLOUD_ENV_FILE names a tier-reserved path ($envf); refusing" >&2
-    exit 1 ;;
-esac
+tc=$(realpath -m -- "$tbase" 2>/dev/null) || tc=$tbase
+tmpc=$(realpath -m -- /tmp 2>/dev/null) || tmpc=/tmp
+if leket_envf_reserved "$envf" "$tbase" "$tc" "$tmpc"; then
+  echo "cloud setup: CLOUD_ENV_FILE names a tier-reserved path ($envf); refusing" >&2
+  exit 1
+fi
 local_host=${CLOUD_SETUP_LOCAL_HOST:-steamdeck}   # set it to this machine's name to run the body elsewhere
 case "$(uname -n)" in "$local_host") echo "cloud setup: refusing on the Deck ($(uname -n))" >&2; exit 2 ;; esac
+# Second fence for the guard test's positive controls: with CLOUD_SETUP_STOP set, stop
+# right here — after both refusals, before the first effectful body line. A test run
+# that reaches the body on this machine (the hostname refusal overridden or regressed)
+# exits 3 instead of running the downloads, installs or the env-file write.
+case "${CLOUD_SETUP_STOP:-}" in
+  "") ;;
+  *) echo "cloud setup: CLOUD_SETUP_STOP is set; stopping after the guard and hostname checks" >&2; exit 3 ;;
+esac
 
 echo "== host"
 uname -n; nproc
@@ -132,15 +245,32 @@ maj=$(leket_node_major "${nv:-}")
 if [ "$maj" = 24 ]; then nvok=1; fi
 nodepathline=   # non-empty when the provisioned prefix leads PATH; exported into the env file
 nodeprefix=${CLOUD_NODE_PREFIX:-/usr/local/lib/leket-cloud-node24}
+# A prefix must survive two checks to be usable. Absolute: a relative entry would be
+# cwd-dependent — fine where setup runs, broken once the launcher cd's into the
+# snapshot before sourcing the user env. Colon-free: a colon in a PATH value is an
+# entry separator, and no quoting can put one inside a single entry (%q only fixes
+# how the line parses, not how the value splits). Both checks answer spelling, not
+# trust: the knob is operator input on a root VM, and the reuse probe below EXECUTES
+# $nodeprefix/bin/node — the prefix and everything under it are as trusted as whoever
+# can set the knob (root). The install helper's replace-or-refuse rules govern
+# replacement, never that trust.
+case $nodeprefix in
+  /) echo "cloud setup: CLOUD_NODE_PREFIX must not be /; refusing" >&2; rm -f -- "$envf"; exit 1 ;;
+  *:*) echo "cloud setup: CLOUD_NODE_PREFIX must not contain a colon (the PATH separator); got: $nodeprefix; refusing" >&2; rm -f -- "$envf"; exit 1 ;;
+  /*) ;;
+  *) echo "cloud setup: CLOUD_NODE_PREFIX must be an absolute path; got: $nodeprefix; refusing" >&2; rm -f -- "$envf"; exit 1 ;;
+esac
 nver=v24.21.0   # ci.yml's major (24); the minor the authoring Deck runs — pinned, not a knob (the sha below is pinned to it)
 # The provisioned prefix, when it already carries $nver, wins over whatever PATH says:
 # a setup re-run on a VM that sourced the env file sees the provisioned node as the
 # "system" node (nvok=1) and would otherwise rewrite the env file WITHOUT the PATH
 # export, silently reverting every later step to the image's node.
-have=$("$nodeprefix/bin/node" --version 2>/dev/null)
-if [ "$have" = "$nver" ]; then
+# The reuse candidate must exit 0 AND report the pin: output alone would accept a
+# binary (or wrapper) that prints the right version and fails — the suite would then
+# run on whatever "node" that actually is.
+if have=$("$nodeprefix/bin/node" --version 2>/dev/null) && [ "$have" = "$nver" ]; then
   export PATH="$nodeprefix/bin:$PATH"
-  nodepathline="export PATH=\"$nodeprefix/bin:\$PATH\""
+  nodepathline=$(leket_node_path_line "$nodeprefix")
   echo "node: PATH leads with $nodeprefix/bin ($nver); provisioning skipped"
 elif [ "$nvok" != 1 ]; then
   # The base image ships whatever node it ships (v22.23.5 on 11-27) and the suite does
@@ -175,29 +305,20 @@ elif [ "$nvok" != 1 ]; then
   fi
   if [ "$ok" = 1 ]; then
     # Replace only a prefix setup itself provisioned (marker file): CLOUD_NODE_PREFIX
-    # is a documented knob, and rm -rf on a directory it does not own is not acceptable.
-    if [ -d "$nodeprefix" ] && [ ! -f "$nodeprefix/.leket-cloud-node" ]; then
-      echo "node install FAILED: $nodeprefix exists and is not a leket-provisioned node (no .leket-cloud-node marker); refusing to replace it"; ok=
-    else
-      rm -rf "$nodeprefix"
-      if ! mkdir -p "$nodeprefix" \
-         || ! tar -xzf "$dlp/$tgz" -C "$nodeprefix" --strip-components=1; then
-        echo "node install FAILED: unpack into $nodeprefix"; ok=
-      elif [ "$("$nodeprefix/bin/node" --version 2>/dev/null)" != "$nver" ]; then
-        echo "node install FAILED: $nodeprefix/bin/node does not report $nver (binary or library mismatch)"; ok=
-      else
-        echo "$nver" > "$nodeprefix/.leket-cloud-node"
-      fi
-    fi
+    # is a documented knob, and rm -rf on an entry it does not own is not acceptable.
+    # The exact rules, the install, and the failure rollback live in
+    # leket_install_node_prefix (seam-tested with a fixture tarball); it prints its
+    # own install FAILED lines.
+    if ! leket_install_node_prefix "$dlp/$tgz" "$nodeprefix" "$nver"; then ok=; fi
   fi
   [ -z "$dlp" ] || rm -rf "$dlp"
   if [ "$ok" = 1 ]; then
     export PATH="$nodeprefix/bin:$PATH"
-    nodepathline="export PATH=\"$nodeprefix/bin:\$PATH\""
+    nodepathline=$(leket_node_path_line "$nodeprefix")
     echo "node: system was ${nv:-absent}; installed $nver at $nodeprefix (node now reports $(node --version))"
   else
     echo "node: VERSION PROBLEM (system ${nv:-absent}; provisioning $nver failed): stop and report"
-    rm -f "$envf"   # no env file, no suite run — a stale one from an earlier run must not survive
+    rm -f -- "$envf"   # no env file, no suite run — a stale one from an earlier run must not survive
     exit 1
   fi
 fi
@@ -206,7 +327,7 @@ echo "== installs (best effort)"
 need=()
 command -v python3 >/dev/null || need+=(python3)
 command -v openssl >/dev/null || need+=(openssl)
-command -v pgrep >/dev/null || command -v free >/dev/null || need+=(procps)
+if ! command -v pgrep >/dev/null || ! command -v free >/dev/null; then need+=(procps); fi   # both tools are needed: the timeout check (pgrep) and host.txt (free)
 command -v unzip >/dev/null || need+=(unzip)   # the Chrome for Testing zip (browser tier)
 command -v curl >/dev/null || need+=(curl)     # the same fetch (the node path can also use wget; this one cannot)
 if [ ${#need[@]} -gt 0 ]; then
@@ -238,10 +359,10 @@ for t in python3 openssl pgrep free unzip curl; do
   command -v "$t" >/dev/null || echo "$t: STILL MISSING after installs"
 done
 
-tmp=$(mktemp "$envf.XXXXXX") || { echo "cloud setup: can't create a temp file beside $envf" >&2; exit 1; }
-leket_render_root_env "$nodepathline" > "$tmp" && mv -f "$tmp" "$envf" || { rm -f "$tmp"; echo "cloud setup: can't write $envf" >&2; exit 1; }
+tmp=$(mktemp -- "$envf.XXXXXX") || { echo "cloud setup: can't create a temp file beside $envf" >&2; exit 1; }
+leket_render_root_env "$nodepathline" > "$tmp" && mv -fT -- "$tmp" "$envf" || { rm -f -- "$tmp"; echo "cloud setup: can't write $envf" >&2; exit 1; }
 echo "user $(id -un) (uid $(id -u))"
-echo "== env file $envf"; cat "$envf"
+echo "== env file $envf"; cat < "$envf"
 
 # npm ci in place: the VM checkout is root-owned and the suite runs as root (the smoke's
 # unprivileged tree below is cut with git archive, not npm ci, so no copy is needed).
@@ -250,12 +371,18 @@ echo "== env file $envf"; cat "$envf"
 # what marks the run. timeout 300: a registry hang must not eat the Bash call's cap
 # before the FAILED tail lands in cloud-setup.out.
 echo "== npm ci"
-ciout=$(mktemp) || ciout=/tmp/leket-npm-ci.log
-if timeout 300 npm ci --no-audit --no-fund >"$ciout" 2>&1; then
-  echo "npm ci ok ($(grep -m1 '^added' "$ciout" 2>/dev/null || echo '?'))"
-  rm -f "$ciout"
+ciout=$(mktemp) || ciout=
+if [ -z "$ciout" ]; then
+  # no predictable-path fallback: root opening a known /tmp name would follow a
+  # planted symlink; the FAILED line is the honest mark instead
+  echo "npm ci FAILED: mktemp produced no log file; the step is skipped"
 else
-  rc=$?; echo "npm ci FAILED (status $rc); tail:"; tail -n 5 "$ciout" 2>/dev/null | cut -c1-200 | sed 's/^/  npm: /'
+  if timeout 300 npm ci --no-audit --no-fund >"$ciout" 2>&1; then
+    echo "npm ci ok ($(grep -m1 '^added' "$ciout" 2>/dev/null || echo '?'))"
+    rm -f "$ciout"
+  else
+    rc=$?; echo "npm ci FAILED (status $rc); tail:"; tail -n 5 "$ciout" 2>/dev/null | cut -c1-200 | sed 's/^/  npm: /'; echo "  npm: full log kept at $ciout"
+  fi
 fi
 
 # Warm the CommonMark oracle cache once: six test files load it at top level, and on a
@@ -306,12 +433,15 @@ trepo=$tbase/repo
 # checkout), no dirty or untracked carryover, nothing machine-local, and a re-run cannot
 # leave a file that the commit deleted behind. This repo keeps no .gitattributes, so
 # git archive's export-ignore/export-subst rewriting cannot apply (a tripwire test in
-# test/cloud-setup.test.js holds that line). The unit tier's head.txt names this same
+# test/cloud-setup.test.js holds that line), and the archive command itself pins the
+# config: GIT_ATTR_NOSYSTEM and an empty core.attributesFile keep the VM user's and the
+# system's attribute files out of the rewrite — attributes the tripwire can only ever
+# check on the machine that runs it. The unit tier's head.txt names this same
 # commit, and suite.md fails the run when they differ.
 srch=$(git rev-parse HEAD) || user_fail "read the source checkout's HEAD"
 rm -rf -- "$trepo" || user_fail "clear $trepo"
 mkdir -p "$trepo" || user_fail "create $trepo"
-( set -o pipefail; git archive --format=tar "$srch" | tar -xf - -C "$trepo" ) || user_fail "materialize $srch into $trepo"
+( set -o pipefail; GIT_ATTR_NOSYSTEM=1 git -c core.attributesFile=/dev/null archive --format=tar "$srch" | tar -xf - -C "$trepo" ) || user_fail "materialize $srch into $trepo"
 echo "smoke tree: $srch"
 # Chromium's system libraries: the same playwright release ci.yml pins names the apt set
 # (the npm registry is reachable from the VM; only Playwright's browser CDN is not — the
@@ -346,6 +476,9 @@ case $(uname -m) in
 esac
 dest="$bdir/chromium-$cft_rev"
 exe=chrome-linux64/chrome
+# Initialized before both branches so the unconditional sweep below can never act on a
+# value inherited from the caller's environment — a cache-hit run never assigns it.
+cft_work=
 # The reuse branch re-checks the pin, not just the marker: the recorded SHA256 must
 # equal today's pin, so a pin bump re-downloads instead of silently testing a build
 # the old pin validated.
@@ -355,28 +488,28 @@ if [ -n "$cft_ok" ] && [ -e "$dest/INSTALLATION_COMPLETE" ] && [ -x "$dest/$exe"
 else
   ok=$cft_ok
   url="https://storage.googleapis.com/chrome-for-testing-public/$cft_ver/linux64/chrome-linux64.zip"
-  work=$(mktemp -d "$bdir/.cft.XXXXXX") 2>/dev/null || { cft_fail "temp dir in $bdir"; ok=; }
-  if [ -n "$ok" ] && ! curl -fsSL --proto =https --proto-redir =https --retry 3 --max-time 600 -o "$work/b.zip" "$url" 2>"$work/err"; then
-    cft_fail "revision $cft_rev ($cft_ver): download of $url failed: $(tail -c 300 "$work/err" 2>/dev/null)"
+  cft_work=$(mktemp -d "$bdir/.cft.XXXXXX") 2>/dev/null || { cft_fail "temp dir in $bdir"; ok=; }
+  if [ -n "$ok" ] && ! curl -fsSL --proto =https --proto-redir =https --retry 3 --max-time 600 -o "$cft_work/b.zip" "$url" 2>"$cft_work/err"; then
+    cft_fail "revision $cft_rev ($cft_ver): download of $url failed: $(tail -c 300 "$cft_work/err" 2>/dev/null)"
     ok=
   fi
-  if [ -n "$ok" ] && ! (cd "$work" && printf '%s  %s\n' "$cft_sha" b.zip | sha256sum -c -); then
+  if [ -n "$ok" ] && ! (cd "$cft_work" && printf '%s  %s\n' "$cft_sha" b.zip | sha256sum -c -); then
     cft_fail "revision $cft_rev ($cft_ver): sha256 of the downloaded zip (want $cft_sha)"
     ok=
   fi
-  if [ -n "$ok" ] && { mkdir "$work/x" && unzip -q "$work/b.zip" -d "$work/x" && [ -x "$work/x/$exe" ] \
-       && printf '%s\n' "$cft_sha" > "$work/x/SHA256" && touch "$work/x/INSTALLATION_COMPLETE" \
-       && rm -rf -- "$dest" && mv -T "$work/x" "$dest"; } then
-    rm -rf -- "$work"; echo "chromium $cft_rev ($cft_ver) installed from Chrome for Testing into $dest"
+  if [ -n "$ok" ] && { mkdir "$cft_work/x" && unzip -q "$cft_work/b.zip" -d "$cft_work/x" && [ -x "$cft_work/x/$exe" ] \
+       && printf '%s\n' "$cft_sha" > "$cft_work/x/SHA256" && touch "$cft_work/x/INSTALLATION_COMPLETE" \
+       && rm -rf -- "$dest" && mv -T "$cft_work/x" "$dest"; } then
+    rm -rf -- "$cft_work"; echo "chromium $cft_rev ($cft_ver) installed from Chrome for Testing into $dest"
   elif [ -n "$ok" ]; then
-    rm -rf -- "$work"; cft_fail "unpacking chrome-linux64.zip into $dest (expected $exe inside)"; ok=
+    rm -rf -- "$cft_work"; cft_fail "unpacking chrome-linux64.zip into $dest (expected $exe inside)"; ok=
   fi
   [ -n "$ok" ] || cft_ok=
 fi
 # A failed download or sha check cleared ok before the unpack branches, so the work
 # dir (with the ~150 MB zip) would otherwise survive every such failure — and /var/lib
 # survives re-runs. Clean it unconditionally.
-[ -z "${work:-}" ] || rm -rf -- "$work"
+[ -z "${cft_work:-}" ] || rm -rf -- "$cft_work"
 # Hand the snapshot to the test user (the only chown, and only over root-created files;
 # the browser dir above stays root-owned).
 [ -z "$cft_ok" ] || chown -R "$tuser:" "$trepo" || { cft_fail "chown $trepo"; cft_ok=; }
@@ -384,13 +517,16 @@ fi
 # extension ones): a browser that cannot start here fails at setup time, before a
 # several-minute smoke run dies at its own spawn. Two checks, kept apart: `--version`
 # alone must carry the pinned browserVersion literally (grep -F: dots are not
-# wildcards), and then the headless launch must actually produce a page — a binary
+# wildcards), and then the headless launch must actually produce a page — the DOM
+# dump is captured from stdout alone (stderr passes to the run log for diagnostics),
+# so the grep is what makes "a page" literal. A binary
 # that prints the right version but cannot start still fails the tier.
 if [ -n "$cft_ok" ]; then
   vout=; lout=
   if vout=$(timeout 20 runuser -u "$tuser" -- "$dest/$exe" --version 2>&1) \
      && printf '%s' "$vout" | grep -qF "$cft_ver" \
-     && lout=$(timeout --kill-after=10 60 runuser -u "$tuser" -- bash -c '"$1" --headless=new --no-first-run --disable-sync --no-default-browser-check --dump-dom about:blank' _ "$dest/$exe" 2>&1); then
+     && lout=$(timeout --kill-after=10 60 runuser -u "$tuser" -- bash -c '"$1" --headless=new --no-first-run --disable-sync --no-default-browser-check --dump-dom about:blank' _ "$dest/$exe") \
+     && printf '%s' "$lout" | grep -q "<html"; then
     echo "chromium ok as $tuser: $(printf '%s' "$vout" | head -n1)"
   else
     cft_fail "launch as $tuser: version=[${vout:-<none>}] launch=[$(printf '%s' "$lout" | tail -c 300)]"
@@ -418,7 +554,15 @@ if [ -n "$cft_ok" ]; then
   if ! nout=$(runuser -u "$tuser" -- bash -c '. "$1" >/dev/null 2>&1 || exit 9; node --version' _ "$tmpu" 2>&1) || [ -z "$nout" ]; then
     rm -f "$tmpu"; user_fail "node not runnable as $tuser through the user env: ${nout:-<none>}"
   fi
-  echo "node ok as $tuser: $nout"
+  # The PATH filter can drop the provisioned dir (an entry this user cannot search),
+  # silently leaving the image's node — the major the suite does not survive. The
+  # acceptance decision lives in the seam (leket_node_major_matches) and is called
+  # there by the test too.
+  if leket_node_major_matches "$nout" "$nver"; then
+    echo "node ok as $tuser: $nout"
+  else
+    rm -f "$tmpu"; user_fail "node as $tuser reports ${nout:-<none>}; expected Node $(leket_node_major "$nver").x through the user env"
+  fi
   mv -fT -- "$tmpu" "$uenv" || user_fail "write $uenv"
   tmpl=$(mktemp "$tbase/.launcher.XXXXXX") || user_fail "staging file for the launcher"
   leket_render_launcher "$tuser" "$trepo" "$uenv" > "$tmpl" && chmod 755 "$tmpl" \
