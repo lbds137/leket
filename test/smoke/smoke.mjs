@@ -1927,13 +1927,14 @@ async function scenarios(cdp, downloads) {
     // all — the progress line stays visible the whole time and the find lands on it (the
     // old single-element design had the clear hide the status line mid-walk, and the
     // walk's own writes had to un-hide it)
-    await evalIn(kp, `globalThis.__leketSmokePauseMs = 700, true`);
+    await evalIn(kp, `globalThis.__leketSmokePauseMs = 3000, true`);
     await evalIn(kp, `document.getElementById("etsy-list").click(), true`);
-    // the walk answers page 1 and then sleeps before page 2: that sleep is the window.
-    // Either walk line (or the finished line) matches: which page the progress names is
-    // timing, not the invariant — on a loaded VM page 2 can land inside the wait's read
+    // the walk answers page 1 and then sleeps before page 2: that sleep is the window,
+    // and the wide pause makes it wide enough to read from reliably. The wait retries, so
+    // the previous list's "Found…" line — still up until the walk's first write, which
+    // follows the prefill await — cannot match; either page's progress line does
     await waitFor(() => evalIn(kp, `(() => { const s = document.getElementById("etsy-list-status");
-      return !s.hidden && (s.textContent.startsWith("Reading your inbox") || s.textContent.startsWith("Found")); })()`),
+      return !s.hidden && s.textContent.startsWith("Reading your inbox"); })()`),
       "the mid-flight re-list's progress line", 10000);
     // mid-pause, with the box hand-edited (the picker owns nothing): unchecking the
     // second row is refused — the warning shows in the picker status, the progress line
@@ -1947,10 +1948,12 @@ async function scenarios(cdp, downloads) {
       box.dispatchEvent(new Event("input")); return true; })()`);
     const midWalk = await evalIn(kp, `(() => ({ wHidden: document.getElementById("etsy-pick-status").hidden,
       found: document.getElementById("etsy-list-status").textContent, foundHidden: document.getElementById("etsy-list-status").hidden,
+      list: document.getElementById("etsy-list").disabled,
       box: document.getElementById("ids").value }))()`);
-    // the invariant is that the listing line stays up, not which page it names: page 2
-    // can land inside this read's round-trip on a loaded VM, so either walk text passes
-    check(midWalk.wHidden === true && midWalk.foundHidden === false && (midWalk.found.startsWith("Reading your inbox") || midWalk.found.startsWith("Found")) && midWalk.box === `${ETSY_ID}, ${ETSY_PICK2}`,
+    // the walk line's page number is timing, not the invariant — page 2 can land inside
+    // this read's round-trip, so any "Reading your inbox" prefix passes; the still-disabled
+    // List button pins that the read landed mid-walk, not after the walk finished
+    check(midWalk.wHidden === true && midWalk.foundHidden === false && midWalk.list === true && midWalk.found.startsWith("Reading your inbox") && midWalk.box === `${ETSY_ID}, ${ETSY_PICK2}`,
       `etsy inbox: the mid-walk hand edit clears the warning while the progress line stays (${JSON.stringify(midWalk)})`);
     const relisted = await waitFor(() => evalIn(kp, `(() => { const s = document.getElementById("etsy-list-status");
       return s.hidden === false && s.textContent.startsWith("Found") && s.textContent; })()`),
