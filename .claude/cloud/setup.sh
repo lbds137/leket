@@ -134,10 +134,14 @@ leket_envf_reserved() {   # $1 = spelling; $2 = tier base; $3 = base canonicaliz
   local envc envd entryc
   envc=$(realpath -m -- "$1" 2>/dev/null) || envc=$1
   case $1 in
-    */*) envd=$(realpath -m -- "${1%/*}" 2>/dev/null) || envd= ;;
+    */*)
+      # /name: ${1%/*} is empty and realpath -m "" would fail, leaving entryc a bare
+      # relative name — canonicalize the parent, which is the root itself, instead.
+      if [ -n "${1%/*}" ]; then envd=$(realpath -m -- "${1%/*}" 2>/dev/null) || envd=
+      else envd=$(realpath -m -- / 2>/dev/null) || envd=/; fi ;;
     *) envd=$(realpath -m -- . 2>/dev/null) || envd= ;;
   esac
-  entryc=${envd:+$envd/}${1##*/}
+  entryc=${envd:+${envd%/}/}${1##*/}   # %/ first: a root-parented envd (/) must not join as //name
   case $envc in
     /tmp/cloud-env.sh.user | /tmp/leket-smoke.sh | "$4/cloud-env.sh.user" | "$4/leket-smoke.sh" | "$2" | "$2"/* | "$3" | "$3"/*) return 0 ;;
   esac
@@ -153,13 +157,16 @@ leket_install_node_prefix() {   # $1 = pinned tarball; $2 = prefix; $3 = expecte
   # check below follows links); a caller-supplied file, dangling link, or unmarked
   # directory is refused, never deleted; only a real directory carrying the marker is
   # replaced. Symlinked PARENTS are the operator's business and are followed. On any
-  # failure after mkdir, a prefix this invocation created is removed so the next run
-  # can retry instead of refusing a markerless partial. The spelling is stripped of a
-  # trailing slash before every check: `[ -L "link/"` resolves through the link and
-  # reports a directory, so the refusal would silently miss the symlink it exists to
-  # catch — and the strip keeps every later branch (remove, mkdir, marker) on the same
-  # entry the caller meant.
-  local tgz=$1 want=$3 created_prefix= nout= prefix=${2%/}
+  # failure after mkdir, a prefix this invocation created is removed (the prefix
+  # itself, not any parents the mkdir -p made) so the next run can retry instead of
+  # refusing a markerless partial. The spelling is stripped of ALL its trailing
+  # slashes before every check: `[ -L "link/"` resolves through the link and reports
+  # a directory, so the refusal would silently miss the symlink it exists to catch —
+  # and one %/ strip is not enough, since a double-slash spelling stays
+  # slash-terminated after it and resolves through all the same. The strip keeps
+  # every later branch (remove, mkdir, marker) on the same entry the caller meant.
+  local tgz=$1 want=$3 created_prefix= nout= prefix=$2
+  while [ "$prefix" != / ] && [ "${prefix%/}" != "$prefix" ]; do prefix=${prefix%/}; done
   if [ -L "$prefix" ]; then
     echo "node install FAILED: $prefix is a symlink; refusing to replace it"
     return 1
@@ -168,7 +175,7 @@ leket_install_node_prefix() {   # $1 = pinned tarball; $2 = prefix; $3 = expecte
     echo "node install FAILED: $prefix exists and is not a leket-provisioned node (no .leket-cloud-node marker); refusing to replace it"
     return 1
   fi
-  if [ -e "$prefix" ] || [ -L "$prefix" ]; then
+  if [ -e "$prefix" ]; then   # symlinks (dangling included) already returned above
     rm -rf -- "$prefix" || { echo "node install FAILED: remove the old $prefix"; return 1; }
   fi
   if ! mkdir -p -- "$prefix"; then
@@ -223,7 +230,9 @@ fi
 local_host=${CLOUD_SETUP_LOCAL_HOST:-steamdeck}   # set it to this machine's name to run the body elsewhere
 case "$(uname -n)" in "$local_host") echo "cloud setup: refusing on the Deck ($(uname -n))" >&2; exit 2 ;; esac
 # Second fence for the guard test's positive controls: with CLOUD_SETUP_STOP set, stop
-# right here — after both refusals, before the first effectful body line. A test run
+# right here — after both refusals, before the first effectful body line. Any
+# non-empty value fires it (the case reads the variable, not its truth — "0"
+# included); unset or empty falls through. A test run
 # that reaches the body on this machine (the hostname refusal overridden or regressed)
 # exits 3 instead of running the downloads, installs or the env-file write.
 case "${CLOUD_SETUP_STOP:-}" in
@@ -529,7 +538,7 @@ if [ -n "$cft_ok" ]; then
      && printf '%s' "$lout" | grep -q "<html"; then
     echo "chromium ok as $tuser: $(printf '%s' "$vout" | head -n1)"
   else
-    cft_fail "launch as $tuser: version=[${vout:-<none>}] launch=[$(printf '%s' "$lout" | tail -c 300)]"
+    cft_fail "launch as $tuser: version=[${vout:-<none>}] launch stdout=[$(printf '%s' "$lout" | tail -c 300)] (stdout only — the browser's stderr is in this run log)"
     cft_ok=
   fi
 fi
