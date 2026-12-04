@@ -24,7 +24,7 @@ const failures = (items) => fails.replaceChildren(...items.map((t) => {
 // listing line: a picker warning may not erase — or hide after erasing — what the
 // listing has to say (a partial list's notice included). The three picker paths that
 // hand the box back — a successful uncheck, a successful append, a hand edit — all run
-// the clear
+// the clear, and a fresh list clears it too
 const boxWarning = "That conversation is already in the box — remove it there.";
 const clearBoxWarning = () => {
   pickStatus.hidden = true;

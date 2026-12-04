@@ -507,6 +507,9 @@ test("page.js wires the pure decisions, and no redact remnant is left on the pag
   // per-side probes; this pins the separation
   assert.match(src, /const boxWarning = "That conversation is already in the box/);
   assert.match(src, /pickStatus\.textContent = boxWarning/);
+  // the negative half of the separation, so a revert to the shared element fails here
+  // without Chromium too
+  assert.doesNotMatch(src, /listStatus\.textContent = boxWarning/);
   assert.match(html, /id="etsy-pick-status"/);
   // both buttons sleep together: a Save leaves List clickable and a click there would
   // blank the save's status line and start a second walk (and symmetric), so either
