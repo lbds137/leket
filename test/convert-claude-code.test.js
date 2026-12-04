@@ -605,8 +605,9 @@ test("redact: underscore-delimited paths and filename-derived ids are redacted a
 
   // a redacted-id session and an explicit-sessionId session on one base title draw suffixes
   // from the same taken set: the sort runs on raw ids before redaction, so with equal times
-  // the explicit one takes the plain name and the redacted one the plain counter, while an
-  // earlier redacted session leaves the explicit one the 8-character tag
+  // `aaaaaaaa-1111` (sorting before `quimby_fenn`) takes the plain name and the redacted
+  // one takes `(2)`; an earlier redacted session instead leaves the explicit one the
+  // 8-character `(aaaaaaaa)` tag
   const mixedExplicit = (n) => ({ ...run([{ ...prompt(n, "Same title"), sessionId: "aaaaaaaa-1111" }]), id: "aaaaaaaa-1111", source: "/home/me/aaaaaaaa-1111.jsonl" });
   const mixedRedacted = (n) => noSid("quimby_fenn", "/home/quimby_fenn/quimby_fenn.jsonl", [prompt(n, "Same title"), reply(n + 1, text("From R."))]);
   const tie = plan([mixedRedacted(0), mixedExplicit(0)], { redaction });
