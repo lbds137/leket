@@ -118,7 +118,7 @@ test("the zip holds leket/<each release file>, deflated, named for the manifest'
   assert.deepEqual(listing.map(([n]) => n).sort(), releaseFiles().map((f) => `${FOLDER}/${f}`));
   assert.equal(listing.find(([n]) => n === `${FOLDER}/src/background.js`)[1], 8, "deflated");
   // every entry carries the fixed STAMP as its DOS stamp: TZ=UTC pins it to midnight
-  // UTC whatever the builder's zone (this file's children run under Asia/Tokyo)
+  // UTC whatever the builder's zone (this file's children run under UTC+9, POSIX `JST-9`)
   for (const [name, , stamp] of listing) assert.deepEqual(stamp, [2020, 1, 1, 0, 0, 0], `${name} is stamped 2020-01-01 00:00:00 UTC`);
   assert.deepEqual(readdirSync(dir), [`leket-${version()}.zip`], "the staging folder is gone");
 });
@@ -126,12 +126,15 @@ test("the zip holds leket/<each release file>, deflated, named for the manifest'
 // the workflows' shell has no CI check that catches a broken block (a review round of
 // #229 left a stray `fi` behind an edit, and the workflow only fails live), so parse them
 test("every run block in every workflow file parses as bash", (t) => {
-  try { execFileSync("python3", ["-I", "-c", "import yaml"]); }
+  try { execFileSync("python3", ["-I", "-c", "import yaml"], { stdio: ["ignore", "ignore", "pipe"] }); }
   catch (err) {
     // in CI the guard must not silently vanish: GitHub's runners ship PyYAML, so a
     // missing module there means the workflow parse check is quietly not running
-    const detail = (err.stderr || err.message || "").toString().trim();
-    if (process.env.CI || process.env.GITHUB_ACTIONS === "true") {
+    const detail = err.stderr?.toString().trim() || err.message || "no diagnostic output";
+    // any CI value counts as CI except explicit opt-outs (false/0): a silent skip here
+    // hides a broken guard, while a loud throw names the fix
+    const { CI, GITHUB_ACTIONS } = process.env;
+    if (GITHUB_ACTIONS === "true" || (Boolean(CI) && !/^(?:0|false)$/i.test(CI))) {
       throw new Error(`PyYAML probe failed in CI, so the workflow parse guard can't run: ${detail}`, { cause: err });
     }
     t.skip(`PyYAML probe failed: ${detail}`); return;

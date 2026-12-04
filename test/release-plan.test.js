@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -40,8 +40,9 @@ function repo(prs) {
   if (prs.length > 2) table[commit("y.js", "2", "other pr")] = prs[2];
   writeFileSync(join(bin, "gh"), `#!/bin/sh\ncase "$2" in\n${Object.entries(table).map(([s, p]) => `  *${s}*) echo '${JSON.stringify(p)}' ;;\n`).join("")}  *) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;\nesac\n`);
   chmodSync(join(bin, "gh"), 0o755);
-  // the CLI's real 3 s retry gap hits this stub instead, so suites don't wait it out
-  writeFileSync(join(bin, "sleep"), "#!/bin/sh\nexit 0\n");
+  // the CLI's real 3 s retry gap hits this stub instead, so suites don't wait it out;
+  // the stub logs each call's arg count and args, so the lag test pins the delay the CLI requested
+  writeFileSync(join(bin, "sleep"), "#!/bin/sh\nprintf '%s\\n' \"$#\" \"$@\" >> \"${0}.args\"\n");
   chmodSync(join(bin, "sleep"), 0o755);
   const head = run("rev-parse", "HEAD");
   return { dir, head, bump: shas[0], env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GITHUB_SHA: head, REPO: "o/r" } };
@@ -81,4 +82,6 @@ test("CLI: an empty PR answer retries once, then the PR arrives", () => {
   const out = spawnSync(process.execPath, [PLAN], { cwd: r.dir, env: r.env, encoding: "utf8", timeout: 30000 });
   assert.equal(out.status, 0, out.stderr);
   assert.equal(out.stdout.trim(), `bump=${r.bump}`);
+  // the stub's log pins the retry: exactly one call, carrying the CLI's real 3 s gap
+  assert.equal(readFileSync(join(bin, "sleep.args"), "utf8"), "1\n3\n", "one sleep call with argument 3");
 });
