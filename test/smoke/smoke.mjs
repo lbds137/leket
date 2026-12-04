@@ -2011,7 +2011,7 @@ async function scenarios(cdp, downloads) {
       && clearedPartial.partialHidden === false && clearedPartial.partial === partial.t,
       `etsy inbox: the clearing hand edit leaves the partial notice standing (${JSON.stringify(clearedPartial)})`);
     inboxPage2Fails = false;
-  }, () => { inboxPage2Fails = false; });
+  }, async () => { inboxPage2Fails = false; });
 
   // ---- youtube: popup -> the module's page (opened inactive, so the video tab stays
   // in front) -> driveYouTube injected into the watch tab opens the transcript panel,
