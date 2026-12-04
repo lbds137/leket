@@ -40,6 +40,9 @@ function repo(prs) {
   if (prs.length > 2) table[commit("y.js", "2", "other pr")] = prs[2];
   writeFileSync(join(bin, "gh"), `#!/bin/sh\ncase "$2" in\n${Object.entries(table).map(([s, p]) => `  *${s}*) echo '${JSON.stringify(p)}' ;;\n`).join("")}  *) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;\nesac\n`);
   chmodSync(join(bin, "gh"), 0o755);
+  // the CLI's real 3 s retry gap hits this stub instead, so suites don't wait it out
+  writeFileSync(join(bin, "sleep"), "#!/bin/sh\nexit 0\n");
+  chmodSync(join(bin, "sleep"), 0o755);
   const head = run("rev-parse", "HEAD");
   return { dir, head, bump: shas[0], env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GITHUB_SHA: head, REPO: "o/r" } };
 }
@@ -51,11 +54,20 @@ test("CLI: a two-commit PR rebased onto main releases from its head, naming the 
   assert.equal(out.stdout.trim(), `bump=${r.bump}`);
 });
 
-test("CLI: a commit from another PR above the bump refuses", () => {
+test("CLI: a commit from another PR above the bump refuses, with no rerun hint", () => {
   const r = repo([[5], [5], [6]]);
   const out = spawnSync(process.execPath, [PLAN], { cwd: r.dir, env: r.env, encoding: "utf8" });
   assert.equal(out.status, 1);
   assert.match(out.stderr, /::error::Not releasing .* came in with PR #6/);
+  assert.doesNotMatch(out.stderr, /rerun/);
+});
+
+test("CLI: a no-PR commit above the bump refuses and suggests a rerun", () => {
+  const r = repo([[5], [5], []]);
+  const out = spawnSync(process.execPath, [PLAN], { cwd: r.dir, env: r.env, encoding: "utf8" });
+  assert.equal(out.status, 1);
+  assert.match(out.stderr, /::error::Not releasing .* came in with no pull request/);
+  assert.match(out.stderr, /A rerun is worth one try/);
 });
 
 // the lag case: GitHub answers an empty PR list first (the rebase's link not in yet),
