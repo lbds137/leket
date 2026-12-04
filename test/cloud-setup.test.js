@@ -269,7 +269,10 @@ test("the env-file guard refuses tier-reserved paths before the hostname check",
   const sib = run(`${tbase}-sibling/env.sh`);
   assert.equal(sib.status, 2, "a sibling of the tier base passes the guard");
   assert.doesNotMatch(sib.stderr, /tier-reserved/);
-  // a relative knob spelling: canonicalizes against the run's real cwd. The fixture
+  // a relative knob spelling: canonicalizes against the run's real cwd. This pins the
+  // pass only while the checkout sits outside the tier tree (the run's cwd is the repo
+  // root, per the cd above): a checkout under the tier base itself would
+  // canonicalize the relative spelling into a reserved refusal. The fixture
   // carries dirname, so the script's cd to the repo root runs exactly as in
   // production instead of silently landing wherever an empty substitution points.
   // Passing here is itself the cwd proof: the cd is fatal on failure and dirname
@@ -312,6 +315,12 @@ test("the env-file guard refuses tier-reserved paths before the hostname check",
     assert.equal(verdict(`${fdir}/./tierbase/leket-smoke.sh`), "RESERVED", "only the entry view sees the reserved directory entry");
     assert.equal(verdict(join(fbase, "leket-smoke.sh")), "RESERVED", "the literal reserved spelling refuses on the raw view");
     assert.equal(verdict(join(fdir, "outside-target")), "FREE", "the final symlink's target is not itself reserved");
+    // a root-level spelling exercises the entry view's root-parent branch (its
+    // ${1%/*} parent is empty, canonicalized to /): the answer stays FREE — every
+    // reserved name carries a parent, so NO verdict can flip here (bare, /-rooted and
+    // //-rooted entry spellings all match nothing reserved); this pins the branch
+    // against a crash or a misparse only
+    assert.equal(verdict("/leket-smoke.sh"), "FREE", "a root-level spelling answers FREE through the root-parent entry branch");
   } finally {
     rmSync(fdir, { recursive: true, force: true });
   }
@@ -379,6 +388,11 @@ test("leket_install_node_prefix: replace-or-refuse rules and rollback, on a fixt
     writeFileSync(join(marked, "stale.txt"), "old install");
     assert.equal(inst(good, marked).rc, 0, "a marked directory is replaced");
     assert.ok(!existsSync(join(marked, "stale.txt")), "the old install's files are gone");
+    // a target-only sentinel, absent from every fixture tarball: if a later case
+    // operates through a symlink INTO this directory, only this line proves the
+    // target lost nothing — a fresh install through the link would recreate the
+    // version marker, but never this file
+    writeFileSync(join(marked, "sentinel.txt"), "target proof");
 
     // the refusal must survive a trailing slash on the spelling: `[ -L "link/"` resolves
     // through and reports a directory, so the helper strips the slash before every check
@@ -388,6 +402,18 @@ test("leket_install_node_prefix: replace-or-refuse rules and rollback, on a fixt
     const link2Run = inst(good, `${link2}/`);
     assert.notEqual(link2Run.rc, 0, "a symlink spelled with a trailing slash refuses too");
     assert.match(link2Run.out, /is a symlink/);
+
+    // two trailing slashes: a single %/ strip leaves the spelling slash-terminated,
+    // and -L "link//" resolves through the link exactly like "link/" — the strip must
+    // take ALL of them off. The refusal must also leave the link's target untouched:
+    // a spelling that slips the refusal reaches code that operates through the link.
+    const link3 = join(d, "p-link3");
+    symlinkSync(marked, link3); // marked, so every later check would pass
+    const link3Run = inst(good, `${link3}//`);
+    assert.notEqual(link3Run.rc, 0, "a symlink spelled with two trailing slashes refuses too");
+    assert.match(link3Run.out, /is a symlink/);
+    assert.ok(lstatSync(link3).isSymbolicLink(), "the refused symlink is not replaced");
+    assert.equal(readFileSync(join(marked, "sentinel.txt"), "utf8"), "target proof", "the refusal preserves the target-only sentinel");
 
     const garbage = join(d, "garbage.tar.gz");
     writeFileSync(garbage, "not a tarball");
@@ -464,6 +490,11 @@ test("the CLOUD_SETUP_STOP fence fires between the refusals and the body", () =>
   assert.equal(r.status, 3, "CLOUD_SETUP_STOP stops the body at exit 3");
   assert.match(r.stderr, /CLOUD_SETUP_STOP is set/);
   assert.equal(r.stdout, "", "no body output: the fence sits before the first body line");
+  // any non-empty value fires the fence — the knob reads the variable, not its truth,
+  // so "0" stops the run like "1" does (documented at the knob in setup.sh)
+  const zero = run(join(FIXTURE, "env.sh"), { CLOUD_SETUP_LOCAL_HOST: "cloud-fence-no-match", CLOUD_SETUP_STOP: "0" });
+  assert.equal(zero.status, 3, "CLOUD_SETUP_STOP fires on any non-empty value, 0 included");
+  assert.match(zero.stderr, /CLOUD_SETUP_STOP is set/);
   // textual backstop for the same fact: the knob sits after the hostname case and
   // before the body's first line
   const host = src.indexOf('case "$(uname -n)" in');
@@ -496,6 +527,17 @@ test("the body head, behaviorally: prefix refusals and the stale-env drop", () =
     assert.equal(colon.status, 1, `a colon-carrying prefix refuses (stderr: ${JSON.stringify(colon.stderr)})`);
     assert.match(colon.stderr, /must not contain a colon/);
     assert.ok(!existsSync(join(b, "env-colon")), `the stale env file is dropped on the prefix refusal (child stderr: ${JSON.stringify(colon.stderr)})`);
+
+    // the same refusal with an ABSOLUTE spelling: the scratch-dir prefix below matches
+    // both the colon pattern and the /*) branch, so asserting the colon line pins the
+    // case order — swapping the two patterns would land this spelling on the
+    // absolute-path acceptance instead. It lives under the scratch dir so that a
+    // regressed run slipping past the refusals probes (or provisions) inside the
+    // fixture, never at a host path
+    const colonAbs = run(scratch("env-colon-abs"), { ...head, CLOUD_NODE_PREFIX: join(b, "bad:colon") });
+    assert.equal(colonAbs.status, 1, `an absolute colon-carrying prefix refuses too (stderr: ${JSON.stringify(colonAbs.stderr)})`);
+    assert.match(colonAbs.stderr, /must not contain a colon/);
+    assert.ok(!existsSync(join(b, "env-colon-abs")), `the stale env file is dropped on the absolute colon refusal (child stderr: ${JSON.stringify(colonAbs.stderr)})`);
 
     const relpref = run(scratch("env-rel"), { ...head, CLOUD_NODE_PREFIX: "relative/prefix" });
     assert.equal(relpref.status, 1, `a relative prefix refuses (stderr: ${JSON.stringify(relpref.stderr)})`);
