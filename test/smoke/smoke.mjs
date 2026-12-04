@@ -210,6 +210,9 @@ const etsyInboxPage2 = [
 const etsyInboxDoc = (rows) => `<!doctype html><html><head><title>etsy inbox smoke</title></head><body>
 <p>etsy inbox smoke</p><script>window.initial_data = ${JSON.stringify({ hasConversationsData: true, conversations: rows })};</script>
 </body></html>`;
+// flipped by the partial-list flow at the end of the etsy-inbox scenario: page 2's fetch
+// then fails mid-walk, so the walk throws the transport error that carries its rows
+let inboxPage2Fails = false;
 const MESSENGER_COLLECTOR_URL = "https://www.messenger.com/e2ee/t/456";
 // youtube: a watch page for the popup to match, with the panel DOM the driver reads.
 // The description's transcript button appends a panel of transcript-segment-view-model
@@ -467,7 +470,9 @@ const WEB = new Map([
   // TASK-75: the inbox listing pages the picker walks. Page 2 is short (17 < 20), so the
   // walk ends on it; page 3 stays routed as the never-fetched guard the scenario pins
   [`${ETSY_INBOX}/?page=1`, { type: "text/html", body: etsyInboxDoc(etsyInboxPage1) }],
-  [`${ETSY_INBOX}/?page=2`, { type: "text/html", body: etsyInboxDoc(etsyInboxPage2) }],
+  [`${ETSY_INBOX}/?page=2`, () => (inboxPage2Fails
+    ? { type: "text/plain", body: "", status: 503 }
+    : { type: "text/html", body: etsyInboxDoc(etsyInboxPage2) })],
   [`${ETSY_INBOX}/?page=3`, { type: "text/html", body: etsyInboxDoc(etsyInboxPage2) }],
   // the picked second conversation's walk: one message, then an empty page that ends it
   [etsyPage(0, ETSY_PICK2), { type: "application/json", body: JSON.stringify({ messages: [
@@ -1810,7 +1815,12 @@ async function scenarios(cdp, downloads) {
     await waitFor(() => evalIn(kp, `document.getElementById("etsy-prefill").textContent !== ""`), "the picker page's prefill note", 10000);
     // the same fast pause the save flow reads: the listing paces at 20ms a page
     await evalIn(kp, `globalThis.__leketSmokePauseMs = 20, true`);
-    await evalIn(kp, `document.getElementById("etsy-list").click(), true`);
+    // the click handler runs synchronously inside click(), so both buttons are already
+    // asleep in the same tick that started the walk (the save side pins the same below)
+    const listBusy = await evalIn(kp, `(() => { document.getElementById("etsy-list").click();
+      return { list: document.getElementById("etsy-list").disabled, run: document.getElementById("etsy-run").disabled }; })()`);
+    check(listBusy.list === true && listBusy.run === true,
+      `etsy inbox: both buttons sleep while the list walk runs (${JSON.stringify(listBusy)})`);
     const listed = await waitFor(() => evalIn(kp, `(() => {
       const s = document.getElementById("etsy-list-status");
       if (s.hidden || !s.textContent.startsWith("Found ")) return false;
@@ -1831,6 +1841,13 @@ async function scenarios(cdp, downloads) {
     check(["1", "2"].every((n) => requested.includes(`https://www.etsy.com/messages/?page=${n}`))
       && !requested.includes("https://www.etsy.com/messages/?page=3"),
       "etsy inbox: the picker fetched pages 1 and 2, and the short page 2 ended the walk (page 3 never fetched)");
+    // read after the listed wait above, not merely after the fetches: the terminal
+    // "Found" line means the walk's try block finished, so the busy finally has woken
+    // the pair (a page request merely being observed would be too early)
+    const listAwake = await evalIn(kp, `(() => ({ list: document.getElementById("etsy-list").disabled,
+      run: document.getElementById("etsy-run").disabled }))()`);
+    check(listAwake.list === false && listAwake.run === false,
+      `etsy inbox: both buttons wake when the list walk ends (${JSON.stringify(listAwake)})`);
     // checking two rows puts both ids in the box, comma-space joined, and clears the note
     await evalIn(kp, `(() => { for (const id of ${JSON.stringify([ETSY_ID, ETSY_PICK2])}) {
       document.querySelector('#etsy-pick input[value="' + id + '"]').click(); } return true; })()`);
@@ -1886,26 +1903,30 @@ async function scenarios(cdp, downloads) {
       checked: document.querySelector('#etsy-pick input[value="${ETSY_ID}"]').checked }))()`);
     check(refused.ids === ETSY_ID && refused.checked === true,
       `etsy inbox: a refused uncheck keeps the id and re-checks its row (${JSON.stringify(refused)})`);
-    // the refusal names the box in the list status, in exactly the const's words
-    const warned = await evalIn(kp, `document.getElementById("etsy-list-status").textContent`);
-    check(warned === "That conversation is already in the box — remove it there.",
-      `etsy inbox: a refused uncheck names the box in the list status (${JSON.stringify(warned)})`);
+    // the refusal names the box in the picker's own status element, in exactly the
+    // const's words — and the listing line keeps what it said
+    const warned = await evalIn(kp, `(() => ({ w: document.getElementById("etsy-pick-status").textContent,
+      found: document.getElementById("etsy-list-status").textContent }))()`);
+    check(warned.w === "That conversation is already in the box — remove it there."
+      && warned.found === "Found 37 conversations across 2 pages.",
+      `etsy inbox: a refused uncheck names the box in the picker status, leaving the find line up (${JSON.stringify(warned)})`);
     // the box is the user's now: hand-add the second id back for the save flow
     await evalIn(kp, `(() => { const box = document.getElementById("ids"); box.value = ${JSON.stringify(`${ETSY_ID}, ${ETSY_PICK2}`)};
       box.dispatchEvent(new Event("input")); return true; })()`);
     const handRestored = await evalIn(kp, `(() => { const boxes = [...document.querySelectorAll("#etsy-pick input[type=checkbox]")];
       return boxes.filter((b) => b.checked).length; })()`);
     check(handRestored === 2, `etsy inbox: the hand-added id's row renders checked too (${handRestored} checked)`);
-    // that hand edit also cleared the refused-uncheck warning: only that exact text
-    // clears, so a "Found" line in the same element would have survived it
-    const warningCleared = await evalIn(kp, `(() => { const s = document.getElementById("etsy-list-status");
+    // that hand edit also cleared the refused-uncheck warning — in the picker's own
+    // element, so the listing line's find was never in danger either way
+    const warningCleared = await evalIn(kp, `(() => { const s = document.getElementById("etsy-pick-status");
       return { hidden: s.hidden, text: s.textContent }; })()`);
     check(warningCleared.hidden === true && warningCleared.text === "",
       `etsy inbox: a hand edit clears the refused-uncheck warning (${JSON.stringify(warningCleared)})`);
-    // the mid-flight hazard: the old checklist stays interactive while a re-list walk
-    // runs, so a refused uncheck followed by a hand edit hides the status line mid-walk
-    // (the clear only knows the warning) — the walk's own writes must un-hide it again,
-    // or the result lands on a hidden element and the find is never seen
+    // the old checklist stays interactive while a re-list walk runs. The warning has its
+    // own element now, so a refusal + hand edit mid-walk cannot touch the listing line at
+    // all — the progress line stays visible the whole time and the find lands on it (the
+    // old single-element design had the clear hide the status line mid-walk, and the
+    // walk's own writes had to un-hide it)
     await evalIn(kp, `globalThis.__leketSmokePauseMs = 700, true`);
     await evalIn(kp, `document.getElementById("etsy-list").click(), true`);
     // the walk answers page 1 and then sleeps before page 2: that sleep is the window
@@ -1913,22 +1934,25 @@ async function scenarios(cdp, downloads) {
       return !s.hidden && s.textContent.startsWith("Reading your inbox, page 1"); })()`),
       "the mid-flight re-list's page-1 progress line", 10000);
     // mid-pause, with the box hand-edited (the picker owns nothing): unchecking the
-    // second row is refused — the warning shows — and the hand edit that follows clears
-    // it, leaving the status line hidden while the walk is still in flight
+    // second row is refused — the warning shows in the picker status, the progress line
+    // stays up — and the hand edit that follows clears the warning without touching it
     await evalIn(kp, `document.querySelector('#etsy-pick input[value="${ETSY_PICK2}"]').click(), true`);
+    const midWarned = await evalIn(kp, `(() => ({ w: document.getElementById("etsy-pick-status").textContent,
+      foundHidden: document.getElementById("etsy-list-status").hidden }))()`);
+    check(midWarned.w === "That conversation is already in the box — remove it there." && midWarned.foundHidden === false,
+      `etsy inbox: the mid-walk refusal shows the warning and leaves the progress line up (${JSON.stringify(midWarned)})`);
     await evalIn(kp, `(() => { const box = document.getElementById("ids"); box.value = ${JSON.stringify(`${ETSY_ID}, ${ETSY_PICK2}`)};
       box.dispatchEvent(new Event("input")); return true; })()`);
-    const midWalk = await evalIn(kp, `(() => { const s = document.getElementById("etsy-list-status");
-      return { hidden: s.hidden, cleared: s.textContent === "" , box: document.getElementById("ids").value }; })()`);
-    check(midWalk.hidden === true && midWalk.cleared && midWalk.box === `${ETSY_ID}, ${ETSY_PICK2}`,
-      `etsy inbox: the mid-walk refusal + hand edit left the status line hidden (${JSON.stringify(midWalk)})`);
-    // the walk's own result must un-hide the line: the find is on screen, not written
-    // into a hidden element
+    const midWalk = await evalIn(kp, `(() => ({ wHidden: document.getElementById("etsy-pick-status").hidden,
+      found: document.getElementById("etsy-list-status").textContent, foundHidden: document.getElementById("etsy-list-status").hidden,
+      box: document.getElementById("ids").value }))()`);
+    check(midWalk.wHidden === true && midWalk.foundHidden === false && midWalk.found.startsWith("Reading your inbox, page 1") && midWalk.box === `${ETSY_ID}, ${ETSY_PICK2}`,
+      `etsy inbox: the mid-walk hand edit clears the warning while the progress line stays (${JSON.stringify(midWalk)})`);
     const relisted = await waitFor(() => evalIn(kp, `(() => { const s = document.getElementById("etsy-list-status");
       return s.hidden === false && s.textContent.startsWith("Found") && s.textContent; })()`),
-      "the mid-flight-cleared status line to come back with the find", 20000);
+      "the find to land on the listing line after the mid-walk refusal + hand edit", 20000);
     check(relisted === "Found 37 conversations across 2 pages.",
-      `etsy inbox: the result survives a mid-walk refusal + hand edit — the line un-hides (${relisted})`);
+      `etsy inbox: the result lands on the listing line the mid-walk refusal + hand edit could not touch (${relisted})`);
     await evalIn(kp, `globalThis.__leketSmokePauseMs = 20, true`);
     // the existing save flow completes over the picked ids against the stubbed API; the
     // click handler runs synchronously inside click(), so both buttons are already
@@ -1948,7 +1972,46 @@ async function scenarios(cdp, downloads) {
       run: document.getElementById("etsy-run").disabled }))()`);
     check(awake.list === false && awake.run === false,
       `etsy inbox: both buttons wake when the save ends (${JSON.stringify(awake)})`);
-  });
+    // ---- the partial list: page 2's fetch fails mid-walk, so the gathered rows render
+    // as the partial list they are, the line names what it found and where it stopped —
+    // and the notice survives a refused uncheck + hand edit, which the old single-
+    // element design erased (the structural reason the warning has its own element)
+    inboxPage2Fails = true;
+    await evalIn(kp, `document.getElementById("etsy-list").click(), true`);
+    const partial = await waitFor(() => evalIn(kp, `(() => { const s = document.getElementById("etsy-list-status");
+      return s.className.includes("warn") && s.textContent.includes("failed to load") && {
+        t: s.textContent, rows: document.querySelectorAll("#etsy-pick label").length,
+        ids: [...document.querySelectorAll("#etsy-pick input[type=checkbox]")].map((b) => b.value) }; })()`),
+      "the partial list's render", 20000);
+    check(partial.t === "Found 20 conversations on page 1 — page 2 failed to load; re-list to try again.",
+      `etsy inbox: the partial line names the find and the failed page, singular for one page (${partial.t})`);
+    // the swap is the gathered rows themselves: a page-1 id present, a page-2-only id gone
+    check(partial.rows === 20 && partial.ids.includes(ETSY_ID) && !partial.ids.includes(ETSY_PICK2),
+      `etsy inbox: the partial list renders exactly the gathered page-1 rows (${partial.rows}, page-2 id present: ${partial.ids.includes(ETSY_PICK2)})`);
+    // the box still holds both hand-added ids; the picker owns nothing, so unchecking the
+    // first row is refused — the warning shows beside the notice, never over it: both
+    // elements' visibility and the notice's FULL text are asserted, so a regression back
+    // to the shared element (hide the listing line, overwrite its text) fails here
+    await evalIn(kp, `document.querySelector('#etsy-pick input[value="${ETSY_ID}"]').click(), true`);
+    const refusedPartial = await evalIn(kp, `(() => ({ w: document.getElementById("etsy-pick-status").textContent,
+      wHidden: document.getElementById("etsy-pick-status").hidden,
+      partial: document.getElementById("etsy-list-status").textContent,
+      partialHidden: document.getElementById("etsy-list-status").hidden }))()`);
+    check(refusedPartial.wHidden === false && refusedPartial.w === "That conversation is already in the box — remove it there."
+      && refusedPartial.partialHidden === false && refusedPartial.partial === partial.t,
+      `etsy inbox: a refused uncheck shows the warning without touching the partial notice (${JSON.stringify(refusedPartial)})`);
+    // the clearing hand edit empties the box; the partial notice is still standing
+    await evalIn(kp, `(() => { const box = document.getElementById("ids"); box.value = "";
+      box.dispatchEvent(new Event("input")); return true; })()`);
+    const clearedPartial = await evalIn(kp, `(() => ({ w: document.getElementById("etsy-pick-status").textContent,
+      wHidden: document.getElementById("etsy-pick-status").hidden,
+      partial: document.getElementById("etsy-list-status").textContent,
+      partialHidden: document.getElementById("etsy-list-status").hidden }))()`);
+    check(clearedPartial.wHidden === true && clearedPartial.w === ""
+      && clearedPartial.partialHidden === false && clearedPartial.partial === partial.t,
+      `etsy inbox: the clearing hand edit leaves the partial notice standing (${JSON.stringify(clearedPartial)})`);
+    inboxPage2Fails = false;
+  }, () => { inboxPage2Fails = false; });
 
   // ---- youtube: popup -> the module's page (opened inactive, so the video tab stays
   // in front) -> driveYouTube injected into the watch tab opens the transcript panel,
@@ -2123,9 +2186,11 @@ async function scenarios(cdp, downloads) {
       `youtube-superseded: run 1 reports it was superseded and saved nothing (it said: ${end1.t} [${end1.cls}])`);
     // a real regression guard for run 2's log reset on takeover: run 1's transcript line
     // gets its final text on the aborted path (driver.js) with no owned() check on that
-    // write, so only run 2's replaceChildren() keeps the stale line out of run 2's overlay.
-    // The owned() checks in say()/fadeOut() are not exercised here, because the superseded
-    // path skips every later say() and returns before fadeOut()
+    // write, so only run 2's replaceChildren() keeps the stale line out of run 2's overlay —
+    // that is what the lines assertion pins. The opacity/transition halves are documentary
+    // only: the superseded path skips every later say() and returns before fadeOut(), so
+    // run 1 never touches the panel's inline styles and a fade-reset regression would not
+    // fail here (the owned() checks in say()/fadeOut() are not exercised either)
     const midPanel = await evalIn(video.sessionId, `(() => {
       const panel = document.getElementById("leket-youtube-panel");
       const log = panel && panel.querySelector('[role="status"]');

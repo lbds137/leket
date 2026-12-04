@@ -501,15 +501,16 @@ test("page.js wires the pure decisions, and no redact remnant is left on the pag
   assert.equal(counted(1, "message"), "1 message");
   assert.equal(counted(0, "message"), "0 messages");
   assert.equal(counted(2, "conversation"), "2 conversations");
-  // the refused-uncheck warning is one const: set once, and cleared by the three picker
-  // paths that hand the box back (a successful uncheck, a successful append, a hand
-  // edit) — while a "Found" line in the same element survives a clear that isn't its own
+  // the refused-uncheck warning is one const, set once — in the picker's own element,
+  // never in the listing line, whose "Found" and partial notices must survive every
+  // picker clear. The sleep/wake and clear behaviours themselves are the smoke's
+  // per-side probes; this pins the separation
   assert.match(src, /const boxWarning = "That conversation is already in the box/);
-  assert.equal([...src.matchAll(/clearBoxWarning\(\)/g)].length, 3, "the box warning clears at exactly three sites");
+  assert.match(src, /pickStatus\.textContent = boxWarning/);
+  assert.match(html, /id="etsy-pick-status"/);
   // both buttons sleep together: a Save leaves List clickable and a click there would
   // blank the save's status line and start a second walk (and symmetric), so either
   // handler passes the whole pair to busy
-  assert.equal([...src.matchAll(/busy\(\[/g)].length, 2, "both click handlers pass the button pair to busy");
   assert.match(src, /busy\(\[e\.currentTarget, \$\("etsy-run"\)\]/);
   assert.match(src, /busy\(\[e\.currentTarget, \$\("etsy-list"\)\]/);
   // the partial list's line composes "warn" onto the element's at-rest advice class —

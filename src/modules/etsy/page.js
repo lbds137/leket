@@ -11,7 +11,7 @@ const $ = (id) => document.getElementById(id);
 
 const line = $("etsy-status"), bar = $("etsy-bar"), fails = $("etsy-fails");
 const prefillNote = $("etsy-prefill"), more = $("etsy-more"), idsInput = $("ids");
-const listStatus = $("etsy-list-status"), pick = $("etsy-pick");
+const listStatus = $("etsy-list-status"), pick = $("etsy-pick"), pickStatus = $("etsy-pick-status");
 const say = (text, cls = "") => { line.textContent = text; line.className = cls; line.hidden = false; };
 const progress = (done, total) => { bar.max = total || 1; bar.value = done; bar.hidden = !total; };
 const failures = (items) => fails.replaceChildren(...items.map((t) => {
@@ -20,14 +20,15 @@ const failures = (items) => fails.replaceChildren(...items.map((t) => {
   return li;
 }));
 // the refused uncheck's one warning — named once so the set site and the clear sites can
-// never drift apart. A clear erases only this exact text (a "Found" line in the same
-// element survives), and the three picker paths that hand the box back — a successful
-// uncheck, a successful append, a hand edit — all run it
+// never drift apart, and shown in its own element (#etsy-pick-status), never in the
+// listing line: a picker warning may not erase — or hide after erasing — what the
+// listing has to say (a partial list's notice included). The three picker paths that
+// hand the box back — a successful uncheck, a successful append, a hand edit — all run
+// the clear
 const boxWarning = "That conversation is already in the box — remove it there.";
 const clearBoxWarning = () => {
-  if (listStatus.textContent !== boxWarning) return;
-  listStatus.hidden = true;
-  listStatus.textContent = "";
+  pickStatus.hidden = true;
+  pickStatus.textContent = "";
 };
 
 // runs are one-at-a-time in practice, but a no-word save outlives its click: a second
@@ -129,6 +130,9 @@ $("etsy-list").addEventListener("click", (e) => busy([e.currentTarget, $("etsy-r
   // onProgress overwrites this at page 1; without it a rerun shows the previous list's
   // last line until the first page lands
   listStatus.textContent = "Reading your inbox — keep this tab open.";
+  // a fresh list also empties the picker's warning line: it spoke for the old checklist's
+  // box state, and the single-element design erased it by overwrite
+  clearBoxWarning();
   // the rows become checkboxes off-DOM and swap in only once there is a swap-worthy
   // result: a failure without renderable rows keeps the previous checklist on screen,
   // boxes and all
@@ -145,8 +149,8 @@ $("etsy-list").addEventListener("click", (e) => busy([e.currentTarget, $("etsy-r
             // the id stays in the box, so the checkbox must say so again — the UI never
             // claims a removal that didn't happen, and the picker's own line says where
             // to remove it
-            listStatus.hidden = false;
-            listStatus.textContent = boxWarning;
+            pickStatus.hidden = false;
+            pickStatus.textContent = boxWarning;
             syncPickBoxes();
             return;
           }
@@ -200,7 +204,8 @@ $("etsy-list").addEventListener("click", (e) => busy([e.currentTarget, $("etsy-r
       renderRows(err.rows);
       listStatus.hidden = false;
       listStatus.className = "advice warn";
-      listStatus.textContent = `Found ${counted(err.rows.length, "conversation")} on pages 1..${err.stoppedAt - 1}`
+      const throughPage = err.stoppedAt - 1;
+      listStatus.textContent = `Found ${counted(err.rows.length, "conversation")} on ${throughPage === 1 ? "page 1" : `pages 1..${throughPage}`}`
         + ` — page ${err.stoppedAt} failed to load; re-list to try again.`;
     } else {
       listStatus.hidden = true;
