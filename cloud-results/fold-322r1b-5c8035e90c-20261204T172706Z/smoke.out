@@ -1,0 +1,363 @@
+smoke: loading the extension in /var/lib/leket-cloud-smoke/repo
+smoke: Chrome/156.0.8078.4 (/var/lib/leket-cloud-smoke/pw-browsers/chromium-1248/chrome-linux64/chrome)
+ok   harness: a wait whose poll never answers ends at its cutoff (timed out after 0.3s waiting for a poll that never answers (last error: its last poll did not answer before the cutoff (0.5s grace after the deadline)))
+ok   harness: a hung poll keeps the answer before it (timed out after 0.3s waiting for a poll that hangs after a false one (last error: its last poll did not answer before the cutoff (0.5s grace after the deadline) (before that, answer: false)))
+ok   harness: a poll that answers just past the deadline still counts (late)
+ok   harness: an evaluate that never settles fails, naming itself (Runtime.evaluate of "new Promise(() => {})" got no answer in 0.3s)
+ok   harness: an evaluate in a page that closes fails at once (detach: Runtime.evaluate of "new Promise(() => {})" in page about:blank: its session detached before answering)
+smoke: reddit save
+ok   https://www.reddit.com/r/x/comments/abc123/a_post/ is the synthetic page (title: a reddit post)
+ok   reddit save 1: the popup reports success (it said: Saved reddit-abc123.json and reddit-abc123.md to Downloads. 2 more comments weren't fetched — the .md links to them on reddit.)
+ok   reddit save 1: the popup notes unfetched comments (it said: Saved reddit-abc123.json and reddit-abc123.md to Downloads. 2 more comments weren't fetched — the .md links to them on reddit.)
+ok   reddit save 1: Chrome finished 2 reddit downloads so far (2)
+ok   reddit save 1: no further reddit download started (2 in Chrome's list)
+ok   reddit save 1: exactly reddit-abc123.json + .md on disk, no renamed copy (found: reddit-abc123.json, reddit-abc123.md)
+ok   reddit save 1: the json is the post's json, byte for byte
+ok   reddit save 2: the popup reports success (it said: Saved reddit-abc123.json and reddit-abc123.md to Downloads. 2 more comments weren't fetched — the .md links to them on reddit.)
+ok   reddit save 2: the popup notes unfetched comments (it said: Saved reddit-abc123.json and reddit-abc123.md to Downloads. 2 more comments weren't fetched — the .md links to them on reddit.)
+ok   reddit save 2: Chrome finished 4 reddit downloads so far (4)
+ok   reddit save 2: no further reddit download started (4 in Chrome's list)
+ok   reddit save 2: exactly reddit-abc123.json + .md on disk, no renamed copy (found: reddit-abc123.json, reddit-abc123.md)
+ok   reddit save 2: the json is the post's json, byte for byte
+smoke: reddit took 1.3s
+smoke: reddit images save
+ok   https://www.reddit.com/r/x/comments/def456/a_gallery/ is the synthetic page (title: a reddit gallery)
+ok   reddit images: the popup reports success (it said: Saved reddit-def456.json and reddit-def456.md to Downloads. 2 of 6 images saved in reddit-def456-images; the .md links the rest where they're hosted (image 2: the server sent text/html, not an image; image 3: couldn't reach it (Failed to fetch); image 4: not fetched: only https images are fetched; image 5: not fetched: a local or private-network address).)
+ok   reddit images: the popup reports 2 of 6 images saved (it said: Saved reddit-def456.json and reddit-def456.md to Downloads. 2 of 6 images saved in reddit-def456-images; the .md links the rest where they're hosted (image 2: the server sent text/html, not an image; image 3: couldn't reach it (Failed to fetch); image 4: not fetched: only https images are fetched; image 5: not fetched: a local or private-network address).)
+ok   reddit images: the http i.redd.it image was fetched over https, never http
+ok   reddit images: the http and loopback images were never requested (asked for: neither)
+ok   reddit images: folder, json and md on disk (found: reddit-def456-images, reddit-def456.json, reddit-def456.md)
+ok   reddit images: only 01.png and 06.png landed in reddit-def456-images, no 02.* to 05.* (found: 01.png, 06.png)
+ok   reddit images: 01.png has the exact served bytes
+ok   reddit images: 06.png has the exact served bytes
+ok   reddit images: the .md links 01.png and 06.png relatively
+ok   reddit images: the .md keeps remote links for the failed images
+smoke: reddit images took 0.6s
+smoke: discord save
+ok   https://discord.com/channels/@me/111 is the synthetic page (title: a discord dm)
+ok   discord: the popup launches the save (closed)
+     the cancelled first try shows on its link: discord-smoke-111.zip (0.0 MB) — didn't finish; click to try again
+ok   discord: the smoke cancelled the zip's first try (9)
+ok   discord: a click on the part's link saves it (discord-smoke-111.zip (0.0 MB) — saved)
+ok   discord: the cancelled try stays interrupted (interrupted, filename "")
+ok   discord: Chrome holds one other zip, the retry, complete (10 complete; cancelled: 9)
+ok   discord: one zip on disk (found: 7ea329aa-2bb3-4844-a836-1155d905867f.zip)
+ok   discord: the zip holds the messages json
+ok   discord: the zip holds the attachment (names: discord-smoke-111.json, index.html, discord-attachments.json, discord-attachments/2021-01-01_10_0_note.txt)
+smoke: discord took 2.1s
+smoke: claude sessions export
+ok   https://claude.ai/code is the synthetic page (title: a claude code page)
+ok   sessions: the page's script and its imports loaded (#export-run has its click listener)
+ok   sessions: the smoke holds the page's download call (chrome.downloads.download is writable)
+ok   sessions: loading claude-sessions-known.json populates #known and shows the count (it said: Loaded 1 archived session from claude-sessions-known.json — Export will skip unchanged ones.)
+ok   sessions: loading a wrong JSON file warns immediately (it said: claude-sessions-2026-12-01-done.json: The known map's value for "parts" isn't an ISO timestamp — this doesn't look like a known-sessions file. Load claude-sessions-known.json, or paste a bare {archived id: ISO timestamp} JSON object, a window.CLAUDE_EXPORT_KNOWN = {...}; line, or a legacy --incremental-js file.)
+ok   sessions: Export refuses the wrong known file and saves nothing (it said: The known map's value for "parts" isn't an ISO timestamp — this doesn't look like a known-sessions file. Load claude-sessions-known.json, or paste a bare {archived id: ISO timestamp} JSON object, a window.CLAUDE_EXPORT_KNOWN = {...}; line, or a legacy --incremental-js file.)
+ok   sessions: loading an oversized file warns without dumping it into #known (it said: claude-sessions-part01.jsonl is too large (10.0 MB) — expected a known-sessions file (like claude-sessions-known.json), not an export part file. Click Clear, edit the box, or load another file before exporting.)
+ok   sessions: Export refuses when knownFileError is set and saves nothing (it said: claude-sessions-part01.jsonl is too large (10.0 MB) — expected a known-sessions file (like claude-sessions-known.json), not an export part file. Click Clear, edit the box, or load another file before exporting.)
+ok   sessions: Clear resets #known and its note (it said: Empty — Export will fetch every session (full export). Load claude-sessions-known.json for an incremental run.)
+ok   sessions: the silent part stops the run (it said: Part claude-sessions-2026-12-04T172817-part03.jsonl got no word from Chrome in 15 minutes — the run stopped, so no done marker sits over an unsettled part. If this part lands late, it will say so here. To resume, press Resume this run below (it fills the resume box with the line and runs again).)
+ok   sessions: the stop's resume line names only what the earlier run saved (window.CLAUDE_EXPORT_SKIP = ["cse_smokeearlier"]; window.CLAUDE_EXPORT_PART_START = 2;)
+ok   sessions: the late landing appends to the stop message (it said: Part claude-sessions-2026-12-04T172817-part03.jsonl got no word from Chrome in 15 minutes — the run stopped, so no done marker sits over an unsettled part. If this part lands late, it will say so here. To resume, press Resume this run below (it fills the resume box with the line and runs again). The silent part (claude-sessions-2026-12-04T172817-part03.jsonl) landed — the resume line below is updated.)
+ok   sessions: the late line keeps the stop's warn class (warn)
+ok   sessions: the resume line is rebuilt with the landed part (window.CLAUDE_EXPORT_SKIP = ["cse_smokeearlier","cse_smokenew"]; window.CLAUDE_EXPORT_PART_START = 3;)
+ok   sessions: no session failed (the known one was skipped, not fetched)
+ok   sessions: one part on disk, no done marker (found: claude-sessions-2026-12-04T172817-part03.jsonl)
+ok   sessions: the part opens with both sessions' titles
+ok   sessions: the part holds the new session's one event (1)
+ok   sessions: Resume this run shows beside the resume line
+ok   sessions: Resume this run puts the line in the resume box
+ok   sessions: Resume this run puts the stopped run's incremental box back
+ok   sessions: Resume this run says it replaced the edited incremental box (it said: Resume this run put the incremental box back to the text the stopped run read, replacing your edit to it.)
+ok   sessions: the resumed run skips what the stopped run saved (it said: Done: 2 sessions, 0 events, 4 part files, 0.0 MB.)
+ok   sessions: the resumed run fetched nothing that failed
+ok   sessions: the resumed run numbers its part after the stopped run's and writes its done marker (found: claude-sessions-2026-12-04T172817-done.json, claude-sessions-2026-12-04T172817-part04.jsonl)
+ok   sessions: the resumed run's part holds only the titles line
+smoke: sessions took 0.8s
+smoke: claude sessions rename + delete
+ok   https://claude.ai/code is the synthetic page (title: a claude code page)
+ok   sessions-writes: the page opens with the claude.ai tab's id (chrome-extension://mcheaeccjnmjicdgignpccgogadnjpcm/src/modules/claude-sessions/page.html?tab=1767835042#rename)
+ok   sessions-writes: the page's script and its imports loaded (#rename-run has its click listener)
+ok   sessions-writes: the page's script and its imports loaded (#archive-preset has its click listener)
+ok   sessions-writes: the page's script and its imports loaded (#archive-run has its click listener)
+ok   sessions-writes: the rename goes out from the claude.ai tab and reads back (it said: Done: 1/1 renamed, every one read back.; title now: a new title)
+ok   sessions-writes: the dry run finds the one doomed session (it said: 4 sessions listed; 1 titled with this prefix. They're listed below. To delete, type 1 in the confirm box, then click Delete.)
+ok   sessions-writes: the delete goes out from the claude.ai tab and reads back as gone (it said: Done: 1 deleted (the first read back as gone; the rest on the server's OK).)
+ok   sessions-writes: both writes carried claude.ai's Origin, none any other (["PUT https://claude.ai","DELETE https://claude.ai"])
+ok   sessions-writes: Load sessions lists every session (it said: 3 sessions listed, 3 shown; 0 edited.)
+ok   sessions-writes: the search hides the edited row and the note says it will still be sent (3 sessions listed, 1 shown; 1 edited. 1 edited one isn't shown, and will be sent too. | Rename 1 edited session)
+ok   sessions-writes: Rename edited sends the hidden row's edit from the claude.ai tab (it said: Done: 1/1 renamed, every one read back.; title now: a listed title)
+ok   sessions-writes: the re-list after the run drops the edit that took (3 sessions listed, 1 shown; 0 edited.)
+ok   sessions-writes: the redraw inside the run wakes no input or button ([true])
+ok   sessions-writes: the run's end wakes the inputs and Load sessions
+ok   sessions-writes: a failed refresh appends to the rename end line (it said: Done: 1/1 renamed, every one read back. (The list couldn't refresh: Listing paused sessions failed: HTTP 500. Click Load sessions again.))
+ok   sessions-writes: stale Rename list sleeps its inputs and button while Load stays awake ({"inputsDisabled":true,"runDisabled":true,"loadDisabled":false,"note":"3 sessions listed, 3 shown; 1 edited. The list couldn't refresh after the run, so its titles are from before it: click Load sessions to edit again."})
+ok   sessions-writes: stale Rename handler refuses even if forced enabled (it said: The list couldn't refresh after the last run, so its titles may be out of date: click Load sessions first.)
+ok   sessions-writes: Load sessions wakes the stale Rename list
+ok   sessions-writes: the dry run lists the pair and says Delete takes both (5 sessions listed; 2 titled with "a pair", and Delete deletes all 2, whether the search shows them or not. 2 shown.)
+ok   sessions-writes: the list draws both matches, newest first, markup as text (["a pair · <b>two</b> (cse_smokepairtwo)","a pair · one (cse_smokepairone)"]|0)
+ok   sessions-writes: the search narrows what's shown, not the delete set (1|5 sessions listed; 2 titled with "a pair", and Delete deletes all 2, whether the search shows them or not. 1 shown.)
+ok   sessions-writes: typing the shown count deletes nothing (it said: The confirm count reads "1" but 2 sessions match now: nothing deleted. Re-run the dry run.)
+ok   sessions-writes: a failed dry run leaves no list and nothing a Delete click can use (it said: Run the dry run first — it prints the count to type.)
+ok   sessions-writes: a new dry run clears #delete-search and lists both matches with confirm empty (5 sessions listed; 2 titled with "a pair", and Delete deletes all 2, whether the search shows them or not. 2 shown.)
+ok   sessions-writes: the full count deletes both, the hidden one included, from the claude.ai tab (it said: Done: 2 deleted (the first read back as gone; the rest on the server's OK).)
+ok   sessions-writes: the delete clears the dry run's list (0|Delete took this dry run, so its list is cleared: click Dry run to list what matches now.|true)
+ok   sessions-writes: the preset fills the boxes and lists the finished cloud run (4 sessions listed; 1 match whose title matches /· cloud test$|^[A-Za-z0-9._-]{1,40}-[0-9a-f]{10}-\d{8}T\d{6}Z$/ and finished runs only (status_bucket completed) and running ones left (worker_status isn't running), and Archive archives it, whether the search shows it or not. 1 shown.)
+ok   sessions-writes: the preset fills the regex box and both checkboxes, leaving prefix and confirm empty
+ok   sessions-writes: the wrong confirm count archives nothing (it said: The confirm count reads "2" but 1 session match now: nothing archived. Re-run the dry run.)
+ok   sessions-writes: the archive POSTs from the claude.ai tab and proves the first in the list (it said: Done: 1 archived (the first proven in a fresh listing).)
+ok   sessions-writes: the re-run skips the archived run and says so (4 sessions listed; 0 match whose title matches /· cloud test$|^[A-Za-z0-9._-]{1,40}-[0-9a-f]{10}-\d{8}T\d{6}Z$/ and finished runs only (status_bucket completed) and running ones left (worker_status isn't running): nothing to archive. 1 already archived: skipped.)
+ok   sessions-writes: an empty selector refuses before listing (it said: Type a prefix or a regex first: nothing matches an empty one, and the archive runs on whatever matches.)
+ok   sessions-writes (bare): the page's script and its imports loaded (#rename-run has its click listener)
+ok   sessions-writes: the bare page refuses the rename and sends nothing (it said: Renames, archives and deletes go out from a claude.ai tab (claude.ai refuses them from this page), and this page wasn't opened from one: open claude.ai/code in a tab, click Leket's toolbar button there, and start again from the page it opens.)
+ok   sessions-writes: the bare page refuses Load sessions and lists nothing (it said: Renames, archives and deletes go out from a claude.ai tab (claude.ai refuses them from this page), and this page wasn't opened from one: open claude.ai/code in a tab, click Leket's toolbar button there, and start again from the page it opens.)
+ok   sessions-writes: the bare page refuses the dry run and lists nothing (it said: Renames, archives and deletes go out from a claude.ai tab (claude.ai refuses them from this page), and this page wasn't opened from one: open claude.ai/code in a tab, click Leket's toolbar button there, and start again from the page it opens.)
+ok   sessions-writes: the bare page refuses the archive dry run and lists nothing (it said: Renames, archives and deletes go out from a claude.ai tab (claude.ai refuses them from this page), and this page wasn't opened from one: open claude.ai/code in a tab, click Leket's toolbar button there, and start again from the page it opens.)
+smoke: sessions-writes took 1.5s
+smoke: claude chat outputs
+ok   https://claude.ai/chat/00000000-0000-4000-8000-000000000000 is the synthetic page (title: a claude chat)
+ok   chat: the page's script and its imports loaded (#outputs-run has its click listener)
+ok   chat: the chats box prefills from the open chat tab ({"v":"[[\"00000000-0000-4000-8000-000000000000\",\"a claude chat\",\"open-tab\"]]","note":"Pre-filled from the open chat tab — edit or paste a list to replace."})
+ok   chat: editing #chats hides the prefill note
+ok   chat: the page parses the pasted file and refuses the empty list (it said: The chat list is empty. Paste the generated file as-is, the whole window.CLAUDE_OUTPUT_CHATS = [...]; line, or the bare JSON array of [chat, name, source] triples.)
+ok   chat: the chat tab's own org call is in its resource timeline
+ok   chat: the run probes the org, saves one output and names the failed chats (it said: Done: 3 chats, 1 file saved to claude-chat-outputs-2026-12-04-172820Z.json. 2 chats failed — their entries carry an "error". [warn])
+ok   chat: the failure list names the gone chat by its name and id, the nameless one by its id (["a gone chat (00000000-0000-4000-8000-000000000002): 404 list-files?prefix=","00000000-0000-4000-8000-000000000003: 404 list-files?prefix="])
+ok   chat: the timestamped file is on disk (claude-chat-outputs-2026-12-04-172820Z.json)
+ok   chat: the file holds all three chats (3)
+ok   chat: the nameless chat's entry carries its error and its null name ({"chat":"00000000-0000-4000-8000-000000000003","name":null,"source":"smoke","files":[],"error":"404 list-files?prefix="})
+ok   chat: the file holds the one output, as text, at its size (the upload was not fetched)
+ok   chat: the gone chat's entry carries its error (404 list-files?prefix=)
+ok   chat: a second run saves again (2 finished; it said: Done: 3 chats, 1 file saved to claude-chat-outputs-2026-12-04-172821Z.json. 2 chats failed — their entries carry an "error".)
+ok   chat: no further chat download started (2 in Chrome's list)
+ok   chat: the second run landed beside the first in a newer timestamped file, no renamed copy (found: claude-chat-outputs-2026-12-04-172820Z.json, claude-chat-outputs-2026-12-04-172821Z.json)
+ok   chat-late: the page's script and its imports loaded (#outputs-run has its click listener)
+ok   chat: a late tabs.get resolution does not overwrite edited #chats ({"value":"[[\"00000000-0000-4000-8000-000000000001\",\"edited before prefill\",\"smoke\"]]","hidden":true})
+ok   chat: clicking #outputs-run before tabs.get resolves blocks late prefill ({"value":"","hidden":true})
+ok   chat: clicking #outputs-run without editing #chats hides #outputs-prefill
+smoke: chat took 1.9s
+smoke: etsy save
+ok   https://www.etsy.com/messages/424242 is the synthetic page (title: an etsy conversation)
+ok   etsy: the page's script and its imports loaded (#etsy-run has its click listener)
+ok   etsy: the ids box prefills from the tab's address (424242)
+ok   etsy: conversation tab keeps More options closed with status role and tucked paste box ({"open":false,"note":"Ready to save conversation 424242 from your open Etsy tab.","role":"status","hasLabel":true,"hasBox":true})
+ok   etsy: keyboard focus on More options shows the focus ring (solid 2px 2px)
+ok   etsy: a junk token is refused by name and nothing downloads (it said: Not a conversation id or link: "12a". Give ids (123456789) or etsy.com/messages/<id> links, then save again.; 0 download(s))
+ok   etsy: a refused run opens More options and clears the prefill note ({"open":true,"noteCleared":true})
+ok   etsy save 1: Chrome finished 1 Etsy download(s) so far (1)
+ok   etsy save 1: no further Etsy download started (1 in Chrome's list)
+ok   etsy save 1: timestamped file(s) on disk, no renamed copy (found: etsy-conversations-2026-12-04-172822Z.json)
+ok   etsy save 1: the page reports a clean save (it said: Saved 1 conversation, 2 messages. [ok])
+ok   etsy save 1: the bar is full and nothing failed (bar [1,1], 0 failures)
+ok   etsy save 1: the file holds the conversation's 2 messages, text as Etsy returned it
+ok   etsy save 1: the file carries no redact field (keys: source, extracted_at, method, conversations)
+ok   etsy save 2: Chrome finished 2 Etsy download(s) so far (2)
+ok   etsy save 2: no further Etsy download started (2 in Chrome's list)
+ok   etsy save 2: timestamped file(s) on disk, no renamed copy (found: etsy-conversations-2026-12-04-172822Z.json, etsy-conversations-2026-12-04-172823Z.json)
+ok   etsy save 2: the newest file is this save's (extracted_at 2026-12-04T17:28:22.383Z -> 2026-12-04T17:28:23.081Z)
+ok   etsy save 2: the page reports a clean save (it said: Saved 1 conversation, 2 messages. [ok])
+ok   etsy save 2: the bar is full and nothing failed (bar [1,1], 0 failures)
+ok   etsy save 2: the file holds the conversation's 2 messages, text as Etsy returned it
+ok   etsy save 2: the file carries no redact field (keys: source, extracted_at, method, conversations)
+ok   etsy save 3: Chrome finished 3 Etsy download(s) so far (3)
+ok   etsy save 3: no further Etsy download started (3 in Chrome's list)
+ok   etsy save 3: timestamped file(s) on disk, no renamed copy (found: etsy-conversations-2026-12-04-172822Z.json, etsy-conversations-2026-12-04-172823Z.json)
+ok   etsy save 3: the newest file is this save's (extracted_at 2026-12-04T17:28:23.081Z -> 2026-12-04T17:28:23.374Z)
+ok   etsy save 3: an emptied box saves the tab's conversation (it said: Saved 1 conversation, 2 messages. [ok])
+ok   etsy save 3: the file is the tab's conversation (424242)
+ok   etsy save 4: Chrome finished 4 Etsy download(s) so far (4)
+ok   etsy save 4: no further Etsy download started (4 in Chrome's list)
+ok   etsy save 4: timestamped file(s) on disk, no renamed copy (found: etsy-conversations-2026-12-04-172822Z.json, etsy-conversations-2026-12-04-172823Z.json)
+ok   etsy save 4: the failed conversation reaches the end line (it said: Saved 2 conversations, 2 messages, 1 with errors (listed in the file). [warn])
+ok   etsy save 4: the failure list names it (["999999: HTTP 500 at offset 0"])
+ok   etsy save 4: same-second overwrite replaced the file with 2 conversations and the error (2, HTTP 500 at offset 0)
+ok   etsy save 5: the refusal reaches the end line (it said: smoke: refused at the call)
+ok   etsy save 5: nothing is listed as failed (0 failures)
+ok   etsy save 5: the page made one blob and freed its URL (["freed"])
+ok   etsy save 6: the refusal reaches the end line (it said: The download didn't finish — Chrome interrupted or refused it, and etsy-conversations-2026-12-04-172824Z.json was not saved. See Chrome's downloads.)
+ok   etsy save 6: nothing is listed as failed (0 failures)
+ok   etsy save 6: the page made one blob and freed its URL (["freed"])
+ok   https://www.etsy.com/messages is the synthetic page (title: an etsy inbox)
+ok   etsy: the page's script and its imports loaded (#etsy-run has its click listener)
+ok   etsy: non-conversation Etsy tab opens More options with guidance ({"open":true,"note":"No Etsy conversation was open in that tab — open one at etsy.com/messages/<id> and click the Leket toolbar button again, or paste conversation links or numbers below.","ids":""})
+ok   etsy-bare: the page's script and its imports loaded (#etsy-run has its click listener)
+ok   etsy: tabless open opens More options with tabless guidance ({"open":true,"note":"This page isn't linked to an Etsy tab — open a conversation at etsy.com/messages/<id> and click the Leket toolbar button again, or paste conversation links or numbers below.","ids":""})
+ok   etsy-foreign: the page's script and its imports loaded (#etsy-run has its click listener)
+ok   etsy: non-Etsy tab with /messages/<id> path is rejected and does not prefill ({"open":true,"note":"This page isn't linked to an Etsy tab — open a conversation at etsy.com/messages/<id> and click the Leket toolbar button again, or paste conversation links or numbers below.","ids":""})
+smoke: etsy took 3.1s
+smoke: etsy inbox checklist
+ok   etsy-inbox: the page's script and its imports loaded (#etsy-list has its click listener)
+ok   etsy-inbox: the page's script and its imports loaded (#etsy-run has its click listener)
+ok   etsy inbox: the count line names the find (Found 37 conversations across 2 pages.)
+ok   etsy inbox: 37 checkbox rows render, both servable conversations among them (37 rows)
+ok   etsy inbox: row labels show names and the unread marker as text (first:  Betsy Fakeperson — a smoke widget order — Nov 2, 2024 — unread)
+ok   etsy inbox: the picker fetched pages 1 and 2, and the short page 2 ended the walk (page 3 never fetched)
+ok   etsy inbox: checking rows fills the ids box, comma-space joined (424242, 434344)
+ok   etsy inbox: a checked row clears the prefill note ("")
+ok   etsy inbox: unchecking removes only the picker's id (424242)
+ok   etsy inbox: re-checking appends the id again (424242, 434344)
+ok   etsy inbox: a title's markup stays text, never elements ({"inText":true,"asHtml":false})
+ok   etsy inbox: a re-list renders the box's ids checked and the rest unchecked ({"checked":[true,true],"othersUnchecked":true})
+ok   etsy inbox: unchecking after the re-list still removes the picker's id (424242)
+ok   etsy inbox: re-ticking after the re-list appends it again (424242, 434344)
+ok   etsy inbox: a hand edit unchecks the removed id's row and keeps the rest ({"kept":true,"dropped":false})
+ok   etsy inbox: a refused uncheck keeps the id and re-checks its row ({"ids":"424242","checked":true})
+ok   etsy inbox: a refused uncheck names the box in the list status ("That conversation is already in the box — remove it there.")
+ok   etsy inbox: the hand-added id's row renders checked too (2 checked)
+ok   etsy inbox: a hand edit clears the refused-uncheck warning ({"hidden":true,"text":""})
+ok   etsy inbox: the mid-walk refusal + hand edit left the status line hidden ({"hidden":true,"cleared":true,"box":"424242, 434344"})
+ok   etsy inbox: the result survives a mid-walk refusal + hand edit — the line un-hides (Found 37 conversations across 2 pages.)
+ok   etsy inbox: both buttons sleep while the save runs ({"list":true,"run":true})
+ok   etsy inbox: the picked conversations save through the existing flow (it said: Saved 2 conversations, 3 messages. [ok])
+ok   etsy inbox: both buttons wake when the save ends ({"list":false,"run":false})
+smoke: etsy-inbox took 1.1s
+smoke: youtube save
+ok   https://www.youtube.com/watch?v=SmokeVid001 is the synthetic page (title: Smoke test video - YouTube)
+ok   youtube: the page's script and its imports loaded (#run has its click listener)
+ok   youtube: the overlay has its Move button, taking clicks (Move panel, auto)
+ok   youtube: keyboard focus on Move shows the focus ring (solid 2px rgb(182, 190, 255) 2px)
+ok   youtube: the page saves both files (it said: Saved smoke-test-video-SmokeVid001.json and smoke-test-video-SmokeVid001.md: 5 comments, 2 replies, 3 transcript lines. As YouTube's transcript panel showed it; the language is YouTube's choice for this viewer (interface language: en).)
+ok   youtube: the overlay's transcript line reports its result and the run ends on Done (["Transcript: 3 lines.","Loading comments: 5 so far…","Opening replies…","Done: 5 comments, 2 replies, 3 transcript lines. Leket is saving the files."])
+ok   youtube: the overlay fades out after the run
+ok   youtube: smoke-test-video-SmokeVid001.json and .md on disk, no renamed copy (found: smoke-test-video-SmokeVid001.json, smoke-test-video-SmokeVid001.md)
+ok   youtube: 3 transcript rows, the chapter heading and the a11y label left out (3 rows: first synthetic transcript line / second line after the chapter heading / third line)
+ok   youtube: 5 comments captured (5)
+ok   youtube: a comment keeps its line break ("a comment without replies\non two lines")
+ok   youtube: a <br> in a comment reads as a line break ("another comment\nwithout replies")
+ok   youtube: the bidi-likes thread parses 1200 likes and keeps its 2 replies (1200 likes, 2 replies)
+smoke: youtube took 7.5s
+smoke: youtube save, older page
+ok   https://www.youtube.com/watch?v=SmokeVid002 is the synthetic page (title: Smoke test video - YouTube)
+ok   youtube-old: the page's script and its imports loaded (#run has its click listener)
+ok   youtube-old: the page saves both files (it said: Saved smoke-test-video-SmokeVid002.json and smoke-test-video-SmokeVid002.md: 5 comments, 2 replies, 3 transcript lines. As YouTube's transcript panel showed it; the language is YouTube's choice for this viewer (interface language: en).)
+ok   youtube-old: the overlay's transcript line reports its result and the run ends on Done (["Transcript: 3 lines.","Loading comments: 5 so far…","Opening replies…","Done: 5 comments, 2 replies, 3 transcript lines. Leket is saving the files."])
+ok   youtube-old: under reduced motion the overlay goes without a fade (gone: true, faded: false)
+ok   youtube-old: the older renderer's 3 transcript rows, stamps kept ([{"time":"0:00","text":"first synthetic transcript line"},{"time":"0:04","text":"second line after the chapter heading"},{"time":"0:09","text":"third line"}])
+ok   youtube-old: a re-rendered reply without an lc= id is kept once (["the first reply","the second reply"])
+smoke: youtube-old took 6.9s
+smoke: youtube save, the tab moves mid-run
+ok   https://www.youtube.com/watch?v=SmokeVid003 is the synthetic page (title: Smoke test video - YouTube)
+ok   youtube-moves: the page's script and its imports loaded (#run has its click listener)
+ok   youtube-moves: the page says the tab moved and saved nothing (it said: The YouTube tab moved to another video during the save, so nothing was saved — go back to the video and press Save again.)
+ok   youtube-moves: the overlay says the transcript was not read, then why the run stopped, and narrates no phase it skipped (["Transcript: not read (the save stopped).","Stopped: the tab moved to another video."])
+ok   youtube-moves: no file saved (found: )
+smoke: youtube-moves took 0.5s
+smoke: youtube save, superseded mid-run
+ok   https://www.youtube.com/watch?v=SmokeVid005 is the synthetic page (title: Smoke test video - YouTube)
+ok   youtube-superseded (run 1): the page's script and its imports loaded (#run has its click listener)
+ok   youtube-superseded (run 2): the page's script and its imports loaded (#run has its click listener)
+ok   youtube-superseded: run 1 reports it was superseded and saved nothing (it said: A newer save took over the YouTube tab, so this one saved nothing — let that one finish. [warn])
+ok   youtube-superseded: superseded run 1 left run 2's overlay clean and unfading ({"lines":["Opening the transcript…"],"opacity":"","transition":""})
+ok   youtube-superseded: run 1 started no downloads and landed no files (0 in Chrome's list)
+ok   youtube-superseded: run 2 finishes and saves both files (it said: Saved smoke-test-video-SmokeVid005.json and smoke-test-video-SmokeVid005.md: 5 comments, 2 replies, 3 transcript lines. As YouTube's transcript panel showed it; the language is YouTube's choice for this viewer (interface language: en). [ok])
+ok   youtube-superseded: run 2's overlay ends cleanly with no leaked run-1 lines (["Transcript: 3 lines.","Loading comments: 5 so far…","Opening replies…","Done: 5 comments, 2 replies, 3 transcript lines. Leket is saving the files."])
+ok   youtube-superseded: run 2 landed smoke-test-video-SmokeVid005.json and .md cleanly (2 downloads; found: smoke-test-video-SmokeVid005.json, smoke-test-video-SmokeVid005.md)
+ok   youtube-superseded: run 2's json holds 3 transcript rows and 5 comments (3 / 5)
+smoke: youtube-superseded took 1.2s
+smoke: replika save
+ok   https://my.replika.com/ is the synthetic page (title: my replika)
+ok   replika: the page's script and its imports loaded (#replika-run has its click listener)
+ok   replika: the page's WebSocket is swapped for the scripted fake
+ok   replika: the end line names the file and the counts, both pictures (chat and diary) saved, the refused voice clip, the stray, the moved and the oversized picture not (it said: Saved replika-2026-12-04-172842.zip: 8 messages, 2 diary entries, 3 memories, 2 pictures and voice clips (4 items not saved) [warn])
+ok   replika: the problems list names the oversized picture, the refused voice clip and moved picture, the stray picture, then the unsaved-field lines (["1 item not saved: the file is over 50 MB","2 items not saved: the file host refused or failed","1 item not saved: the picture's link points outside Replika's picture storage","Fields Leket didn't save (diary list): diary_entry_id, image_count, read","Fields Leket didn't save (diary): entries[].diary_id, entries[].read, entries[].image_count"])
+ok   replika: a replika-….zip landed (replika-2026-12-04-172842.zip)
+ok   replika: the zip's data.json counts 8 messages, 2 diary entries, 3 memories ({"messages":8,"diary":2,"memories":3,"media":2})
+ok   replika: the voice clip on an unpermitted host is marked not captured, its link unwritten ({"id":"sm4","at":"2026-03-01T09:00:00Z","from":"replika","kind":"voice_message","not_captured":"the file host refused or failed"})
+ok   replika: chat, diary and memories are complete ({"chat":"complete","diary":"complete","memories":"complete","media":"complete"})
+ok   replika: the picture signed into another bucket is marked not captured and never requested ({"id":"sm5","at":"2026-03-01T08:00:00Z","from":"replika","kind":"images","not_captured":"the picture's link points outside Replika's picture storage"})
+ok   replika: the picture whose link redirects is requested, not followed, and marked not captured ({"id":"sm6","at":"2026-03-01T07:00:00Z","from":"replika","kind":"images","not_captured":"the file host refused or failed"})
+ok   replika: the picture over the size cap is asked for once and marked not captured ({"id":"sm7","at":"2026-03-01T06:00:00Z","from":"replika","kind":"images","not_captured":"the file is over 50 MB"}, asked 1x)
+ok   replika: the chat picture landed in media/ as a PNG, its raw link unwritten ({"id":"sm3","at":"2026-03-01T10:00:00Z","from":"replika","kind":"images","media":"media/sm3.png"})
+ok   replika: the diary's two days are read by date, and its picture landed in media/ as a PNG, its raw link unwritten ([{"date":"2026-02-01","title":null,"entries":[{"id":"se1","at":"2026-02-01T09:00:00Z","text":"a diary day","images":[{"kind":"images","id":"se1-0","blurred":false,"is_romantic":false,"media":"media/se1-0.png"}]}]},{"date":"2026-02-02","title":"Another day","entries":[{"id":"se2","at":"2026-02-02T09:00:00Z","text":"another day","images":[]}]}])
+ok   replika: index.html names Ada and Echo
+ok   replika: no file in the zip contains smoke-token
+ok   replika: no file in the zip contains smoke-device
+ok   replika: no file in the zip contains smoke-user
+ok   replika: no file in the zip contains replika-content-images
+ok   replika: no file in the zip contains smoke-sig
+ok   replika: no file in the zip contains raw.png
+ok   replika: no file in the zip contains diary-raw.png
+ok   replika: no file in the zip contains voice-raw
+ok   replika: no file in the zip contains someone-elses-bucket
+ok   replika: no file in the zip contains stray.png
+ok   replika: no file in the zip contains stray-raw
+ok   replika: no file in the zip contains moved.png
+ok   replika: no file in the zip contains moved-to
+ok   replika: no file in the zip contains moved-raw
+ok   replika: no file in the zip contains big.png
+ok   replika: no file in the zip contains big-raw
+ok   replika: the fake socket was opened on the history URL (wss://ws.replika.com/v17)
+ok   replika: the my.replika.ai memory endpoint was requested (the second host's permission works)
+ok   replika: the v1.5 memory and a diary day were requested on my.replika.com
+smoke: replika took 2.3s
+smoke: messenger save
+ok   https://www.messenger.com/e2ee/t/123 is the synthetic page (title: a messenger thread)
+ok   messenger: the popup launches the save (closed)
+ok   messenger: #leket-messenger-panel mounted (MAIN-world read.js + collector.js injected)
+ok   messenger: the bridge acknowledged the export (true)
+ok   messenger: the export tab reports the saved counts (Saved 2 messages, 1 photo and 0 videos saved, 2 media items seen but not captured. Every part is downloaded.)
+ok   messenger: Chrome finished the zip download (1)
+ok   messenger: one zip on disk (found: messenger-smoke-123.zip)
+ok   messenger: the zip holds the json, the md and messenger-media/2026-11-15_m1_1.jpg only (names: messenger-media/2026-11-15_m1_1.jpg, messenger-smoke-123.json, messenger-smoke-123.md)
+ok   messenger: the zip's json holds the two messages
+ok   messenger: the unread video and the case-repeated photo are each not captured once, on m2 ([{"message_id":"m2","kind":"photo","reason":"invalid or repeated media file name \"2026-11-15_M1_1.JPG\""},{"message_id":"m2","kind":"video","reason":"not handed over by the Messenger tab"}])
+ok   messenger: the zip's md links the photo once and marks each missing item once, without a dead link
+ok   messenger: messenger-media/2026-11-15_m1_1.jpg has the exact JPEG bytes ([255,216,255,224,0,16,74,70,73,70,255,217])
+smoke: messenger took 2.2s
+smoke: messenger-collector save
+ok   https://www.messenger.com/e2ee/t/456 is the synthetic page (title: (2) Ada Example | Messenger)
+ok   messenger-collector: the popup launches the save (closed)
+ok   messenger-collector: #leket-messenger-panel and bridge mark mounted
+ok   messenger-collector: the panel and its lines read left to right on an RTL page (page,panel,line = rtl,ltr,ltr)
+ok   messenger-collector: the panel opens top right with its Move button (top-right | 64px | 12px | auto | auto | Move panel)
+ok   messenger-collector: a drag by the heading settles bottom left (bottom-left | auto | auto | 12px | 12px | Move panel)
+ok   messenger-collector: ArrowUp on Move goes top left (top-left | 64px | auto | auto | 12px | Move panel)
+ok   messenger-collector: keyboard focus on Move shows the focus ring (solid 2px rgb(182, 190, 255))
+ok   messenger-collector: the corner is stored (top-left)
+ok   messenger-collector: sweep finished (Done: 12 messages from the start of the conversation. Press Save.)
+ok   messenger-collector: export tab saved 12 messages, 1 photo, and 1 video (Saved 12 messages, 1 photo and 1 video saved, 0 media items seen but not captured. Every part is downloaded.)
+ok   messenger-collector: Chrome finished the zip download (1)
+ok   messenger-collector: messenger-Ada_Example-456.zip on disk (found: messenger-Ada_Example-456.zip)
+ok   messenger-collector: the zip holds the json, md, photo, and video under messenger-media/ (names: messenger-media/2026-11-15_mc-03_1.jpg, messenger-media/2026-11-15_mc-06_1.mp4, messenger-Ada_Example-456.json, messenger-Ada_Example-456.md)
+ok   messenger-collector: json count is 12 and media_not_captured is empty ([])
+ok   messenger-collector: the photo's first bytes are FF D8 FF ([255,216,255])
+ok   messenger-collector: the video holds the 16 synthetic MP4 bytes (16)
+ok   messenger-collector: a relaunched panel opens at the stored corner (64px 12px)
+ok   https://www.messenger.com/e2ee/t/789 is the synthetic page (title: (2) Ada Example | Messenger)
+ok   messenger-collector: the sweep's CDN read is parked in flight (requested: 2x)
+ok   messenger-collector: mid-read status is not an error (Press Start to collect this conversation.)
+ok   messenger-collector: the panel stays closed after the mid-flight Close
+ok   messenger-collector: no late error after closing mid-read ([])
+ok   messenger-collector: closing mid-read produced no export (complete messenger zips: 2 -> 2)
+smoke: messenger-collector took 5.5s
+smoke: collector-visibility
+ok   https://www.messenger.com/e2ee/t/123 is the synthetic page (title: a messenger thread)
+ok   https://www.messenger.com/e2ee/t/456 is the synthetic page (title: (2) Ada Example | Messenger)
+ok   collector-visibility: Messenger live region silent during Going up ({"statusLiveAttr":null,"role":"status","ariaLive":"polite","text":""})
+ok   collector-visibility: Messenger pauses on tab switch (Paused while this tab is in the background: switch back to continue.)
+ok   collector-visibility: Messenger live region announces pause (Paused while this tab is in the background: switch back to continue.)
+ok   collector-visibility: Messenger does not scroll while hidden (170 -> 170)
+ok   collector-visibility: Messenger resumes and finishes on return (Done: 12 messages from the start of the conversation. Press Save.)
+ok   collector-visibility: Messenger live region announces Done (Done: 12 messages from the start of the conversation. Press Save.)
+ok   https://discord.com/channels/@me/111 is the synthetic page (title: a discord dm)
+ok   collector-visibility: Discord Save button top stays put across rest note ({"tShort":308.5,"tRest":308.5})
+ok   collector-visibility: Discord live region mounted and silent initially ({"statusLiveAttr":null,"role":"status","ariaLive":"polite","text":""})
+ok   collector-visibility: Discord pauses on tab switch (12 messages, oldest 2023-01-01 — paused while this tab is in the background: switch back to continue)
+ok   collector-visibility: Discord live region announces pause (Auto-scroll paused while this tab is in the background: switch back to continue.)
+ok   collector-visibility: Discord Save button top stays put during live paused render (308.5 -> 308.5)
+ok   collector-visibility: Discord fires zero wheel events while hidden (0 -> 0)
+ok   collector-visibility: Discord resumes on return (12 messages, oldest 2023-01-01)
+ok   collector-visibility: Discord live region announces resume (Auto-scroll resumed.)
+ok   collector-visibility: Discord stops at stop-at date (14 messages, oldest 2023-01-01 — reached 2024-01-01)
+ok   collector-visibility: Discord live region announces terminal reached date (14 messages, oldest 2023-01-01 — reached 2024-01-01)
+ok   collector-visibility: Discord terminal status survives 600 ms after explicit panel mutation (14 messages, oldest 2023-01-01 — reached 2024-01-01)
+ok   collector-visibility: Discord terminal status survives 600 ms after external DOM mutation (14 messages, oldest 2023-01-01 — reached 2024-01-01)
+smoke: collector-visibility took 11.1s
+smoke: blocked 21 request(s) the synthetic web doesn't serve:
+  https://www.reddit.com/favicon.ico
+  https://discord.com/favicon.ico
+  https://claude.ai/favicon.ico
+  https://www.etsy.com/favicon.ico
+  https://www.youtube.com/favicon.ico
+  https://my.replika.com/favicon.ico
+  https://www.messenger.com/favicon.ico
+smoke: all passed
