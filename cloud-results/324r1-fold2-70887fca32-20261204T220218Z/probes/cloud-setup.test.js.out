@@ -1,0 +1,50 @@
+
+gzip: stdin: not in gzip format
+tar: Child returned status 1
+tar: Error is not recoverable: exiting now
+✔ cloud setup parses (7.139834ms)
+✔ node version parser (the floor check's input) (23.557692ms)
+✔ root env file: provisioned node renders the PATH export (3.484071ms)
+✔ root env file: no provision renders the comment-only file (4.594958ms)
+✔ node PATH line quotes the prefix as shell data (11.115851ms)
+✔ user env file: browser dir, pinned chrome, PATH filter, optional node line (9.598325ms)
+✔ the user env path the launcher test names is the one setup.sh assigns (0.239833ms)
+✔ setup.sh's stale-state guards are present (presence pins; the VM run is the behavior check) (0.386042ms)
+✔ leket_drop_tier_state removes signals, staging temps and legacy paths, nothing else (31.97005ms)
+✔ the env-file guard refuses tier-reserved paths before the hostname check (186.221404ms)
+✔ the user-env node check's acceptance (leket_node_major_matches) (35.646956ms)
+✔ leket_install_node_prefix: replace-or-refuse rules and rollback, on a fixture tarball (128.530032ms)
+✔ without realpath the guard degrades to the raw spelling (documented fallback) (55.635972ms)
+✔ the CLOUD_SETUP_STOP fence fires between the refusals and the body (16.500073ms)
+✖ the body head, behaviorally: prefix refusals and the stale-env drop (27.075946ms)
+✔ launcher render: the exact command the smoke runs through (5.180748ms)
+✔ no .gitattributes anywhere tracked (the smoke snapshot's exact-tracked-files claim rides on it) (23.219121ms)
+ℹ tests 17
+ℹ suites 0
+ℹ pass 16
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 648.420043
+
+✖ failing tests:
+
+test at test/cloud-setup.test.js:474:1
+✖ the body head, behaviorally: prefix refusals and the stale-env drop (27.075946ms)
+  AssertionError [ERR_ASSERTION]: the stale env file is dropped on the prefix refusal (child stderr: "/home/user/leket/.claude/cloud/setup.sh: line 235: nproc: command not found\ncloud setup: CLOUD_NODE_PREFIX must not contain a colon (the PATH separator); got: opt/bad:colon; refusing\nrm: command not found\n")
+      at TestContext.<anonymous> (file:///home/user/leket/test/cloud-setup.test.js:495:12)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+rc=1
