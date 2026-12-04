@@ -7,6 +7,11 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { FOLDER, ROOT, closure, manifestFiles, references, releaseFiles, version, writeZip } from "../tools/release.js";
 
+// writeZip runs zip under TZ=UTC because a DOS stamp is local time; run this file's
+// children under a non-UTC zone, so a dropped TZ override would shift the DOS stamps
+// and fail the stamp pin below (on a UTC machine the regression would otherwise hide)
+process.env.TZ = "Asia/Tokyo";
+
 const scratch = () => mkdtempSync(join(process.env.CLAUDE_JOB_DIR ? join(process.env.CLAUDE_JOB_DIR, "tmp") : tmpdir(), "release-"));
 const walk = (dir) => readdirSync(dir, { withFileTypes: true, recursive: true })
   .filter((e) => e.isFile()).map((e) => relative(ROOT, join(e.parentPath, e.name)).split("\\").join("/"));
@@ -107,10 +112,13 @@ test("the zip holds leket/<each release file>, deflated, named for the manifest'
   const zip = writeZip(dir);
   assert.equal(zip, join(dir, `leket-${version()}.zip`));
   const listing = JSON.parse(execFileSync("python3", ["-I", "-c",
-    "import json,sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); print(json.dumps([[i.filename,i.compress_type] for i in z.infolist()]))", zip],
+    "import json,sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); print(json.dumps([[i.filename,i.compress_type,i.date_time] for i in z.infolist()]))", zip],
   { encoding: "utf8" }));
   assert.deepEqual(listing.map(([n]) => n).sort(), releaseFiles().map((f) => `${FOLDER}/${f}`));
   assert.equal(listing.find(([n]) => n === `${FOLDER}/src/background.js`)[1], 8, "deflated");
+  // every entry carries the fixed STAMP as its DOS stamp: TZ=UTC pins it to midnight
+  // UTC whatever the builder's zone (this file's children run under Asia/Tokyo)
+  for (const [name, , stamp] of listing) assert.deepEqual(stamp, [2020, 1, 1, 0, 0, 0], `${name} is stamped 2020-01-01 00:00:00 UTC`);
   assert.deepEqual(readdirSync(dir), [`leket-${version()}.zip`], "the staging folder is gone");
 });
 
@@ -118,7 +126,12 @@ test("the zip holds leket/<each release file>, deflated, named for the manifest'
 // #229 left a stray `fi` behind an edit, and the workflow only fails live), so parse them
 test("every run block in every workflow file parses as bash", (t) => {
   try { execFileSync("python3", ["-I", "-c", "import yaml"], { stdio: "ignore" }); }
-  catch { t.skip("PyYAML not installed"); return; }
+  catch {
+    // in CI the guard must not silently vanish: GitHub's runners ship PyYAML, so a
+    // missing module there means the workflow parse check is quietly not running
+    if (process.env.CI) throw new Error("PyYAML is missing in CI; install it so the workflow parse guard can run");
+    t.skip("PyYAML not installed"); return;
+  }
   const files = readdirSync(join(ROOT, ".github", "workflows")).filter((f) => f.endsWith(".yml") || f.endsWith(".yaml"));
   execFileSync("python3", ["-I", "-c", [
     "import subprocess, sys, yaml",

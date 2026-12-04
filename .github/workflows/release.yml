@@ -80,7 +80,7 @@ jobs:
               IFS=$'\t' read -r sha type <<< "$obj"
             done
             if [ "$type" != commit ]; then
-              echo "::error::Tag v$v names a $(printf '%s' "$type"), not a commit; delete the tag and its release by hand and run this again."; exit 1
+              echo "::error::Tag v$v names a ${type:-unknown object}, not a commit; delete the tag and its release by hand and run this again."; exit 1
             fi
             if [ "$sha" != "$GITHUB_SHA" ]; then
               echo "::error::Tag v$v names $sha, not $GITHUB_SHA (main's head), and its release has no leket-$v.zip. Bump the version, or delete the tag and its release by hand and run this again."

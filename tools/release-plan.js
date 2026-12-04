@@ -38,6 +38,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   // no `"version"`, so it doesn't count)
   const bump = git("log", "-1", "--format=%H", "-G\"version\"", head, "--", "manifest.json");
   const commits = bump && bump !== head ? git("rev-list", `${bump}..${head}`).split("\n").filter(Boolean) : [];
+  // tests inject RELEASE_PLAN_RETRY_SECS=0 so the real 3 s gap never slows a suite
+  const retrySecs = process.env.RELEASE_PLAN_RETRY_SECS || "3";
   const prOf = (sha) => {
     // GitHub can link a rebased commit to its PR late: retry an empty answer once
     // before taking it as really PR-less
@@ -49,7 +51,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       }
       const prs = JSON.parse(out.stdout);
       if (prs.length || tries) return prs;
-      spawnSync("sleep", ["3"]);
+      spawnSync("sleep", [retrySecs]);
     }
   };
   const got = check({ bump, head, commits, prOf });
