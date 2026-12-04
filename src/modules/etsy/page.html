@@ -18,6 +18,7 @@ label[for="ids"]{display:block;margin-top:8px;font-weight:600}
 #etsy-list{min-height:32px}
 #etsy-list-status:empty{margin:0}
 #etsy-pick{margin:8px 0}
+#etsy-pick-status:empty{margin:0}
 #etsy-pick label{display:flex;align-items:center;gap:8px;min-height:32px;margin:2px 0;cursor:pointer}
 #etsy-pick input{margin:0;flex:none}
 #ids-help{margin:4px 0}
@@ -42,6 +43,7 @@ ul{padding-left:20px}
 <button id="etsy-list" type="button">List conversations from your inbox</button>
 <p id="etsy-list-status" class="advice" role="status" hidden></p>
 <div id="etsy-pick" hidden></div>
+<p id="etsy-pick-status" class="advice" role="status" hidden></p>
 <label for="ids">Conversation links or numbers</label>
 <p id="ids-help" class="advice">Paste etsy.com/messages/&lt;id&gt; links or conversation numbers, comma or space separated (Etsy notification emails carry them). Leave blank to save the conversation you opened Leket on.</p>
 <textarea id="ids" rows="4" aria-describedby="ids-help" placeholder="123456, 234567"></textarea>

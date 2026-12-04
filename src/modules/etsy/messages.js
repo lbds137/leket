@@ -324,6 +324,9 @@ const listInboxConversations = async ({
       throw err;
     }
     const data = extractConversationsData(text);
+    // deliberate: no rows ride a read error — the page drops whatever the walk gathered
+    // and shows this whole-inbox refusal, where a transport failure above rides err.rows
+    // so the page can show the partial list it gathered
     if (!data) throw new Error(INBOX_READ_ERROR);
     if (pageSize == null) pageSize = data.conversations.length;
     let added = 0;
