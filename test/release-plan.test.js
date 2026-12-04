@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -76,12 +76,13 @@ test("CLI: a no-PR commit above the bump refuses and suggests a rerun", () => {
 test("CLI: an empty PR answer retries once, then the PR arrives", () => {
   const r = repo([[5], [5]]);
   const bin = join(r.dir, ".bin");
-  const calls = join(bin, "calls");
-  writeFileSync(join(bin, "gh"), `#!/bin/sh\nc=$(cat "${calls}" 2>/dev/null || echo 0)\necho $((c+1)) > "${calls}"\nif [ "$c" = 0 ]; then echo '[]'; else echo '[5]'; fi\n`);
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\nc=$(cat "$0.calls" 2>/dev/null || echo 0)\necho $((c+1)) > "$0.calls"\nif [ "$c" = 0 ]; then echo '[]'; else echo '[5]'; fi\n`);
   chmodSync(join(bin, "gh"), 0o755);
   const out = spawnSync(process.execPath, [PLAN], { cwd: r.dir, env: r.env, encoding: "utf8", timeout: 30000 });
   assert.equal(out.status, 0, out.stderr);
   assert.equal(out.stdout.trim(), `bump=${r.bump}`);
-  // the stub's log pins the retry: exactly one call, carrying the CLI's real 3 s gap
-  assert.equal(readFileSync(join(bin, "sleep.args"), "utf8"), "1\n3\n", "one sleep call with argument 3");
+  // the stub's log pins the retry gap: exactly one sleep call with the CLI's real 3 s
+  // argument. an absent log means no sleep call was recorded — assert against "" so a
+  // regression that drops the delay fails as this diff, not a missing-file throw
+  assert.equal(existsSync(join(bin, "sleep.args")) ? readFileSync(join(bin, "sleep.args"), "utf8") : "", "1\n3\n", "one sleep call with argument 3");
 });
