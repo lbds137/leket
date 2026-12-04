@@ -86,6 +86,9 @@ leket_render_launcher() {   # $1 = test user, $2 = snapshot repo dir, $3 = user 
 if [ -n "${LEKET_CLOUD_SETUP_LIB:-}" ]; then return 0 2>/dev/null || exit 0; fi
 
 cd -- "$(dirname -- "$0")/../.." || { echo "cloud setup: can't reach the repo root from $0" >&2; exit 1; }
+# CLOUD_ENV_FILE names the ROOT env file only. The test user's env file is not derived
+# from it: the browser tier below always writes $tbase/env.user (uenv), whatever this
+# says (#306 low: the knob used to move both; it no longer does).
 envf=${CLOUD_ENV_FILE:-/tmp/cloud-env.sh}
 local_host=${CLOUD_SETUP_LOCAL_HOST:-steamdeck}   # set it to this machine's name to run the body elsewhere
 case "$(uname -n)" in "$local_host") echo "cloud setup: refusing on the Deck ($(uname -n))" >&2; exit 2 ;; esac
@@ -251,10 +254,15 @@ launcher=$tbase/leket-smoke.sh
 uenv=$tbase/env.user
 # A stale success signal must never survive into this run: the first thing the tier
 # does is drop the previous run's launcher and user env, and user_fail removes them
-# again on every failed validation — including the refusals below.
+# again on every failed validation — including the refusals below. The same rm list
+# also sweeps the root-owned staging temps (.env.* / .launcher.*) that a chmod or mv
+# failure — or a crash mid-setup — could leave in $tbase, which /var/lib survives
+# across re-runs (#306 low); and it removes the tier's pre-/var/lib /tmp names for
+# migration: /tmp/leket-smoke.sh was the launcher's old address, /tmp/cloud-env.sh.user
+# the user env's — a VM upgraded across the move still carries one.
 tuser=${CLOUD_TEST_USER:-cloudtest}
-user_fail() { echo "test user FAILED: $1; the run's smoke step will fail (the unit suite still runs as root)"; rm -f "$launcher" /tmp/leket-smoke.sh "$uenv"; exit 0; }
-rm -f "$launcher" /tmp/leket-smoke.sh "$uenv"
+user_fail() { echo "test user FAILED: $1; the run's smoke step will fail (the unit suite still runs as root)"; rm -f "$launcher" /tmp/leket-smoke.sh "$uenv" /tmp/cloud-env.sh.user "$tbase"/.env.* "$tbase"/.launcher.*; exit 0; }
+rm -f "$launcher" /tmp/leket-smoke.sh "$uenv" /tmp/cloud-env.sh.user "$tbase"/.env.* "$tbase"/.launcher.*
 if [ "$tuser" = root ] || [ "$(id -u "$tuser" 2>/dev/null)" = 0 ]; then
   user_fail "smoke user $tuser is root (by name or by UID); refusing (the tier exists to keep root out of the browser)"
 fi
@@ -363,11 +371,11 @@ if [ -n "$cft_ok" ]; then
 fi
 # The launcher and the user env file exist only when everything above passed, so their
 # presence is the run's tier-success signal; a failed tier removes a prior run's copies
-# (at tier start and in user_fail). The launcher lives in the root-owned $tbase, never
-# in the world-writable /tmp — a planted symlink at a /tmp name would redirect root's
-# redirection — and is staged beside its destination and renamed into place: rename
-# does not follow symlinks and is atomic, so the suite only ever sees a complete,
-# setup-written file.
+# (at tier start and in user_fail). Both live in the root-owned $tbase, never in the
+# world-writable /tmp — a planted symlink at a /tmp name would redirect root's
+# redirection — and both are staged beside their destinations and renamed into place:
+# rename does not follow symlinks and is atomic, so the suite only ever sees complete,
+# setup-written files.
 if [ -n "$cft_ok" ]; then
   tmpu=$(mktemp "$tbase/.env.XXXXXX") && chmod 644 "$tmpu" || user_fail "temp file for the user env"
   leket_render_user_env "$nodepathline" "$bdir" "$tuser" "$dest/$exe" > "$tmpu" \
