@@ -38,8 +38,8 @@
 # suite run, no verdict off a node the repo is not green on.
 #
 # Exit 0 = the env file was written (everything after it is best effort and reported);
-# 1 = setup could not reach the env-file step (cwd, temp file or write failure, or the
-# node 24 provision failed);
+# 1 = refused (CLOUD_ENV_FILE names a tier-reserved path) or setup could not reach the
+# env-file step (cwd, temp file or write failure, or the node 24 provision failed);
 # 2 = refused (the local host's hostname). Every failure inside exit 0 prints a line the
 # report must carry: MISSING / STILL MISSING, install FAILED,
 # npm ci FAILED, oracle warmup FAILED, test user FAILED.
@@ -98,11 +98,19 @@ envf=${CLOUD_ENV_FILE:-/tmp/cloud-env.sh}
 # CLOUD_ENV_FILE names the ROOT env file only. The test user's env file is not derived
 # from it: the browser tier below always writes $tbase/env.user (uenv), whatever this
 # says (#306 low: the knob used to move both; it no longer does). It also must not name
-# a path the browser tier's stale-state cleanup removes — a root env file at a swept
-# name would be deleted by this same run's tier (council round 1). Literal-name check:
-# it covers the exact spellings listed, not aliases through symlinked parents.
+# any path under the tier base: the tier sweeps globs there (.env.* / .launcher.*),
+# drops the two success signals, and rebuilds the snapshot (rm -rf on $tbase/repo), so
+# a root env file at ANY $tbase address would be deleted by this same run (council
+# round 1; #323 r1: the case matches the whole base — the four old literals let
+# /var/lib/leket-cloud-smoke/.env.root through, and tier start swept it). The two /tmp
+# names stay literal: they are the tier's pre-/var/lib legacy addresses. Textual match
+# only — an alias through a symlinked parent still passes.
+# tbase lives here, not beside the tier, so the path is spelled exactly once and the
+# guard cannot drift from the tier's base (#323 r1; the tie test in
+# test/cloud-setup.test.js greps this exact line).
+tbase=/var/lib/leket-cloud-smoke
 case $envf in
-  /tmp/cloud-env.sh.user | /tmp/leket-smoke.sh | /var/lib/leket-cloud-smoke/env.user | /var/lib/leket-cloud-smoke/leket-smoke.sh)
+  /tmp/cloud-env.sh.user | /tmp/leket-smoke.sh | "$tbase" | "$tbase"/*)
     echo "cloud setup: CLOUD_ENV_FILE names a tier-reserved path ($envf); refusing" >&2
     exit 1 ;;
 esac
@@ -265,7 +273,6 @@ fi
 # validated; a missing launcher is the run's signal that the tier failed (suite.md).
 if [ "$(id -u)" != 0 ]; then echo "test user FAILED: setup is not root (uid $(id -u)); the browser tier did not run (the run's smoke step will fail)"; exit 0; fi
 echo "== test user (browser tier)"
-tbase=/var/lib/leket-cloud-smoke
 launcher=$tbase/leket-smoke.sh
 uenv=$tbase/env.user
 # A stale success signal must never survive into this run: the first thing the tier
@@ -276,11 +283,12 @@ uenv=$tbase/env.user
 # across re-runs (#306 low); and it removes the tier's pre-/var/lib /tmp names for
 # migration: /tmp/leket-smoke.sh was the launcher's old address, /tmp/cloud-env.sh.user
 # the user env's — a VM upgraded across the move still carries one. A failed sweep
-# prints its own line: the launcher is the run's success signal, so one that survived
+# prints its own line at both call sites (#323 r1: tier start used to ignore the
+# helper's rc): the launcher is the run's success signal, so one that survived
 # cleanup would have the smoke step run a STALE tree (council round 1).
 tuser=${CLOUD_TEST_USER:-cloudtest}
-user_fail() { echo "test user FAILED: $1; the run's smoke step will fail (the unit suite still runs as root)"; leket_drop_tier_state "$tbase" /tmp/leket-smoke.sh /tmp/cloud-env.sh.user || echo "test user FAILED: stale-state cleanup failed; the smoke step may see a stale launcher" >&2; exit 0; }
-leket_drop_tier_state "$tbase" /tmp/leket-smoke.sh /tmp/cloud-env.sh.user
+user_fail() { echo "test user FAILED: $1; the run's smoke step will fail (the unit suite still runs as root)"; leket_drop_tier_state "$tbase" /tmp/leket-smoke.sh /tmp/cloud-env.sh.user || echo "test user FAILED: stale-state cleanup failed; the smoke step may see a stale launcher"; exit 0; }
+leket_drop_tier_state "$tbase" /tmp/leket-smoke.sh /tmp/cloud-env.sh.user || echo "test user FAILED: stale-state cleanup failed at tier start; the smoke step may see a stale launcher"
 if [ "$tuser" = root ] || [ "$(id -u "$tuser" 2>/dev/null)" = 0 ]; then
   user_fail "smoke user $tuser is root (by name or by UID); refusing (the tier exists to keep root out of the browser)"
 fi

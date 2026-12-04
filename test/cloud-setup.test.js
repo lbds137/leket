@@ -3,12 +3,17 @@
 // .claude/cloud/setup.sh in lib mode — LEKET_CLOUD_SETUP_LIB=1, handled by a guard that
 // sits before every effectful line (the cd, the hostname refusal, downloads) — so what
 // runs here is a few function definitions, never downloads, apt, or a user creation.
+// One test executes the real script instead (#323 r1): the env-file guard refusal,
+// which exits before anything effectful; CLOUD_SETUP_LOCAL_HOST is pinned on every
+// call there, so even a regressed guard stops at the hostname refusal instead of
+// running the setup body on a VM.
 // Sourcing through `bash -c` is also the seam's own pin: $0 is garbage in that context,
 // so a guard moved below the `cd` fails right here.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -119,11 +124,45 @@ test("leket_drop_tier_state removes signals, staging temps and legacy paths, not
   // behavioral (council round 1): the real helper against a fake tier base and fake
   // legacy paths inside a temp dir — no VM, no root, no real /tmp tier names. A
   // symlink parked AT the launcher name must be unlinked, not followed. rm's rc
-  // propagates out of the helper, so any failed removal throws here.
-  lib(`b=$(mktemp -d); t=$(mktemp); legacy=$(mktemp -d)/legacy-env; touch "$b/env.user" "$b/.env.abc123" "$b/.launcher.xyz789" "$legacy" "$b/keep.txt" "$b/env.user2"; ln -s "$t" "$b/leket-smoke.sh"; leket_drop_tier_state "$b" "$legacy"; for f in env.user .env.abc123 .launcher.xyz789; do [ ! -e "$b/$f" ] || exit 3; done; [ -e "$b/keep.txt" ] || exit 4; [ -e "$b/env.user2" ] || exit 5; [ ! -e "$legacy" ] || exit 6; [ -e "$t" ] || exit 7; [ -L "$b/leket-smoke.sh" ] && exit 8; [ ! -e "$b/leket-smoke.sh" ] || exit 9`);
+  // propagates out of the helper, so any failed removal throws here. The EXIT trap
+  // cleans the temp dirs on every path, the exits included (#323 r1: they used to
+  // leak into $TMPDIR, on failure paths too).
+  lib(`b=$(mktemp -d); t=$(mktemp); legacy=$(mktemp -d)/legacy-env; trap 'rm -rf "$b" "$t" "\${legacy%/*}"' EXIT; touch "$b/env.user" "$b/.env.abc123" "$b/.launcher.xyz789" "$legacy" "$b/keep.txt" "$b/env.user2"; ln -s "$t" "$b/leket-smoke.sh"; leket_drop_tier_state "$b" "$legacy"; for f in env.user .env.abc123 .launcher.xyz789; do [ ! -e "$b/$f" ] || exit 3; done; [ -e "$b/keep.txt" ] || exit 4; [ -e "$b/env.user2" ] || exit 5; [ ! -e "$legacy" ] || exit 6; [ -e "$t" ] || exit 7; [ -L "$b/leket-smoke.sh" ] && exit 8; [ ! -e "$b/leket-smoke.sh" ] || exit 9`);
   // an empty base and a never-existing legacy path: unmatched globs pass through
   // literally and rm -f stays silent — a second, clean call must succeed
-  lib(`b=$(mktemp -d); leket_drop_tier_state "$b" "$b/never-existed"`);
+  lib(`b=$(mktemp -d); trap 'rm -rf "$b"' EXIT; leket_drop_tier_state "$b" "$b/never-existed"`);
+});
+
+test("the env-file guard refuses tier-reserved paths before the hostname check", () => {
+  // #323 r1 low: the guard had no coverage. Behavioral on the real script — every
+  // refusal here exits at the guard, before the hostname case, so the Deck can run
+  // this. CLOUD_SETUP_LOCAL_HOST is pinned to this machine on EVERY call: if the
+  // guard ever regresses, these cases fall through to the hostname refusal (exit 2)
+  // here instead of running the setup body on a VM.
+  const run = (envf) => {
+    try {
+      execFileSync("bash", [SETUP], {
+        encoding: "utf8",
+        env: { ...process.env, CLOUD_ENV_FILE: envf, CLOUD_SETUP_LOCAL_HOST: hostname() },
+      });
+      return { status: 0, stderr: "" };
+    } catch (err) {
+      return { status: err.status, stderr: err.stderr };
+    }
+  };
+  // the two legacy /tmp names, a swept staging-glob name (the council medium's
+  // failure), and inside the snapshot the tier rm -rf's — all one refusal
+  for (const envf of ["/tmp/leket-smoke.sh", "/tmp/cloud-env.sh.user", `${tbase}/.env.root`, `${tbase}/repo/env.sh`]) {
+    const r = run(envf);
+    assert.equal(r.status, 1, `exit 1 for the reserved path ${envf}`);
+    assert.match(r.stderr, /tier-reserved path/, `refusal line for ${envf}`);
+  }
+  // positive control: the default env file passes the guard and the run proceeds
+  // exactly to the hostname refusal — the guard is not a blanket exit 1
+  const ok = run("/tmp/cloud-env.sh");
+  assert.equal(ok.status, 2, "the default env file passes the guard; the hostname refusal follows");
+  assert.match(ok.stderr, /refusing on the Deck/);
+  assert.doesNotMatch(ok.stderr, /tier-reserved/);
 });
 
 test("launcher render: the exact command the smoke runs through", () => {
