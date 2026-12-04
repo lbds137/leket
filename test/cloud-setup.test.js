@@ -15,16 +15,19 @@ import { fileURLToPath } from "node:url";
 const SETUP = join(dirname(fileURLToPath(import.meta.url)), "..", ".claude", "cloud", "setup.sh");
 
 // setup.sh's own path assignments, grepped from the source (#306 tie): the launcher
-// and user-env tests derive their path literals from these, so they cannot drift
-// from what setup.sh actually writes.
+// test derives its path arguments from these, so it cannot drift from what setup.sh
+// actually writes. (Council round 1: the captures reach bash as arguments, never
+// interpolated shell text — a future assignment carrying shell syntax fails an
+// assertion instead of changing how the test command parses.)
 const src = readFileSync(SETUP, "utf8");
 const tbase = src.match(/^tbase=(\S+)$/m)?.[1];
 const uenv = src.match(/^uenv=\$tbase\/(\S+)$/m)?.[1];
 
-function lib(expr) {
-  // a fresh bash per call; set -u mirrors setup.sh's own strictness; the path rides $1,
-  // never an interpolation into the sourced text
-  return execFileSync("bash", ["-c", `set -u; export LEKET_CLOUD_SETUP_LIB=1; source "$1" || exit 1; ${expr}`, "bash", SETUP], { encoding: "utf8" });
+function lib(expr, ...args) {
+  // a fresh bash per call; set -u mirrors setup.sh's own strictness; the setup path
+  // rides $1 and the caller's arguments follow it (shift'ed into place after the
+  // source), so they arrive as data
+  return execFileSync("bash", ["-c", `set -u; export LEKET_CLOUD_SETUP_LIB=1; source "$1" || exit 1; shift; ${expr}`, "bash", SETUP, ...args], { encoding: "utf8" });
 }
 
 test("cloud setup parses", () => {
@@ -81,35 +84,51 @@ test("the user env path the launcher test names is the one setup.sh assigns", ()
   assert.equal(`${tbase}/${uenv}`, "/var/lib/leket-cloud-smoke/env.user");
 });
 
-test("setup.sh's stale-state guards are present (line pins; the VM run is the behavior check)", () => {
+test("setup.sh's stale-state guards are present (presence pins; the VM run is the behavior check)", () => {
   // #306: the rerun / stale-status / failed-validation paths sit past the lib guard,
   // so this seam cannot execute them — these pins red when a guard line is edited
-  // away, and say nothing about control flow. The behavioral check is the VM run
-  // itself: every cloud-test run executes setup for real, and its cloud-setup.out
-  // lands in the run's results.
+  // away, and say nothing about control flow. The VM run exercises the happy path and
+  // real reruns (a VM's second and later runs take the rerun branch for real); the
+  // failure paths run only when a failure happens, and no assertion here covers them
+  // (council round 1: do not count this file, or a green VM run, as
+  // failed-validation coverage).
   // a failed node provision must remove a stale root env file (suite.md step 1
-  // sources it unconditionally, so a survivor from an earlier run would be sourced)
-  assert.ok(src.includes('rm -f "$envf"'), "stale env file dropped on provision failure");
+  // sources it unconditionally, so a survivor from an earlier run would be sourced);
+  // presence pin: moving it off that path, or leaving it only in a comment, passes
+  assert.ok(src.includes('rm -f "$envf"'), "stale env file dropped on provision failure (presence pin)");
   // the rerun branch: a provisioned prefix already carrying the pinned version wins
-  // over PATH, so a re-run cannot rewrite the env file without the PATH export and
-  // silently revert later steps to the image's node
-  assert.ok(src.includes('if [ "$have" = "$nver" ]; then'), "provisioned-prefix-wins branch");
-  // the stale-state rm, verbatim, at tier start AND inside user_fail: the previous
-  // run's launcher and user env, the legacy /tmp addresses (migration), and the
-  // staging temps a crash mid-setup could leave in the /var/lib $tbase
-  const drop = 'rm -f "$launcher" /tmp/leket-smoke.sh "$uenv" /tmp/cloud-env.sh.user "$tbase"/.env.* "$tbase"/.launcher.*';
-  assert.equal(src.split(drop).length - 1, 2, "stale-state rm at tier start and in user_fail");
+  // over PATH, so a re-run cannot rewrite the env file without the PATH export;
+  // presence pin: the branch body and its reachability are not checked
+  assert.ok(src.includes('if [ "$have" = "$nver" ]; then'), "provisioned-prefix-wins branch (presence pin)");
+  // the stale-state cleanup, verbatim, at tier start AND inside user_fail — call
+  // sites only; the helper's operands get behavioral coverage in the
+  // leket_drop_tier_state test below
+  const call = 'leket_drop_tier_state "$tbase" /tmp/leket-smoke.sh /tmp/cloud-env.sh.user';
+  assert.equal(src.split(call).length - 1, 2, "stale-state cleanup called at tier start and in user_fail");
   // the .cft work dir (a ~150 MB zip left by a failed download) is swept after the
-  // branch that creates it, not inside it
+  // branch that creates it — this pin catches removal of the sweep line or a hoist
+  // above the creation; moving the sweep inside the branch would still pass
+  // (presence and order only, not nesting — council round 1)
   const made = src.indexOf('work=$(mktemp -d "$bdir/.cft.XXXXXX")');
   const swept = src.indexOf('[ -z "${work:-}" ] || rm -rf -- "$work"');
-  assert.ok(made !== -1, "cft work dir created under bdir");
-  assert.ok(swept > made, "cft work dir swept after creation");
+  assert.ok(made !== -1, "cft work dir created under bdir (presence pin)");
+  assert.ok(swept > made, "cft work dir swept after creation (order pin)");
+});
+
+test("leket_drop_tier_state removes signals, staging temps and legacy paths, nothing else", () => {
+  // behavioral (council round 1): the real helper against a fake tier base and fake
+  // legacy paths inside a temp dir — no VM, no root, no real /tmp tier names. A
+  // symlink parked AT the launcher name must be unlinked, not followed. rm's rc
+  // propagates out of the helper, so any failed removal throws here.
+  lib(`b=$(mktemp -d); t=$(mktemp); legacy=$(mktemp -d)/legacy-env; touch "$b/env.user" "$b/.env.abc123" "$b/.launcher.xyz789" "$legacy" "$b/keep.txt" "$b/env.user2"; ln -s "$t" "$b/leket-smoke.sh"; leket_drop_tier_state "$b" "$legacy"; for f in env.user .env.abc123 .launcher.xyz789; do [ ! -e "$b/$f" ] || exit 3; done; [ -e "$b/keep.txt" ] || exit 4; [ -e "$b/env.user2" ] || exit 5; [ ! -e "$legacy" ] || exit 6; [ -e "$t" ] || exit 7; [ -L "$b/leket-smoke.sh" ] && exit 8; [ ! -e "$b/leket-smoke.sh" ] || exit 9`);
+  // an empty base and a never-existing legacy path: unmatched globs pass through
+  // literally and rm -f stays silent — a second, clean call must succeed
+  lib(`b=$(mktemp -d); leket_drop_tier_state "$b" "$b/never-existed"`);
 });
 
 test("launcher render: the exact command the smoke runs through", () => {
   assert.equal(
-    lib(`leket_render_launcher cloudtest ${tbase}/repo ${tbase}/${uenv}`),
+    lib('leket_render_launcher "$@"', "cloudtest", `${tbase}/repo`, `${tbase}/${uenv}`),
     "# written by .claude/cloud/setup.sh; the run's smoke step goes through this launcher\n" +
       "runuser -u cloudtest -- bash -c cd\\ /var/lib/leket-cloud-smoke/repo\\ \\&\\&\\ .\\ /var/lib/leket-cloud-smoke/env.user\\ \\&\\&\\ node\\ test/smoke/smoke.mjs\n",
   );
@@ -126,12 +145,17 @@ test("no .gitattributes anywhere tracked (the smoke snapshot's exact-tracked-fil
   // below would pass without checking anything.
   const repo = execFileSync("git", ["-C", join(SETUP, "..", ".."), "rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
   execFileSync("git", ["-C", repo, "rev-parse", "HEAD"]);
-  // positive control (#306 low): the emptiness claims below are only evidence if this
-  // exact invocation shape — git -C <root>, glob pathspec — matches files that exist
+  // HEAD's full tree listing is what git archive reads; ls-files reads the index and
+  // stays as the early warning for a staged-but-uncommitted .gitattributes. Positive
+  // control first (council round 1): the emptiness claims below are only evidence if
+  // the same listings match files that exist.
+  const tree = execFileSync("git", ["-C", repo, "ls-tree", "-r", "-z", "--name-only", "HEAD"], { encoding: "utf8" }).split("\0");
+  assert.ok(tree.includes("package.json"), "the ls-tree listing matches tracked files");
   assert.ok(
     execFileSync("git", ["-C", repo, "ls-files", "*.json"], { encoding: "utf8" }).split("\n").includes("package.json"),
     "the ls-files glob form matches tracked files",
   );
+  assert.ok(!tree.some((p) => p === ".gitattributes" || p.endsWith("/.gitattributes")), "no .gitattributes at any depth in HEAD's tree");
   assert.throws(() => execFileSync("git", ["-C", repo, "cat-file", "-e", "HEAD:.gitattributes"]));
   assert.equal(execFileSync("git", ["-C", repo, "ls-files", "*.gitattributes"], { encoding: "utf8" }), "");
 });
