@@ -1,23 +1,74 @@
 // Pins the cloud setup's pure parts (TASK-218 round 2 low, landed with the 12-02 browser
 // tier): the node-major floor check and the exact env-file renders. The test sources
 // .claude/cloud/setup.sh in lib mode — LEKET_CLOUD_SETUP_LIB=1, handled by a guard that
-// sits before every effectful line (the cd, the hostname refusal, downloads) — so what
+// sits before every effectful line (the cd, the two refusals, the stop fence, downloads)
+// — so what
 // runs here is a few function definitions, never downloads, apt, or a user creation.
 // One test executes the real script instead (#323 r1): the env-file guard refusal,
-// which exits before anything effectful; CLOUD_SETUP_LOCAL_HOST is pinned on every
-// call there, so even a regressed guard stops at the hostname refusal instead of
-// running the setup body on a VM.
+// which exits before anything effectful; CLOUD_SETUP_LOCAL_HOST and CLOUD_SETUP_STOP
+// are pinned on every call there, so even a regressed guard or hostname refusal stops
+// at a refusal or the stop knob instead of running the setup body on a VM.
 // Sourcing through `bash -c` is also the seam's own pin: $0 is garbage in that context,
 // so a guard moved below the `cd` fails right here.
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync, lstatSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { hostname } from "node:os";
-import { dirname, join } from "node:path";
+import { hostname, tmpdir } from "node:os";
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const SETUP = join(dirname(fileURLToPath(import.meta.url)), "..", ".claude", "cloud", "setup.sh");
+
+// Tools are resolved once and passed ABSOLUTELY: node looks execFileSync's file up
+// through options.env.PATH, and run() hands its child a fixture PATH — so with bare
+// names, which binary the child found (and whether err.status is set at all when it is
+// missing) would depend on the sandboxed PATH instead of the host. The canonical
+// system dirs come FIRST, ahead of the parent PATH: a CI image can front-run its own
+// tool dir (this suite's VM image carries its python3 and unzip in /usr/local/bin),
+// and a fixture wants the standard binary, not the image's front-running one. Empty
+// and relative PATH entries are skipped on purpose: POSIX reads an empty one as the
+// current directory, and a relative one would resolve tools from whatever cwd the
+// suite inherits — exactly what this suite must not do.
+// Unresolved names throw at import with a clear line — every test here needs bash, and
+// the guard tests need uname and realpath.
+function findTool(name) {
+  for (const dir of ["/usr/bin", "/bin", ...(process.env.PATH ?? "").split(delimiter)]) {
+    if (!dir || !isAbsolute(dir)) continue;
+    const p = resolve(dir, name);
+    try {
+      if (!statSync(p).isFile()) continue;
+      accessSync(p, constants.X_OK);
+      return p;
+    } catch {}
+  }
+  throw new Error(`cloud-setup tests: no executable ${name} on the parent PATH`);
+}
+
+const BASH = findTool("bash");
+const UNAME = findTool("uname");
+const REALPATH = findTool("realpath");
+const DIRNAME = findTool("dirname");
+
+// The fixture PATH: a throwaway dir whose only entries are symlinks to uname, realpath
+// and dirname. Every run() child gets this and nothing else as its PATH, so a run that
+// slips past both refusals cannot find curl, wget, apt-get, npm or node — the setup
+// body fails closed at its node provision (exit 1) instead of touching the host. The
+// absolute provisioned-node probe is defused the same way: run() points
+// CLOUD_NODE_PREFIX inside the fixture, where no node exists. This containment holds
+// on any host; the CLOUD_SETUP_STOP fence is the behavior under test, never the
+// containment. dirname is load-bearing, not decorative: the script's step one makes a
+// failed dirname fatal, so a fixture without it would red every run here at the cd.
+const FIXTURE = mkdtempSync(join(tmpdir(), "leket-cloud-setup-"));
+symlinkSync(UNAME, join(FIXTURE, "uname"));
+symlinkSync(REALPATH, join(FIXTURE, "realpath"));
+symlinkSync(DIRNAME, join(FIXTURE, "dirname"));
+symlinkSync(findTool("rm"), join(FIXTURE, "rm"));   // rm joins because the body's failure paths DROP the env file with rm -f; it provisions nothing
+process.on("exit", () => {
+  try {
+    rmSync(FIXTURE, { recursive: true, force: true });
+  } catch {}
+});
 
 // setup.sh's own path assignments, grepped from the source (#306 tie): the launcher
 // test derives its path arguments from these, so it cannot drift from what setup.sh
@@ -32,11 +83,42 @@ function lib(expr, ...args) {
   // a fresh bash per call; set -u mirrors setup.sh's own strictness; the setup path
   // rides $1 and the caller's arguments follow it (shift'ed into place after the
   // source), so they arrive as data
-  return execFileSync("bash", ["-c", `set -u; export LEKET_CLOUD_SETUP_LIB=1; source "$1" || exit 1; shift; ${expr}`, "bash", SETUP, ...args], { encoding: "utf8" });
+  return execFileSync(BASH, ["-c", `set -u; export LEKET_CLOUD_SETUP_LIB=1; source "$1" || exit 1; shift; ${expr}`, "bash", SETUP, ...args], { encoding: "utf8" });
 }
 
+// Executes the real setup.sh and returns { status, stdout, stderr }: the guard test's
+// refusal cases and the CLOUD_SETUP_STOP fence test both run it.
+const run = (envf, over = {}) => {
+  // A fixture environment, not process.env: nothing inherited can run ahead of the
+  // guards (BASH_ENV would be sourced by the non-interactive bash before the guard
+  // line), so the child gets the fixture PATH (uname, realpath and dirname only, see
+  // FIXTURE), the knobs, nothing else. CLOUD_SETUP_STOP rides every call as the second fence:
+  // if the hostname refusal ever stops matching, the body stops at the knob's exit 3
+  // instead of running — and if the knob itself regresses, the FIXTURE paragraph
+  // above is the containment that keeps the body harmless. CLOUD_NODE_PREFIX moves
+  // the absolute provisioned-node probe inside the fixture for the same reason.
+  const env = {
+    PATH: FIXTURE,
+    CLOUD_SETUP_LOCAL_HOST: hostname(),
+    CLOUD_SETUP_STOP: "1",
+    CLOUD_NODE_PREFIX: join(FIXTURE, "nodeprefix"),
+    ...over,
+  };
+  if (envf !== undefined) env.CLOUD_ENV_FILE = envf;
+  try {
+    // stdout AND stderr pipe back (captured, not echoed): every refusal here is an
+    // expected, handled failure, and the default stdio prints the child's stderr to
+    // the parent's on top of the capture; the fence test asserts stdout empty, which
+    // needs the capture to exist at all.
+    execFileSync(BASH, [SETUP], { encoding: "utf8", env, stdio: ["ignore", "pipe", "pipe"] });
+    return { status: 0, stdout: "", stderr: "" };
+  } catch (err) {
+    return { status: err.status, stdout: err.stdout, stderr: err.stderr };
+  }
+};
+
 test("cloud setup parses", () => {
-  execFileSync("bash", ["-n", SETUP]);
+  execFileSync(BASH, ["-n", SETUP]);
 });
 
 test("node version parser (the floor check's input)", () => {
@@ -63,6 +145,16 @@ test("root env file: no provision renders the comment-only file", () => {
     lib('leket_render_root_env ""'),
     "# written by .claude/cloud/setup.sh; source before running repo tools\n",
   );
+});
+
+test("node PATH line quotes the prefix as shell data", () => {
+  // the line is sourced later: the prefix must arrive %q-quoted (data), while "$PATH"
+  // stays expansion. A plain prefix pins the exact current bytes; the space and
+  // dollar prefixes pin the quoting that keeps a knob value from meaning anything
+  // else at source time.
+  assert.equal(lib('leket_node_path_line /usr/local/lib/leket-cloud-node24'), 'export PATH=/usr/local/lib/leket-cloud-node24/bin:"$PATH"\n');
+  assert.equal(lib(`leket_node_path_line '/opt/we ird'`), 'export PATH=/opt/we\\ ird/bin:"$PATH"\n');
+  assert.equal(lib(`leket_node_path_line '/opt/wei$rd'`), 'export PATH=/opt/wei\\$rd/bin:"$PATH"\n');
 });
 
 test("user env file: browser dir, pinned chrome, PATH filter, optional node line", () => {
@@ -100,11 +192,11 @@ test("setup.sh's stale-state guards are present (presence pins; the VM run is th
   // a failed node provision must remove a stale root env file (suite.md step 1
   // sources it unconditionally, so a survivor from an earlier run would be sourced);
   // presence pin: moving it off that path, or leaving it only in a comment, passes
-  assert.ok(src.includes('rm -f "$envf"'), "stale env file dropped on provision failure (presence pin)");
+  assert.ok(src.includes('rm -f -- "$envf"'), "stale env file dropped on provision failure (presence pin)");
   // the rerun branch: a provisioned prefix already carrying the pinned version wins
   // over PATH, so a re-run cannot rewrite the env file without the PATH export;
   // presence pin: the branch body and its reachability are not checked
-  assert.ok(src.includes('if [ "$have" = "$nver" ]; then'), "provisioned-prefix-wins branch (presence pin)");
+  assert.ok(src.includes('&& [ "$have" = "$nver" ]; then'), "provisioned-prefix-wins branch (presence pin)");
   // the stale-state cleanup, verbatim, at tier start AND inside user_fail — call
   // sites only; the helper's operands get behavioral coverage in the
   // leket_drop_tier_state test below
@@ -114,8 +206,8 @@ test("setup.sh's stale-state guards are present (presence pins; the VM run is th
   // branch that creates it — this pin catches removal of the sweep line or a hoist
   // above the creation; moving the sweep inside the branch would still pass
   // (presence and order only, not nesting — council round 1)
-  const made = src.indexOf('work=$(mktemp -d "$bdir/.cft.XXXXXX")');
-  const swept = src.indexOf('[ -z "${work:-}" ] || rm -rf -- "$work"');
+  const made = src.indexOf('cft_work=$(mktemp -d "$bdir/.cft.XXXXXX")');
+  const swept = src.indexOf('[ -z "${cft_work:-}" ] || rm -rf -- "$cft_work"');
   assert.ok(made !== -1, "cft work dir created under bdir (presence pin)");
   assert.ok(swept > made, "cft work dir swept after creation (order pin)");
 });
@@ -140,24 +232,24 @@ test("the env-file guard refuses tier-reserved paths before the hostname check",
   // this. CLOUD_SETUP_LOCAL_HOST is pinned to this machine on EVERY call: if the
   // guard ever regresses, these cases fall through to the hostname refusal (exit 2)
   // here instead of running the setup body on a VM.
-  const run = (envf) => {
-    // a minimal environment, not process.env: nothing inherited can run ahead of the
-    // guards (BASH_ENV would be sourced by the non-interactive bash before the guard
-    // line; a hostile PATH could answer `uname -n`), so the child gets a standard
-    // PATH and the two knobs, nothing else
-    const env = { PATH: "/usr/local/bin:/usr/bin:/bin", CLOUD_SETUP_LOCAL_HOST: hostname() };
-    if (envf !== undefined) env.CLOUD_ENV_FILE = envf;
-    try {
-      execFileSync("bash", [SETUP], { encoding: "utf8", env });
-      return { status: 0, stderr: "" };
-    } catch (err) {
-      return { status: err.status, stderr: err.stderr };
-    }
-  };
   // the two legacy /tmp names, the exact base itself (a distinct case branch from
   // "$tbase"/*), a swept staging-glob name (the council medium's failure), and inside
-  // the snapshot the tier rm -rf's — all one refusal
-  for (const envf of ["/tmp/leket-smoke.sh", "/tmp/cloud-env.sh.user", tbase, `${tbase}/.env.root`, `${tbase}/repo/env.sh`]) {
+  // the snapshot the tier rm -rf's — all one refusal — plus the spellings the old
+  // textual case let through: .., // and /./ forms that land inside the tier tree
+  // canonicalize into the same refusal. The LAST entry resolves OUTSIDE the tier and
+  // is still refused — the raw case declines any spelling starting with the base's
+  // prefix, over-refusal in the safe direction, pinned here as deliberate.
+  for (const envf of [
+    "/tmp/leket-smoke.sh",
+    "/tmp/cloud-env.sh.user",
+    tbase,
+    `${tbase}/.env.root`,
+    `${tbase}/repo/env.sh`,
+    `${tbase}/../leket-cloud-smoke/.env.root`,
+    `//var/lib/leket-cloud-smoke/repo/env.sh`,
+    `/var/lib/./leket-cloud-smoke/.env.root`,
+    `${tbase}/../elsewhere/env.sh`,
+  ]) {
     const r = run(envf);
     assert.equal(r.status, 1, `exit 1 for the reserved path ${envf}`);
     assert.match(r.stderr, /tier-reserved path/, `refusal line for ${envf}`);
@@ -177,6 +269,247 @@ test("the env-file guard refuses tier-reserved paths before the hostname check",
   const sib = run(`${tbase}-sibling/env.sh`);
   assert.equal(sib.status, 2, "a sibling of the tier base passes the guard");
   assert.doesNotMatch(sib.stderr, /tier-reserved/);
+  // a relative knob spelling: canonicalizes against the run's real cwd. The fixture
+  // carries dirname, so the script's cd to the repo root runs exactly as in
+  // production instead of silently landing wherever an empty substitution points.
+  // Passing here is itself the cwd proof: the cd is fatal on failure and dirname
+  // rides the fixture, so status 2 means the run reached the hostname case from the
+  // repo root.
+  const rel = run("cloud-env.sh");
+  assert.equal(rel.status, 2, "a relative CLOUD_ENV_FILE passes the guard");
+  assert.doesNotMatch(rel.stderr, /tier-reserved/);
+  // the alias through a REAL symlinked parent: a link spelled as the base's own
+  // parent canonicalizes into the reserved tree, which only the canonical case (not
+  // the raw spelling) can see — the exact case a lexical-only normalizer would miss
+  const alias = mkdtempSync(join(tmpdir(), "leket-cloud-alias-"));
+  try {
+    symlinkSync("/var/lib", join(alias, "lib"));
+    const aliased = run(join(alias, "lib", "leket-cloud-smoke", "env.sh"));
+    assert.equal(aliased.status, 1, "a spelling through a symlinked parent of the base refuses");
+    assert.match(aliased.stderr, /tier-reserved path/);
+  } finally {
+    rmSync(alias, { recursive: true, force: true });
+  }
+  // the ENTRY view the rename would replace, against fixture paths only — no host
+  // /tmp or /var/lib is touched (the predicate helper takes the reserved names as
+  // arguments). A symlink planted AT a fixture reserved name points outside; the
+  // /./-form spelling passes the raw view and resolves through the final symlink in
+  // the canonical view — only the entry view (canonical parent + original basename)
+  // sees the reserved name. The loop above pins the production wiring (the real
+  // tbase/tc/tmpc reach the real guard, non-mutatingly); this test owns the mechanism.
+  const fdir = mkdtempSync(join(tmpdir(), "leket-cloud-entry-"));
+  try {
+    const fbase = join(fdir, "tierbase");
+    const ftmp = join(fdir, "tmpc");
+    mkdirSync(fbase, { recursive: true });
+    mkdirSync(ftmp, { recursive: true });
+    writeFileSync(join(fdir, "outside-target"), "");
+    symlinkSync(join(fdir, "outside-target"), join(fbase, "leket-smoke.sh"));
+    const verdict = (spelling) =>
+      lib('leket_envf_reserved "$1" "$2" "$3" "$4" && echo RESERVED || echo FREE', spelling, fbase, fbase, ftmp).trim();
+    // the /./ spelling must reach bash un-normalized: path.join() would collapse it
+    // and the assert would only re-test the raw view
+    assert.equal(verdict(`${fdir}/./tierbase/leket-smoke.sh`), "RESERVED", "only the entry view sees the reserved directory entry");
+    assert.equal(verdict(join(fbase, "leket-smoke.sh")), "RESERVED", "the literal reserved spelling refuses on the raw view");
+    assert.equal(verdict(join(fdir, "outside-target")), "FREE", "the final symlink's target is not itself reserved");
+  } finally {
+    rmSync(fdir, { recursive: true, force: true });
+  }
+});
+
+test("the user-env node check's acceptance (leket_node_major_matches)", () => {
+  // the body calls this same helper, so the decision cannot drift from the test's
+  // copy of it. The pinned version itself, and another build of the same major, pass;
+  // the image's node, unparseable text, empty output, and an unparseable expected
+  // version all fail.
+  const accepted = (have, want) => lib('leket_node_major_matches "$1" "$2" && echo yes || echo no', have, want).trim() === "yes";
+  assert.equal(accepted("v24.21.0", "v24.21.0"), true, "the pinned version itself passes");
+  assert.equal(accepted("v24.99.0", "v24.21.0"), true, "another CI-major build passes");
+  assert.equal(accepted("v22.23.5", "v24.21.0"), false, "the image's node major fails");
+  assert.equal(accepted("garbage", "v24.21.0"), false, "unparseable output fails");
+  assert.equal(accepted("", "v24.21.0"), false, "empty output fails");
+  assert.equal(accepted("v24.21.0", ""), false, "an unparseable expected version accepts nothing");
+  assert.equal(accepted("v24.21.0", "v24"), false, "a bare-major expected version accepts nothing");
+});
+
+test("leket_install_node_prefix: replace-or-refuse rules and rollback, on a fixture tarball", () => {
+  // the whole provision stanza, Deck-testable because the helper takes the tarball as
+  // an argument: a fake bin/node script stands in for the pinned binary (the sha256
+  // check that guards the REAL tarball runs in the body, before this helper — not
+  // re-tested here). Each case pins one branch the VM run cannot show.
+  const d = mkdtempSync(join(tmpdir(), "leket-cloud-install-"));
+  const inst = (tgzArg, prefix, want = "v24.21.0") => {
+    const out = lib('leket_install_node_prefix "$1" "$2" "$3"; echo "rc=$?"', tgzArg, prefix, want).trim();
+    return { rc: Number(out.match(/rc=(\d+)$/)?.[1] ?? -1), out };
+  };
+  const makeTgz = (echoLine) => {
+    const bin = join(d, `pkg-${echoLine.replace(/[^a-z0-9.]/gi, "-")}`, "bin");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, "node"), `#!/bin/sh\necho ${echoLine}\n`, { mode: 0o755 });
+    const pkgDir = dirname(bin);
+    const tgz = `${pkgDir}.tar.gz`;
+    execFileSync("tar", ["-czf", tgz, "-C", d, basename(pkgDir)]);
+    return tgz;
+  };
+  try {
+    const good = makeTgz("v24.21.0");
+    const fresh = join(d, "p-fresh");
+    assert.equal(inst(good, fresh).rc, 0, "a fresh prefix installs");
+    assert.equal(readFileSync(join(fresh, ".leket-cloud-node"), "utf8"), "v24.21.0\n", "the marker carries the pinned version");
+    assert.ok(statSync(join(fresh, "bin", "node")).isFile(), "bin/node landed at the stripped path");
+
+    const unmarked = join(d, "p-unmarked");
+    mkdirSync(unmarked);
+    writeFileSync(join(unmarked, "junk.txt"), "operator data");
+    const unmarkedRun = inst(good, unmarked);
+    assert.notEqual(unmarkedRun.rc, 0, "an unmarked directory refuses");
+    assert.match(unmarkedRun.out, /refusing to replace/);
+    assert.ok(existsSync(join(unmarked, "junk.txt")), "the refused directory is not deleted");
+
+    const link = join(d, "p-link");
+    symlinkSync(fresh, link); // even pointing at a MARKED directory
+    const linkRun = inst(good, link);
+    assert.notEqual(linkRun.rc, 0, "a symlink entry refuses whatever it points at");
+    assert.match(linkRun.out, /is a symlink/);
+    assert.ok(lstatSync(link).isSymbolicLink(), "the refused symlink is not replaced");
+
+    const marked = join(d, "p-marked");
+    mkdirSync(marked);
+    writeFileSync(join(marked, ".leket-cloud-node"), "v24.21.0\n");
+    writeFileSync(join(marked, "stale.txt"), "old install");
+    assert.equal(inst(good, marked).rc, 0, "a marked directory is replaced");
+    assert.ok(!existsSync(join(marked, "stale.txt")), "the old install's files are gone");
+
+    // the refusal must survive a trailing slash on the spelling: `[ -L "link/"` resolves
+    // through and reports a directory, so the helper strips the slash before every check
+    // (root sets this knob by hand; the slash is a natural typo shape)
+    const link2 = join(d, "p-link2");
+    symlinkSync(marked, link2); // marked, so every later check would pass
+    const link2Run = inst(good, `${link2}/`);
+    assert.notEqual(link2Run.rc, 0, "a symlink spelled with a trailing slash refuses too");
+    assert.match(link2Run.out, /is a symlink/);
+
+    const garbage = join(d, "garbage.tar.gz");
+    writeFileSync(garbage, "not a tarball");
+    const unpacked = join(d, "p-unpack");
+    const unpackRun = inst(garbage, unpacked);
+    assert.notEqual(unpackRun.rc, 0, "an unpack failure fails the install");
+    assert.ok(!existsSync(unpacked), "the partial prefix this run created is removed for retryability");
+
+    const wrong = makeTgz("v22.23.5");
+    const mismatch = join(d, "p-mismatch");
+    const mismatchRun = inst(wrong, mismatch);
+    assert.notEqual(mismatchRun.rc, 0, "a binary reporting the wrong version fails");
+    assert.match(mismatchRun.out, /does not report/);
+    assert.ok(!existsSync(mismatch), "the mismatching partial prefix is removed too");
+
+    // right stdout, wrong exit status: the acceptance needs both, or a wrapper that
+    // prints the pin and fails would pass the version check here and in the body's
+    // reuse probe
+    const lying = makeTgz("v24.21.0; exit 3");
+    const lyingDir = join(d, "p-lying");
+    const lyingRun = inst(lying, lyingDir);
+    assert.notEqual(lyingRun.rc, 0, "a binary that prints the pin but exits nonzero fails");
+    assert.ok(!existsSync(lyingDir), "the lying binary's partial prefix is removed too");
+
+    // A failed removal must abort the install — induced directly by stubbing rm in the
+    // child, not by parent permissions: the suite runs as root on the VM, and
+    // CAP_DAC_OVERRIDE writes straight through a 0o555 parent, so a chmod fixture
+    // would be green here and red (install succeeds) on the cloud run.
+    const rmfail = join(d, "p-rmfail");
+    mkdirSync(rmfail);
+    writeFileSync(join(rmfail, ".leket-cloud-node"), "v24.21.0\n");
+    const rmfailRun = lib('rm() { return 1; }; leket_install_node_prefix "$1" "$2" "$3"; echo "rc=$?"', good, rmfail, "v24.21.0").trim();
+    assert.match(rmfailRun, /remove the old/, "a failed removal of the old prefix aborts the install");
+    assert.match(rmfailRun, /rc=1$/, "the failed removal is the install's own failure");
+    assert.equal(readFileSync(join(rmfail, ".leket-cloud-node"), "utf8"), "v24.21.0\n", "the old prefix survives a failed removal");
+  } finally {
+    rmSync(d, { recursive: true, force: true });
+  }
+});
+
+test("without realpath the guard degrades to the raw spelling (documented fallback)", () => {
+  // a PATH carrying uname but no realpath: canonicalization dies and the refusal runs
+  // on names alone — the reserved names and the exact base still refuse (raw case),
+  // while a spelling the raw case cannot see passes to the hostname refusal. Pinned so
+  // the degraded mode is not silently broken and a future fail-closed change is a
+  // deliberate edit to this test.
+  const norp = mkdtempSync(join(tmpdir(), "leket-cloud-norp-"));
+  try {
+    // dirname rides along: the script's step one exits when it cannot resolve its own
+    // directory, and the fallback contract under test starts after that cd
+    symlinkSync(UNAME, join(norp, "uname"));
+    symlinkSync(DIRNAME, join(norp, "dirname"));
+    const refused = run(tbase, { PATH: norp });
+    assert.equal(refused.status, 1, "the exact base still refuses on the raw spelling");
+    assert.match(refused.stderr, /tier-reserved path/);
+    const passed = run(`//var/lib/leket-cloud-smoke/.env.root`, { PATH: norp });
+    assert.equal(passed.status, 2, "a canonical-only spelling passes the degraded raw-only guard");
+    assert.doesNotMatch(passed.stderr, /tier-reserved/);
+  } finally {
+    rmSync(norp, { recursive: true, force: true });
+  }
+});
+
+test("the CLOUD_SETUP_STOP fence fires between the refusals and the body", () => {
+  // behavioral, on the real script: with the hostname refusal overridden (so the run
+  // would reach the body) and the knob set, setup stops at the knob — exit 3, nothing
+  // on stdout (the body's first line, the "== host" banner, is stdout; the capture in
+  // run() is what makes that assertion able to fail at all). The containment when the
+  // knob itself regresses is the fixture PATH and the scratch node prefix (see
+  // FIXTURE): the body then dies at its node provision — no curl or wget reachable —
+  // with exit 1 and no effect on the host, on any host; red-proven by renaming the
+  // knob's case variable away.
+  const r = run(join(FIXTURE, "env.sh"), { CLOUD_SETUP_LOCAL_HOST: "cloud-fence-no-match", CLOUD_SETUP_STOP: "1" });
+  assert.equal(r.status, 3, "CLOUD_SETUP_STOP stops the body at exit 3");
+  assert.match(r.stderr, /CLOUD_SETUP_STOP is set/);
+  assert.equal(r.stdout, "", "no body output: the fence sits before the first body line");
+  // textual backstop for the same fact: the knob sits after the hostname case and
+  // before the body's first line
+  const host = src.indexOf('case "$(uname -n)" in');
+  const stop = src.indexOf('case "${CLOUD_SETUP_STOP:-}" in');
+  const body = src.indexOf('echo "== host"');
+  assert.ok(host !== -1, "hostname case present");
+  assert.ok(stop > host, "the stop knob sits after the hostname case");
+  assert.ok(body > stop, "the stop knob sits before the first body line");
+});
+
+test("the body head, behaviorally: prefix refusals and the stale-env drop", () => {
+  // With the fence unset (CLOUD_SETUP_STOP "") and the hostname override keeping the
+  // Deck out, the body runs its head on the fixture PATH: uname and dirname answer;
+  // mktemp, curl, wget and node do not — so the reachable exits are exactly the ones
+  // under test: the two prefix refusals (which must sit before the reuse probe) and
+  // the provision failure, each proven by the stale env file it must drop.
+  const b = mkdtempSync(join(tmpdir(), "leket-cloud-body-"));
+  try {
+    const scratch = (name) => {
+      const p = join(b, name);
+      writeFileSync(p, "# stale\n");
+      return p;
+    };
+    const head = { CLOUD_SETUP_STOP: "", CLOUD_SETUP_LOCAL_HOST: "cloud-body-no-match" };
+    // the drop asserts embed the child's captured stderr: a `rm -f` that could not run
+    // (command not found) or failed hard prints INTO that capture while the refusal
+    // line still matches, so a red drop with no stderr shown would be undebuggable
+    assert.ok(existsSync(join(FIXTURE, "rm")), "the fixture carries rm before the body runs");
+    const colon = run(scratch("env-colon"), { ...head, CLOUD_NODE_PREFIX: "opt/bad:colon" });
+    assert.equal(colon.status, 1, `a colon-carrying prefix refuses (stderr: ${JSON.stringify(colon.stderr)})`);
+    assert.match(colon.stderr, /must not contain a colon/);
+    assert.ok(!existsSync(join(b, "env-colon")), `the stale env file is dropped on the prefix refusal (child stderr: ${JSON.stringify(colon.stderr)})`);
+
+    const relpref = run(scratch("env-rel"), { ...head, CLOUD_NODE_PREFIX: "relative/prefix" });
+    assert.equal(relpref.status, 1, `a relative prefix refuses (stderr: ${JSON.stringify(relpref.stderr)})`);
+    assert.match(relpref.stderr, /must be an absolute path/);
+    assert.ok(!existsSync(join(b, "env-rel")), `the stale env file is dropped on that refusal too (child stderr: ${JSON.stringify(relpref.stderr)})`);
+
+    const stale = scratch("env-stale");
+    const provision = run(stale, { ...head, CLOUD_NODE_PREFIX: join(b, "nodeprefix") });
+    assert.equal(provision.status, 1, `the failed provision exits 1 (stderr: ${JSON.stringify(provision.stderr)})`);
+    assert.match(provision.stdout, /VERSION PROBLEM/);
+    assert.ok(!existsSync(stale), `no stale env file survives a failed provision (behavioral, not the presence pin; child stderr: ${JSON.stringify(provision.stderr)})`);
+  } finally {
+    rmSync(b, { recursive: true, force: true });
+  }
 });
 
 test("launcher render: the exact command the smoke runs through", () => {
@@ -209,6 +542,25 @@ test("no .gitattributes anywhere tracked (the smoke snapshot's exact-tracked-fil
     "the ls-files glob form matches tracked files",
   );
   assert.ok(!tree.some((p) => p === ".gitattributes" || p.endsWith("/.gitattributes")), "no .gitattributes at any depth in HEAD's tree");
-  assert.throws(() => execFileSync("git", ["-C", repo, "cat-file", "-e", "HEAD:.gitattributes"]));
+  // git archive also honors a repo-local info/attributes — machine-local, untracked,
+  // invisible to both listings above. --git-common-dir, not .git: a worktree's common
+  // dir can live elsewhere. lstat, not stat, and ENOENT specifically: a lookup that
+  // failed for any other reason (a permission error) is not proof of absence, and a
+  // dangling symlink is still an entry the archive code would read.
+  const common = execFileSync("git", ["-C", repo, "rev-parse", "--git-common-dir"], { encoding: "utf8" }).trim();
+  const attrs = join(isAbsolute(common) ? common : join(repo, common), "info", "attributes");
+  assert.throws(
+    () => lstatSync(attrs),
+    { code: "ENOENT" },
+    "no repo-local info/attributes entry (git archive would honor it)",
+  );
+  // the tripwire's expected failure stays off the parent's stderr (handled failure,
+  // piped stderr like the guard test's run() above); the validator pins git's own
+  // fatal status for a missing path in a rev (observed 128, not any throw)
+  assert.throws(
+    () => execFileSync("git", ["-C", repo, "cat-file", "-e", "HEAD:.gitattributes"], { stdio: ["ignore", "ignore", "pipe"] }),
+    (err) => err.status === 128,
+    "cat-file -e must fail with git's fatal status (128) for the missing path",
+  );
   assert.equal(execFileSync("git", ["-C", repo, "ls-files", "*.gitattributes"], { encoding: "utf8" }), "");
 });
