@@ -1,0 +1,50 @@
+
+gzip: stdin: not in gzip format
+tar: Child returned status 1
+tar: Error is not recoverable: exiting now
+✔ cloud setup parses (8.893363ms)
+✔ node version parser (the floor check's input) (19.744935ms)
+✔ root env file: provisioned node renders the PATH export (3.244729ms)
+✔ root env file: no provision renders the comment-only file (4.386726ms)
+✔ node PATH line quotes the prefix as shell data (10.841612ms)
+✔ user env file: browser dir, pinned chrome, PATH filter, optional node line (6.47861ms)
+✔ the user env path the launcher test names is the one setup.sh assigns (0.254705ms)
+✔ setup.sh's stale-state guards are present (presence pins; the VM run is the behavior check) (0.292673ms)
+✔ leket_drop_tier_state removes signals, staging temps and legacy paths, nothing else (25.343042ms)
+✔ the env-file guard refuses tier-reserved paths before the hostname check (143.249356ms)
+✔ the user-env node check's acceptance (leket_node_major_matches) (29.682924ms)
+✔ leket_install_node_prefix: replace-or-refuse rules and rollback, on a fixture tarball (95.983335ms)
+✔ without realpath the guard degrades to the raw spelling (documented fallback) (15.707464ms)
+✔ the CLOUD_SETUP_STOP fence fires between the refusals and the body (12.15844ms)
+✖ the body head, behaviorally: prefix refusals and the stale-env drop (21.191096ms)
+✔ launcher render: the exact command the smoke runs through (5.31659ms)
+✔ no .gitattributes anywhere tracked (the smoke snapshot's exact-tracked-files claim rides on it) (21.926706ms)
+ℹ tests 17
+ℹ suites 0
+ℹ pass 16
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 492.296589
+
+✖ failing tests:
+
+test at test/cloud-setup.test.js:474:1
+✖ the body head, behaviorally: prefix refusals and the stale-env drop (21.191096ms)
+  AssertionError [ERR_ASSERTION]: the stale env file is dropped on the prefix refusal
+      at TestContext.<anonymous> (file:///home/user/leket/test/cloud-setup.test.js:491:12)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+rc=1
