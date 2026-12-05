@@ -210,11 +210,14 @@ export function renderIndex(session, { user = "User", assistant = "Claude" } = {
 }
 
 // Redacts names (--redact) from a text: each word (WORD) is hashed (NFC, lowercased) and a
-// listed one becomes "[old name]", as is a listed two-word name whose words are separated by
-// whitespace, one hyphen or one underscore; underscore-joined runs (FULL_WORD) are also
-// checked so existing entries hashed with underscores still match. hashes: a Map or Set of
-// the SHA-256 hex digests of the lowercased names and phrases (one ASCII space between two
-// words); digest(string) → their hex. A pair takes precedence over its first word alone.
+// listed one becomes "[old name]", as is a listed two-word name whose words are
+// separated by whitespace, one hyphen (ASCII, U+2010 or U+2011) or one underscore;
+// underscore-joined runs (FULL_WORD) are also checked so existing entries hashed with
+// underscores still match.
+//
+// hashes: a Map or Set of the SHA-256 hex digests of the lowercased names and phrases
+// (one ASCII space between two words); digest(string) → their hex. A pair takes
+// precedence over its first word alone.
 // Ported from a private converter's redact(), with deliberate differences, each closing a
 // leak: overlapping matches merge into one "[old name]" (in "A B C" with "A B" and "B C"
 // both listed, all three words go; the original left "C" showing), a decomposed accent stays
