@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { FOLDER, ROOT, closure, manifestFiles, references, releaseFiles, version, writeZip } from "../tools/release.js";
@@ -13,7 +13,12 @@ import { FOLDER, ROOT, closure, manifestFiles, references, releaseFiles, version
 // the regression would otherwise hide)
 process.env.TZ = "JST-9";
 
-const scratch = () => mkdtempSync(join(process.env.CLAUDE_JOB_DIR ? join(process.env.CLAUDE_JOB_DIR, "tmp") : tmpdir(), "release-"));
+// each scratch dies with its test (t.after), so reruns don't accumulate scratch dirs
+const scratch = (t) => {
+  const dir = mkdtempSync(join(process.env.CLAUDE_JOB_DIR ? join(process.env.CLAUDE_JOB_DIR, "tmp") : tmpdir(), "release-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+};
 const walk = (dir) => readdirSync(dir, { withFileTypes: true, recursive: true })
   .filter((e) => e.isFile()).map((e) => relative(ROOT, join(e.parentPath, e.name)).split("\\").join("/"));
 
@@ -60,8 +65,8 @@ fetch("https://example.com/src/x.js");`;
       "src/modules/x/y.js", "src/modules/x/page.html"]);
 });
 
-test("a relative OUT_DIR works, and two builds of one tree are byte for byte the same", () => {
-  const dir = scratch();
+test("a relative OUT_DIR works, and two builds of one tree are byte for byte the same", (t) => {
+  const dir = scratch(t);
   const run = () => execFileSync(process.execPath, [join(ROOT, "tools", "release.js"), "out"], { cwd: dir, encoding: "utf8" }).trim();
   const first = run();
   assert.equal(first, join(dir, "out", `leket-${version()}.zip`));
@@ -85,8 +90,8 @@ test("references: .mjs modules, data-src and stylesheets", () => {
     ["src/base.css", "src/img/bg.png"]);
 });
 
-test("closure: a missing file, a climb out, a symlink or an unknown manifest key throws, naming who asked", () => {
-  const dir = scratch();
+test("closure: a missing file, a climb out, a symlink or an unknown manifest key throws, naming who asked", (t) => {
+  const dir = scratch(t);
   mkdirSync(join(dir, "src"));
   writeFileSync(join(dir, "src", "a.js"), `import "./gone.js";`);
   assert.throws(() => closure(dir, ["src/a.js"]), /src\/a\.js loads src\/gone\.js, which isn't there/);
@@ -108,8 +113,8 @@ test("closure: a missing file, a climb out, a symlink or an unknown manifest key
   assert.throws(() => releaseFiles(dir), /loads LICENSE, which isn't there/);
 });
 
-test("the zip holds leket/<each release file>, deflated, named for the manifest's version", () => {
-  const dir = scratch();
+test("the zip holds leket/<each release file>, deflated, named for the manifest's version", (t) => {
+  const dir = scratch(t);
   const zip = writeZip(dir);
   assert.equal(zip, join(dir, `leket-${version()}.zip`));
   const listing = JSON.parse(execFileSync("python3", ["-I", "-c",

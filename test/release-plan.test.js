@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,8 +24,10 @@ test("check: the bump itself, or the bump with the rest of its own PR above it, 
 // the CLI on a real rebased history: a bump commit, then a review-round commit that
 // leaves manifest.json alone, then (in the refusing case) one from another PR. gh is a
 // stand-in on PATH that answers each commit's PR from a table
-function repo(prs) {
+function repo(t, prs) {
   const dir = scratch();
+  // each test's repo dies with the test, so reruns don't accumulate scratch dirs
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const run = (...a) => execFileSync("git", a, { cwd: dir, encoding: "utf8" }).trim();
   run("init", "-q", "-b", "main");
   run("config", "user.email", "t@example.invalid");
@@ -48,23 +50,23 @@ function repo(prs) {
   return { dir, head, bump: shas[0], env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GITHUB_SHA: head, REPO: "o/r" } };
 }
 
-test("CLI: a two-commit PR rebased onto main releases from its head, naming the bump", () => {
-  const r = repo([[5], [5]]);
+test("CLI: a two-commit PR rebased onto main releases from its head, naming the bump", (t) => {
+  const r = repo(t, [[5], [5]]);
   const out = spawnSync(process.execPath, [PLAN], { cwd: r.dir, env: r.env, encoding: "utf8" });
   assert.equal(out.status, 0, out.stderr);
   assert.equal(out.stdout.trim(), `bump=${r.bump}`);
 });
 
-test("CLI: a commit from another PR above the bump refuses, with no rerun hint", () => {
-  const r = repo([[5], [5], [6]]);
+test("CLI: a commit from another PR above the bump refuses, with no rerun hint", (t) => {
+  const r = repo(t, [[5], [5], [6]]);
   const out = spawnSync(process.execPath, [PLAN], { cwd: r.dir, env: r.env, encoding: "utf8" });
   assert.equal(out.status, 1);
   assert.match(out.stderr, /::error::Not releasing .* came in with PR #6/);
   assert.doesNotMatch(out.stderr, /rerun/);
 });
 
-test("CLI: a no-PR commit above the bump refuses and suggests a rerun", () => {
-  const r = repo([[5], [5], []]);
+test("CLI: a no-PR commit above the bump refuses and suggests a rerun", (t) => {
+  const r = repo(t, [[5], [5], []]);
   const out = spawnSync(process.execPath, [PLAN], { cwd: r.dir, env: r.env, encoding: "utf8" });
   assert.equal(out.status, 1);
   assert.match(out.stderr, /::error::Not releasing .* came in with no pull request/);
@@ -73,10 +75,12 @@ test("CLI: a no-PR commit above the bump refuses and suggests a rerun", () => {
 
 // the lag case: GitHub answers an empty PR list first (the rebase's link not in yet),
 // the retry asks again and the PR is there
-test("CLI: an empty PR answer retries once, then the PR arrives", () => {
-  const r = repo([[5], [5]]);
+test("CLI: an empty PR answer retries once, then the PR arrives", (t) => {
+  const r = repo(t, [[5], [5]]);
   const bin = join(r.dir, ".bin");
-  writeFileSync(join(bin, "gh"), `#!/bin/sh\nc=$(cat "$0.calls" 2>/dev/null || echo 0)\necho $((c+1)) > "$0.calls"\nif [ "$c" = 0 ]; then echo '[]'; else echo '[5]'; fi\n`);
+  // the stub logs each query's lookup ($2), so the test can pin that the retry
+  // re-queried the same commit rather than any other
+  writeFileSync(join(bin, "gh"), `#!/bin/sh\nprintf '%s\\n' "$2" >> "$0.args"\nc=$(cat "$0.calls" 2>/dev/null || echo 0)\necho $((c+1)) > "$0.calls"\nif [ "$c" = 0 ]; then echo '[]'; else echo '[5]'; fi\n`);
   chmodSync(join(bin, "gh"), 0o755);
   const out = spawnSync(process.execPath, [PLAN], { cwd: r.dir, env: r.env, encoding: "utf8", timeout: 30000 });
   assert.equal(out.status, 0, out.stderr);
@@ -85,4 +89,15 @@ test("CLI: an empty PR answer retries once, then the PR arrives", () => {
   // argument. an absent log means no sleep call was recorded — assert against "" so a
   // regression that drops the delay fails as this diff, not a missing-file throw
   assert.equal(existsSync(join(bin, "sleep.args")) ? readFileSync(join(bin, "sleep.args"), "utf8") : "", "1\n3\n", "one sleep call with argument 3");
+  // and the stub's query log pins the retry's lookup: the first two gh calls are both
+  // the bump's commits/<sha>/pulls (empty answer, then the retry on the SAME lookup),
+  // then the review commit above the bump is asked separately. the expected string
+  // carries the final newline, so a fourth call — even one logging an empty lookup —
+  // fails the compare; an absent log asserts against "" so a dropped query fails as
+  // this diff, not a missing-file throw
+  const log = join(bin, "gh.args");
+  const bumpLookup = `repos/o/r/commits/${r.bump}/pulls`;
+  assert.equal(existsSync(log) ? readFileSync(log, "utf8") : "",
+    `${bumpLookup}\n${bumpLookup}\nrepos/o/r/commits/${r.head}/pulls\n`,
+    "two bump lookups (empty answer, then the retry), then the review commit's");
 });
