@@ -603,7 +603,8 @@ test("a stored corner arriving after a same-corner put-down still applies (a put
   heading.fire("pointermove", { clientX: 880, clientY: 100 });
   heading.fire("pointerup", { clientX: 880, clientY: 100 });
   assert.equal(corner(panel), "64px 12px auto auto", "the put-down did not restore the start corner");
-  const slid = slides.length; // only the late settle's calls count against the check below
+  assert.equal(slides.length, 1, "the put-down did not start exactly one snap-back slide");
+  const slid = slides.length; // the late settle must not add another slide
   release();
   await new Promise((r) => setImmediate(r));
   assert.equal(corner(panel), "auto auto 12px 12px", "the stored corner lost to the put-down");
