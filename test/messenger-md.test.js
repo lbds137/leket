@@ -113,6 +113,14 @@ test("a sender name renders literally on one line, inside the bold", () => {
     checkSender(s);
   }
   assert.ok(one({ sender: "   ", sender_id: "7", text: "x" }).includes("**7** 10:00"));
+  // TASK-78: a senderless admin notice (sender null + sender_id null or "0") labels itself Messenger
+  assert.ok(one({ time: null, sender: null, sender_id: "0", outgoing: false, admin: true, text: "Encrypted." }).includes("## (no date)\n\n**Messenger**\n\nEncrypted."));
+  assert.ok(one({ time: null, sender: null, sender_id: "0", outgoing: true, admin: true, text: "Encrypted." }).includes("## (no date)\n\n**Messenger**\n\nEncrypted."));
+  assert.ok(one({ time: null, sender: null, sender_id: null, outgoing: false, admin: true, text: "Encrypted." }).includes("## (no date)\n\n**Messenger**\n\nEncrypted."));
+  // a participant-attributed admin row keeps its sender name or real sender_id (and (you)), and a non-admin "0" row stays **0**
+  assert.ok(one({ sender: "Alice", sender_id: "7", outgoing: true, admin: true, text: "Alice set a nickname." }).includes("**Alice (you)** 10:00\n\nAlice set a nickname."));
+  assert.ok(one({ sender: null, sender_id: "7", outgoing: true, admin: true, text: "Set a nickname." }).includes("**7 (you)** 10:00\n\nSet a nickname."));
+  assert.ok(one({ sender: null, sender_id: "0", outgoing: false, admin: false, text: "Plain." }).includes("**0** 10:00\n\nPlain."));
 });
 
 test("message text, quotes and names render literally (seeded fuzz)", () => {
@@ -144,16 +152,17 @@ test("notes: unsent hides media, fallback without an entry, partial capture, lin
     media: [{ file: "u.jpg", kind: "photo" }] }, { media_not_captured: [{ message_id: "m1", kind: "video" }] }), "[unsent]");
   assert.equal(notes({ kinds: ["media"] }), "[photo, not captured]");
   // TASK-78: a message with nothing left to show still says it was there
-  assert.equal(notes({ kinds: ["other:4096"] }), "[an item Leket can't show yet (kind 4096)]");
-  assert.equal(notes({ kinds: ["other:8", "other:4096"] }), "[an item Leket can't show yet (kind 8, 4096)]");
+  assert.equal(notes({ kinds: ["sticker"] }), "[sticker]");
+  assert.equal(notes({ kinds: ["other:4"] }), "[an item Leket can't show yet (kind 4)]");
+  assert.equal(notes({ kinds: ["other:8", "other:4"] }), "[an item Leket can't show yet (kind 8, 4)]");
   assert.equal(notes({ kinds: [] }), "[an item Leket can't show yet]");
   assert.equal(notes({ kinds: ["other:8", "link"] }), "[link, not captured]");
-  assert.equal(notes({ kinds: ["other:4096"], text: "words" }), "words");
-  assert.equal(notes({ kinds: ["other:4096"], unsent: true }), "[unsent]");
+  assert.equal(notes({ kinds: ["other:4"], text: "words" }), "words");
+  assert.equal(notes({ kinds: ["other:4"], unsent: true }), "[unsent]");
   assert.equal(notes({ kinds: ["link"], link: "javascript:alert(1)" }), "[link, not shown]");
   assert.equal(notes({ kinds: ["text"] }), "[an item Leket can't show yet]");
   // a quote or an unread marker is something to show: no placeholder
-  assert.equal(notes({ kinds: ["other:4096"], reply_to: { text: "quoted" } }), "> quoted");
+  assert.equal(notes({ kinds: ["other:4"], reply_to: { text: "quoted" } }), "> quoted");
   assert.equal(notes({ kinds: ["text"] }, { text_not_read: [{ message_id: "m1", part: "text" }] }), "[text, could not be read]");
   assert.equal(notes({ kinds: ["media", "video"] }), "[video, not captured]");
   assert.equal(notes({ kinds: ["media"], media: [{ file: "p.jpg", kind: "photo" }] },

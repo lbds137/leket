@@ -770,6 +770,7 @@ test("36c. an admin notice with a sender id of its own does not make a 1:1 a gro
     const notice = page.export.messages.find((m) => m.id === "msg-019");
     // the row still carries the sender id that used to count as a third person
     assert.equal(notice.sender_id, "1", scenario);
+    assert.equal(notice.admin, scenario !== "e2ee-cipher-admin-hostless", scenario);
     assert.equal(notice.time === null, scenario !== "e2ee-cipher-admin-timed", scenario);
     // TASK-78: a row with no time keeps the names of its store fields (once each), never a value
     if (notice.time === null) {
@@ -1228,6 +1229,13 @@ test("44. an idle return re-checks the move: focus (and popstate) notices a conv
     `the counts line redraws once on the noticed move: ${page.countsDeltaFocus}`);
   assert.ok(page.announcedAfterFocus.includes(MOVED_TEXT),
     `the move is announced: ${JSON.stringify(page.announcedAfterFocus)}`);
+  assert.equal(page.statusAfterSecondFocus, MOVED_TEXT,
+    `visible status stays MOVED_TEXT on repeated idle focus: ${page.statusAfterSecondFocus}`);
+  assert.deepEqual(page.announcedAfterSecondFocus, page.announcedAfterFocus,
+    `a second idle focus while already moved must not re-announce: ${JSON.stringify(page.announcedAfterSecondFocus)}`);
+  assert.equal(page.announcedAfterReturnAndMove.length, page.announcedAfterFocus.length + 1,
+    `returning then moving away again re-announces once: ${JSON.stringify(page.announcedAfterReturnAndMove)}`);
+  assert.equal(page.announcedAfterReturnAndMove.at(-1), MOVED_TEXT);
   // back on the launch path, popstate re-checks too: the counts line redraws (the status
   // line keeps the moved text until Start or Save runs again)
   assert.equal(page.countsDeltaPopstate, 1,
@@ -1290,4 +1298,44 @@ test("48. an external abort (a thread move) must not blacklist its CDN source: a
     `the externally aborted source is captured by the later save, not rejected "timed out": ${JSON.stringify(page.export.media_not_captured)}`);
   assert.equal(page.export.media_not_captured.filter((x) => x.message_id === "msg-049").length, 0,
     `no timed-out entry for the externally aborted source: ${JSON.stringify(page.export.media_not_captured)}`);
+});
+
+test("49. moving away and back mid-readPhoto bails on externalAbort without falling back to preview or pinning timed out", async () => {
+  const page = await runPage("move-back-mid-read");
+  assert.equal(page.cdnAborts, 1, "the move's external abort fired once");
+  assert.equal(page.previewFetchedBeforeRestart, false,
+    `moving back before readPhoto's catch must not fall back to preview: ${JSON.stringify(page.fetchCalls)}`);
+  const m = page.export.messages.find((x) => x.id === "msg-045");
+  assert.equal(m.media.length, 1);
+  assert.equal(m.media[0].full_size, true, `subsequent sweep captures full size, not preview: ${JSON.stringify(m.media[0])}`);
+  assert.deepEqual([m.media[0].width, m.media[0].height], [2048, 1536]);
+  assert.deepEqual(page.export.media_not_captured.filter((x) => x.message_id === "msg-045"), []);
+});
+
+test("50. TASK-78: raw_fields unions in both partial->whole and whole->partial orders, and a store-marked timeless admin notice completes once without raw_fields or group warning", async () => {
+  const page = await runPage("raw-fields-orders");
+  const msgOf = (id) => page.export.messages.find((x) => x.id === id);
+
+  // partial -> whole: row 20 (msg-021) lacked time on mount 1 and got it on mount 2; keeps partialKey in read history
+  const pw = msgOf("msg-021");
+  assert.ok(pw.time !== null, "row gained its time on the second mount");
+  assert.ok(Array.isArray(pw.raw_fields) && pw.raw_fields.includes("partialKey"),
+    `partial->whole keeps partial-read field names: ${JSON.stringify(pw.raw_fields)}`);
+  assert.ok(!JSON.stringify(pw).includes("SECRET-A"));
+
+  // whole -> partial: row 21 (msg-022) was timed+text on mount 1 and gained unknown bit 4 + lateKey on mount 2
+  const wp = msgOf("msg-022");
+  assert.ok(Array.isArray(wp.raw_fields) && wp.raw_fields.includes("lateKey"),
+    `whole->partial gains later partial-read field names: ${JSON.stringify(wp.raw_fields)}`);
+  assert.ok(!JSON.stringify(wp).includes("SECRET-B"));
+
+  // store-marked timeless admin notice (senderId 0, timestampMs [0, 0], plain text)
+  const admin = msgOf("msg-019");
+  assert.equal(admin.admin, true);
+  assert.equal(admin.sender_id, "0");
+  assert.equal(admin.sender, null);
+  assert.equal(admin.time, null);
+  assert.equal(admin.raw_fields, undefined, "store-marked timeless admin notice needs no raw_fields");
+  assert.equal(page.fiberReads["msg-019"], 1, "completes in one read without waiting for time or sender");
+  assert.equal(page.export.group_warning, false, "senderless admin notice does not trigger group warning");
 });

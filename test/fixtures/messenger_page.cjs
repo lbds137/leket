@@ -14,7 +14,7 @@ const lateDecodeRejects = scenarioArg === "cdn-full-reject";
 const restartAfterSweep = scenarioArg === "cdn-full-restart";
 const hintStatesCheck = scenarioArg === "cdn-full-hint-states";
 const scenario = lateDecodeRejects || restartAfterSweep || hintStatesCheck ? "cdn-full" : scenarioArg;
-const isReadPhotoInterrupt = /^(close|move)-readphoto-(full|full-fail|decode)$/.test(scenario);
+const isReadPhotoInterrupt = /^(close|move)-readphoto-(full|full-fail|decode)$/.test(scenario) || scenario === "move-back-mid-read";
 const customTitle = process.argv[3];
 const lateTitle = process.argv[4];
 
@@ -503,6 +503,7 @@ function buildRowDom(spec) {
     || (scenario === "remint" && spec.index === 32)
     || (scenario === "remount-no-double" && (spec.index === 28 || spec.index === 34))
     || (scenario === "cdn-remount-outcome" && (spec.index === 44 || spec.index === 45))
+    || (scenario === "raw-fields-orders" && (spec.index === 20 || spec.index === 21))
   ) && spec.mountCount === 1;
   // Row 15 never carries contact.name on its own fiber chain, testing resolution from `senders` map at Save time.
   const neverHasOwnContact = spec.index === 15;
@@ -517,6 +518,22 @@ function buildRowDom(spec) {
     replyMessageText: isLateFieldRow ? (spec.mountCount >= 2 ? "reply filled on second mount" : undefined) : spec.replyText,
     displayedContentTypes: [0, spec.bits],
   };
+  // raw-fields-orders: row 20 reads partial (no time) -> whole; row 21 reads whole -> partial (unknown bit 4);
+  // row 18 is a store-marked timeless admin notice (senderId 0, timestampMs [0, 0], plain text)
+  if (scenario === "raw-fields-orders") {
+    if (spec.index === 20 && spec.mountCount === 1) {
+      message.timestampMs = undefined;
+      message.partialKey = "SECRET-A";
+    } else if (spec.index === 21 && spec.mountCount >= 2) {
+      message.displayedContentTypes = [0, 4];
+      message.lateKey = "SECRET-B";
+    } else if (spec.index === 18) {
+      message.senderId = [0, 0];
+      message.timestampMs = [0, 0];
+      message.isAdminMessage = true;
+      message.adminMsgCtaId = "cta-1";
+    }
+  }
 
   // e2ee-cipher: every text is stored encrypted and only the text component holds it.
   // Row 22's text component loads only from its second mount; row 7 has none at all (an
@@ -556,8 +573,8 @@ function buildRowDom(spec) {
     }
   }
 
-  const outgoing = omitMetaOnFirstMount ? null : spec.outgoing;
-  const contactName = (omitMetaOnFirstMount || neverHasOwnContact) ? null : spec.senderName;
+  const outgoing = omitMetaOnFirstMount ? null : (scenario === "raw-fields-orders" && spec.index === 18 ? false : spec.outgoing);
+  const contactName = (omitMetaOnFirstMount || neverHasOwnContact || (scenario === "raw-fields-orders" && spec.index === 18)) ? null : spec.senderName;
 
   const row = makeEl("div", {
     dataset: { messageId: spec.id, scope: "messages_table" },
@@ -1307,6 +1324,17 @@ const fakeFetch = async (url, opts) => {
       } else if (scenario === "move-readphoto-full") {
         interruptDone = true;
         doMove();
+      } else if (scenario === "move-back-mid-read") {
+        // Move away and come back before readPhoto's catch runs: abortCdnReads fires
+        // externally while away, then movedAway() is false again by the time the catch runs.
+        interruptDone = true;
+        const signal = opts && opts.signal;
+        if (signal) signal.addEventListener("abort", () => { cdnAborts++; });
+        fireVisibility(true);
+        doMove();
+        fireVisibility(false);
+        comeBack();
+        return new Promise(() => {});
       }
     }
     // a stall answers nothing until its signal aborts (as a real fetch does)
@@ -1976,17 +2004,33 @@ const settleTicks = async () => { for (let i = 0; i < 80; i++) await new Promise
     const statusAfterFocus = getStatusText();
     const countsAfterFocus = countsLineSets;
     const announcedAfterFocus = [...statusAnnouncements];
+    // Repeated idle focus while already moved must stay quiet (even if the live region was cleared)
+    const liveEl = document.getElementById("leket-messenger-status-live");
+    if (liveEl) liveEl.textContent = "";
+    fireWinEvent("focus");
+    await settleTicks();
+    const statusAfterSecondFocus = getStatusText();
+    const announcedAfterSecondFocus = [...statusAnnouncements];
     comeBack();
     fireWinEvent("popstate");
     await settleTicks();
     const statusAfterPopstate = getStatusText();
+    const countsDeltaPopstate = countsLineSets - countsAfterFocus;
+    // Returning then moving away a second time re-announces once
+    doMove();
+    fireWinEvent("focus");
+    await settleTicks();
+    const announcedAfterReturnAndMove = [...statusAnnouncements];
     process.stdout.write(JSON.stringify({
       statusIdle,
       statusAfterFocus,
+      statusAfterSecondFocus,
       countsDeltaFocus: countsAfterFocus - countsBeforeFocus,
       announcedAfterFocus,
+      announcedAfterSecondFocus,
+      announcedAfterReturnAndMove,
       statusAfterPopstate,
-      countsDeltaPopstate: countsLineSets - countsAfterFocus,
+      countsDeltaPopstate,
       ...liveReport(),
     }));
     return;
@@ -2044,6 +2088,24 @@ const settleTicks = async () => { for (let i = 0; i < 80; i++) await new Promise
       cdnAborts,
       hardStallAborted,
       elapsedMs: vnow - startVnow,
+      fetchCalls,
+      export: posted ? JSON.parse(posted.data.json) : null,
+    }));
+    return;
+  } else if (scenario === "move-back-mid-read") {
+    await waitUntil(() => interruptDone);
+    for (let i = 0; i < 40; i++) await new Promise((r) => setImmediate(r));
+    const fetchCallsAfterMoveBack = [...fetchCalls];
+    const previewFetchedBeforeRestart = fetchCallsAfterMoveBack.some((u) => u.includes("interrupt.jpg?stp="));
+    // Re-running Start after returning must capture the photo at full size (not pinned at preview)
+    startBtn.click();
+    await waitUntil(() => isSweepTerminal(getStatusText()));
+    await settleTicks();
+    await saveBtn.click();
+    await settleTicks();
+    process.stdout.write(JSON.stringify({
+      cdnAborts,
+      previewFetchedBeforeRestart,
       fetchCalls,
       export: posted ? JSON.parse(posted.data.json) : null,
     }));
