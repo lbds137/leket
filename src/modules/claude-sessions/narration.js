@@ -139,10 +139,10 @@ export function lateNote({ marker, ok, name, size, stopped, doneLine, savedMB, r
 }
 
 // The rename and delete runs' Done lines (an unstopped run; a stopped one prints its own
-// error). A result that may still have taken (no answer, accepted but unverified, or
-// 5xx/408 whose read-back failed) is counted apart from confirmed failures: calling it
-// "failed" would tell her it didn't happen. A zero count gets no clause, and each line
-// carries one parenthetical at most.
+// error). A result that may still have taken (no answer, accepted but unverified,
+// 5xx/408 whose read-back failed, or 408/504 whose read-back didn't show the change)
+// is counted apart from confirmed failures: calling it "failed" would tell her it didn't
+// happen. A zero count gets no clause, and renameDoneLine carries one parenthetical at most.
 export function renameDoneLine({ ok, failed, uncertain = 0 }, total) {
   if (!failed.length) return { text: `Done: ${ok}/${total} renamed, every one read back.`, cls: "ok" };
   const refused = failed.length - uncertain;
@@ -150,7 +150,7 @@ export function renameDoneLine({ ok, failed, uncertain = 0 }, total) {
   if (refused) clauses.push(`${refused} failed`);
   if (uncertain) clauses.push(`${uncertain} may have taken`);
   const note = uncertain
-    ? `no answer, or unverified — check those sessions; ${refused ? "both kinds " : ""}listed below`
+    ? `no answer, timed out, or unverified — check those sessions; ${refused ? "both kinds " : ""}listed below`
     : "listed below";
   return { text: `Done: ${ok}/${total} renamed and read back; ${clauses.join(", ")} (${note}).`, cls: "warn" };
 }
@@ -165,7 +165,7 @@ export function deleteDoneLine({ deleted, failed, uncertain = 0, verifiedAfterEr
   return {
     text: `Done: ${deleted} deleted (the first read back as gone; ${restNote})`
       + (refused ? `, ${refused} failed` : "")
-      + (uncertain ? `, ${uncertain} may have been deleted (no answer, or unverified error — check the session list)` : "")
+      + (uncertain ? `, ${uncertain} may have been deleted (no answer, timed out, or unverified error — check the session list)` : "")
       + ".",
     cls: failed.length ? "warn" : "ok",
   };
@@ -183,7 +183,7 @@ export function archiveDoneLine({ archived, failed, uncertain = 0 }) {
   return {
     text: `Done: ${archived} archived (the first proven in a fresh listing${restNote})`
       + (refused ? `, ${refused} failed` : "")
-      + (uncertain ? `, ${uncertain} may have been archived (no answer, or unverified error — check the session list)` : "")
+      + (uncertain ? `, ${uncertain} may have been archived (no answer, timed out, or unverified error — check the session list)` : "")
       + ".",
     cls: failed.length ? "warn" : "ok",
   };

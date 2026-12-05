@@ -10,9 +10,10 @@ import { readFileSync } from "node:fs";
 // a red line under every test, like reddit.test.js: an un-injected fetch is a bug
 globalThis.fetch = async () => { throw new Error("no network in tests: inject a fetch stand-in"); };
 
-const { parseRenames, sid, orderRenames, renameAll, currentTitles } = await import("../src/modules/claude-sessions/rename.js");
+const { parseRenames, sid, orderRenames, renameAll, currentTitles, isTimeoutHttpError } = await import("../src/modules/claude-sessions/rename.js");
 const { listSessions } = await import("../src/modules/claude-sessions/listing.js");
 const { checkPrefix, findHits, deleteGuard, confirmHits, deleteAll, matchNote } = await import("../src/modules/claude-sessions/delete.js");
+const { renameDoneLine, deleteDoneLine } = await import("../src/modules/claude-sessions/narration.js");
 
 // a stand-in fetch that routes on method + pathname, and remembers every call. A route
 // answers with { status?, json?, text? }; no status means 200 OK.
@@ -296,18 +297,25 @@ test("a failed first rename (4xx error, 5xx verified not taken, 5xx unverified, 
   assert.deepEqual(r500Not.failed, ['cse_a: rename 500: server exploded (read back "old a")']);
   assert.deepEqual(puts, []);
 
-  // 504 where read-back shows old title -> the stop line names the late-commit caveat (a 408/504 read-back isn't proof)
-  const { fetch: fetch504NotTaken } = apiFetch([
-    ["PUT", "/v1/code/sessions/session_a", () => ({ status: 504, text: "gateway timeout" })],
-    ["GET", "/v1/code/sessions/session_a", () => ({ json: { response_shape: { title: "old a" } } })],
-    ["PUT", "/v1/code/sessions/session_b", (u) => { puts.push(u.pathname); return {}; }],
-  ]);
-  const r504Not = await renameAll([["cse_a", "New a"], ["session_b", "New b"]], { fetch: fetch504NotTaken });
-  assert.equal(r504Not.stopped, true);
-  assert.equal(r504Not.ok, 0);
-  assert.equal(r504Not.uncertain, 0);
-  assert.equal(r504Not.error, 'Stopped: the first rename answered 504 (gateway timeout) and read back "old a" — it didn\'t take, but a late commit is still possible. Nothing else was changed.');
-  assert.deepEqual(puts, []);
+  // 504 and 408 where read-back shows old title -> uncertain (a 408/504 read-back isn't proof)
+  for (const [status, text] of [[504, "gateway timeout"], [408, "request timeout"]]) {
+    const { calls, fetch: fetchTimeoutNotTaken } = apiFetch([
+      ["PUT", "/v1/code/sessions/session_a", () => ({ status, text })],
+      ["GET", "/v1/code/sessions/session_a", () => ({ json: { response_shape: { title: "old a" } } })],
+      ["PUT", "/v1/code/sessions/session_b", (u) => { puts.push(u.pathname); return {}; }],
+    ]);
+    const rTimeout = await renameAll([["cse_a", "New a"], ["session_b", "New b"]], { fetch: fetchTimeoutNotTaken });
+    assert.deepEqual(calls.map((c) => c.method), ["PUT", "GET"]);
+    assert.equal(rTimeout.stopped, true);
+    assert.equal(rTimeout.ok, 0);
+    assert.equal(rTimeout.uncertain, 1);
+    assert.equal(rTimeout.error, `Stopped: the first rename answered ${status} (${text}) and read back "old a" — a late commit is still possible; check that session. Nothing else was sent.`);
+    assert.deepEqual(rTimeout.failed, [`cse_a: rename ${status}: ${text} (read back "old a") — a late commit is still possible; check that session`]);
+    assert.deepEqual(puts, []);
+  }
+  assert.equal(isTimeoutHttpError(408), true);
+  assert.equal(isTimeoutHttpError(504), true);
+  for (const s of [200, 403, 500, 502, 503]) assert.equal(isTimeoutHttpError(s), false);
 
   // 500 where read-back ALSO fails -> state is unknown (uncertain), never claims "didn't take"
   const { fetch: fetch500Unverified } = apiFetch([
@@ -355,26 +363,43 @@ test("TASK-77: stub applies rename then answers 500 — read-back proves it took
   assert.deepEqual(puts, ["a"], "session_b was never touched");
   assert.equal(first.error, 'Stopped: the first rename answered 500 (post-commit crash), but the read-back shows it took (title is now "New a"). Nothing else was changed.');
 
-  // later rename: stub applies rename then answers 500 / 502 / 504 / 408 -> read-back confirms it took
-  const laterTitles = new Map([["session_a", "old a"], ["session_b", "old b"], ["session_c", "old c"], ["session_d", "old d"]]);
+  // later rename: stub applies rename then answers 500 -> read-back confirms it took;
+  // 502 unchanged -> confirmedNotTaken; 408 read-back fail + 504/408 unchanged -> uncertain
+  const laterTitles = new Map([
+    ["session_a", "old a"], ["session_b", "old b"], ["session_c", "old c"],
+    ["session_d", "old d"], ["session_e", "old e"], ["session_f", "old f"],
+  ]);
   const { fetch: laterFetch } = apiFetch([
     ["PUT", "/v1/code/sessions/session_a", (u, opts) => { laterTitles.set("session_a", JSON.parse(opts.body).title); return {}; }],
     ["PUT", "/v1/code/sessions/session_b", (u, opts) => { laterTitles.set("session_b", JSON.parse(opts.body).title); return { status: 500, text: "boom" }; }],
     ["PUT", "/v1/code/sessions/session_c", () => ({ status: 502, text: "bad gateway" })],
     ["PUT", "/v1/code/sessions/session_d", () => ({ status: 408, text: "timeout" })],
+    ["PUT", "/v1/code/sessions/session_e", () => ({ status: 504, text: "gateway timeout" })],
+    ["PUT", "/v1/code/sessions/session_f", () => ({ status: 408, text: "request timeout" })],
     ["GET", "/v1/code/sessions/session_a", () => ({ json: { response_shape: { title: laterTitles.get("session_a") } } })],
     ["GET", "/v1/code/sessions/session_b", () => ({ json: { response_shape: { title: laterTitles.get("session_b") } } })],
     ["GET", "/v1/code/sessions/session_c", () => ({ json: { response_shape: { title: laterTitles.get("session_c") } } })],
     ["GET", "/v1/code/sessions/session_d", () => { throw new Error("read-back timed out"); }],
+    ["GET", "/v1/code/sessions/session_e", () => ({ json: { response_shape: { title: laterTitles.get("session_e") } } })],
+    ["GET", "/v1/code/sessions/session_f", () => ({ json: { response_shape: { title: laterTitles.get("session_f") } } })],
   ]);
-  const later = await renameAll([["cse_a", "New a"], ["cse_b", "New b"], ["cse_c", "New c"], ["cse_d", "New d"]], { fetch: laterFetch });
+  const later = await renameAll(
+    [["cse_a", "New a"], ["cse_b", "New b"], ["cse_c", "New c"], ["cse_d", "New d"], ["cse_e", "New e"], ["cse_f", "New f"]],
+    { fetch: laterFetch },
+  );
   assert.equal(later.stopped, false);
   assert.equal(later.ok, 2, "a (200) and b (500, applied and verified by read-back) both succeeded");
-  assert.equal(later.uncertain, 1, "only d (408 + failed read-back) is uncertain; c read back old title");
+  assert.equal(later.uncertain, 3, "d (408 + failed read-back), e (504 unchanged), and f (408 unchanged) are uncertain; c (502 unchanged) is confirmedNotTaken");
   assert.deepEqual(later.failed, [
     'cse_c: rename 502: bad gateway (read back "old c")',
     "cse_d: rename 408: timeout, and its check failed (read-back timed out) — it may have taken; check that session",
+    'cse_e: rename 504: gateway timeout (read back "old e") — a late commit is still possible; check that session',
+    'cse_f: rename 408: request timeout (read back "old f") — a late commit is still possible; check that session',
   ]);
+  assert.deepEqual(renameDoneLine(later, 6), {
+    text: "Done: 2/6 renamed and read back; 1 failed, 3 may have taken (no answer, timed out, or unverified — check those sessions; both kinds listed below).",
+    cls: "warn",
+  });
 });
 
 test("a read-back MISMATCH or throw at index 0 after a 2xx PUT stops with the accepted-but-check-failed message", async () => {
@@ -819,16 +844,24 @@ test("TASK-77: stub applies delete then answers 500 — read-back proves it was 
   assert.equal(firstStill.uncertain, 0);
   assert.equal(firstStill.error, "First delete answered 502 (bad gateway), and the read-back still found it (200) — it didn't take: stopped, nothing deleted.");
 
-  // first delete answers 504 without deleting -> read-back 200 confirms, with the late-commit caveat (a 408/504 read-back isn't proof)
-  const { fetch: fetchFirst504 } = apiFetch([
-    ["GET", "/v1/code/sessions/session_a", () => ({ status: 200, json: {} })],
-    ["DELETE", "/v1/code/sessions/session_a", () => ({ status: 504, text: "gateway timeout" })],
-  ]);
-  const first504 = await deleteAll(hits, { fetch: fetchFirst504 });
-  assert.equal(first504.stopped, true);
-  assert.equal(first504.deleted, 0);
-  assert.equal(first504.uncertain, 0);
-  assert.equal(first504.error, "First delete answered 504 (gateway timeout), and the read-back still found it (200) — it didn't take, but a late commit is still possible: stopped, nothing deleted.");
+  // first delete answers 504 or 408 without deleting -> read-back 200 is uncertain (a 408/504 read-back isn't proof)
+  for (const [status, text] of [[504, "gateway timeout"], [408, "request timeout"]]) {
+    const { calls, fetch: fetchFirstTimeout } = apiFetch([
+      ["GET", "/v1/code/sessions/session_a", () => ({ status: 200, json: {} })],
+      ["DELETE", "/v1/code/sessions/session_a", () => ({ status, text })],
+      ["DELETE", "/v1/code/sessions/session_b", () => ({})],
+    ]);
+    const firstTimeout = await deleteAll(hits, { fetch: fetchFirstTimeout });
+    assert.deepEqual(calls.map((c) => [c.method, new URL(c.url).pathname]), [
+      ["GET", "/v1/code/sessions/session_a"],
+      ["DELETE", "/v1/code/sessions/session_a"],
+      ["GET", "/v1/code/sessions/session_a"],
+    ]);
+    assert.equal(firstTimeout.stopped, true);
+    assert.equal(firstTimeout.deleted, 0);
+    assert.equal(firstTimeout.uncertain, 1);
+    assert.equal(firstTimeout.error, `First delete answered ${status} (${text}), and the read-back still found it (200) — a late commit is still possible: stopped, nothing else sent; check the session list before running again.`);
+  }
 
   // first delete answers 500 and read-back ALSO answers 500 -> uncertain (may have been deleted)
   let delCalled = false;
@@ -842,9 +875,12 @@ test("TASK-77: stub applies delete then answers 500 — read-back proves it was 
   assert.equal(firstUnv.uncertain, 1);
   assert.equal(firstUnv.error, "First delete answered 500 (boom), and the read-back answered 503: stopped, nothing else deleted — it may have been deleted; check the session list before running again.");
 
-  // later deletes: b applied then 500 (404 -> deleted++), c not applied 504 (200 -> confirmed failure), d 500 + read-back throws (-> uncertain)
+  // later deletes: b applied then 500 (404 -> deleted++), c 504 + 200 (-> uncertain), d 500 + read-back throws (-> uncertain), e 502 + 200 (-> confirmed failure), f 408 + 200 (-> uncertain)
   const gone = new Set();
-  const laterHits = [session("cse_a", "p · a"), session("cse_b", "p · b"), session("cse_c", "p · c"), session("cse_d", "p · d")];
+  const laterHits = [
+    session("cse_a", "p · a"), session("cse_b", "p · b"), session("cse_c", "p · c"),
+    session("cse_d", "p · d"), session("cse_e", "p · e"), session("cse_f", "p · f"),
+  ];
   const { fetch: fetchLater } = apiFetch([
     ["DELETE", "/v1/code/sessions/session_a", () => { gone.add("a"); return {}; }],
     ["GET", "/v1/code/sessions/session_a", () => gone.has("a") ? { status: 404 } : {}],
@@ -854,16 +890,26 @@ test("TASK-77: stub applies delete then answers 500 — read-back proves it was 
     ["GET", "/v1/code/sessions/session_c", () => ({ status: 200, json: {} })],
     ["DELETE", "/v1/code/sessions/session_d", () => ({ status: 500, text: "err" })],
     ["GET", "/v1/code/sessions/session_d", () => { throw new Error("read-back down"); }],
+    ["DELETE", "/v1/code/sessions/session_e", () => ({ status: 502, text: "bad gateway" })],
+    ["GET", "/v1/code/sessions/session_e", () => ({ status: 200, json: {} })],
+    ["DELETE", "/v1/code/sessions/session_f", () => ({ status: 408, text: "request timeout" })],
+    ["GET", "/v1/code/sessions/session_f", () => ({ status: 200, json: {} })],
   ]);
   const later = await deleteAll(laterHits, { fetch: fetchLater });
   assert.equal(later.stopped, false);
   assert.equal(later.deleted, 2, "a (200) and b (500, verified 404) both count as deleted");
   assert.equal(later.verifiedAfterError, 1, "b was verified gone by read-back after 500");
-  assert.equal(later.uncertain, 1, "only d is uncertain; c confirmed still present");
+  assert.equal(later.uncertain, 3, "c (504 + 200), d (500 + read-back throw), and f (408 + 200) are uncertain; e (502 + 200) confirmed still present");
   assert.deepEqual(later.failed, [
-    "p · c: delete 504: gateway timeout (still present, read back 200 — a late commit is still possible)",
+    "p · c: delete 504: gateway timeout (still present, read back 200) — a late commit is still possible; check the session list",
     "p · d: delete 500: err, and the read-back failed (read-back down) — it may have been deleted; check the session list",
+    "p · e: delete 502: bad gateway (still present, read back 200)",
+    "p · f: delete 408: request timeout (still present, read back 200) — a late commit is still possible; check the session list",
   ]);
+  assert.deepEqual(deleteDoneLine(later), {
+    text: "Done: 2 deleted (the first read back as gone; 1 read back as gone after an error), 1 failed, 3 may have been deleted (no answer, timed out, or unverified error — check the session list).",
+    cls: "warn",
+  });
 });
 
 test("a later delete that fails is recorded, and the rest still run", async () => {

@@ -10,7 +10,7 @@
 // Later items are NOT individually read back: one proof costs a full listing, and an
 // uncertain archive is discoverable in the session list, unlike an uncertain delete.
 import { API_ORIGIN } from "./listing.js";
-import { sid, diagnosticText, notSentDetail, httpDetail, isAmbiguousHttpError, originStopParts } from "./rename.js";
+import { sid, diagnosticText, notSentDetail, httpDetail, isAmbiguousHttpError, isTimeoutHttpError, originStopParts } from "./rename.js";
 
 // U+00B7 MIDDLE DOT, built from its codepoint so the source carries it whatever a
 // transport does to literal non-ASCII; the tests pin the built strings at runtime.
@@ -225,6 +225,10 @@ export async function archiveAll(hits, { fetch: doFetch = fetch, list, timeoutMs
       error: `First archive answered ${answered}, but the proof ${proof.detail}: stopped, nothing else archived — it may have been archived; check the session list before running again.` };
   }
   if (proof.verdict === "notTaken") {
+    if (firstErr && isTimeoutHttpError(firstErr.status)) {
+      return { archived: 0, failed: [], uncertain: 1, stopped: true,
+        error: `First archive answered ${answered}, and the fresh listing still shows it "${proof.status}", not archived — a late commit is still possible: stopped, nothing else sent; check the session list before running again.` };
+    }
     return { archived: 0, failed: [], uncertain: 0, stopped: true,
       error: `First archive answered ${answered}, but the fresh listing still shows it "${proof.status}", not archived: stopped, nothing else archived — it didn't take, or the list hasn't caught up; check the session list before running again.` };
   }
