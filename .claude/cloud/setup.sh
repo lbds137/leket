@@ -255,7 +255,9 @@ if [ "$maj" = 24 ]; then nvok=1; fi
 nodepathline=   # non-empty when the provisioned prefix leads PATH; exported into the env file
 nodeprefix=${CLOUD_NODE_PREFIX:-/usr/local/lib/leket-cloud-node24}
 # Strip trailing slashes before validation so slash-only input like `//` is rejected as `/`.
-# Use the same normalized prefix for the reuse probe, PATH, and the env-file PATH line.
+# leket_install_node_prefix has the same loop, but runs only on the install path, after
+# validation and the reuse probe. Keep this loop: the reuse probe, the PATH prefix, and the
+# env-file PATH line all use one normalized spelling.
 while [ "$nodeprefix" != / ] && [ "${nodeprefix%/}" != "$nodeprefix" ]; do nodeprefix=${nodeprefix%/}; done
 # A prefix must survive two checks to be usable. Absolute: a relative entry would be
 # cwd-dependent — fine where setup runs, broken once the launcher cd's into the
