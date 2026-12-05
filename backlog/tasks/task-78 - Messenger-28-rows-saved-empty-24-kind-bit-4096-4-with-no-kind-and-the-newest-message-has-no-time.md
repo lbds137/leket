@@ -3,10 +3,10 @@ id: TASK-78
 title: >-
   Messenger: 28 rows saved empty (24 kind bit 4096, 4 with no kind) and the
   newest message has no time
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-11-30T20:39:12Z'
-updated_date: '2026-12-05T23:05:11Z'
+updated_date: '2026-12-05T23:14:04Z'
 labels: []
 dependencies: []
 priority: medium
@@ -29,4 +29,6 @@ From Lila's 11-30 save of a long 1:1 thread (6531 messages; structural check onl
 2026-12-01 (CLAIM-STALE cleanup): set back to To Do; blocked on Lila reloading Leket and re-saving the Messenger thread so raw_fields names where kind 4096, the uncaptured links, and the newest message's time live (see Needs Lila).
 
 2026-12-05 (0.20.51): inspected raw_fields from Lila's 12-05 17:37 re-save (6531 msgs, 153 raw_fields rows, structural keys only): (1) 24/24 other:4096 rows carry stickerId as their sole extra field -> mapped bit 4096 -> sticker (deduped with 16384), rendering [sticker]; (2) 22/22 other:128 rows carry hotEmojiSize + 1-char So emoji text -> mapped bit 128 -> emoji; (3) the 1 null-time row (sorted last at idx 6530, not the newest message) is Messenger's timeless senderless admin notice (senderId 0, sender null, adminMsgCtaId/Title/Type, isVisibilityPlaceholder) -> added admin boolean + isSenderlessAdmin helper, rendering **Messenger** instead of **0**, omitting raw_fields on timeless senderless admin notices with known kinds, completing once text is read, and excluding from group count; (4) the 4 kinds=[] rows (2014) carry only the 25 base store fields (nothing extra in memoizedProps.message; stay [an item Leket can't show yet], live DOM check deferred under TASK-3); (5) the 10 textless other:8+link rows with link=null share the same store shapes as captured 1032 rows (no a[href^=http] in DOM; stay [link, not captured]). Also folded TASK-78 carried low (raw_fields union in both partial->whole and whole->partial orders) and #314 r2 messenger-collector lows (externalAbort marker + move-back-mid-read test, first-move-only MOVED_TEXT announce, pushState idle comment). Council review (openai/gpt-6.2-sol) folded.
+
+2026-12-05: closed — PR #342 merged as 5286ed9 (0.20.51). Four #342 r1 claude[bot] lows carried in roles/leket-carried-lows.md for the next Messenger PR.
 <!-- SECTION:NOTES:END -->
