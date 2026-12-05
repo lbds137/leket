@@ -1559,12 +1559,16 @@ async function scenarios(cdp, downloads) {
       `chat: a late tabs.get resolution does not overwrite edited #chats (${JSON.stringify(afterLate)})`);
 
     // click before prefill resolves: runSeq > 0 blocks the late fill and keeps the note hidden
-    await evalIn(lp, `location.replace(location.pathname + "?tab=${chatTabId}"), true`);
-    await waitFor(() => evalIn(lp, `typeof window.__releaseTabsGet === "function"`), "delayed chrome.tabs.get before click", 10000);
-    // page.js is a deferred module: the document_start script above proves the new document
-    // exists, not that the button's listener does — a click ahead of the wire drops silently
+    // the outgoing document may already carry both the release hook and a wired button, so it
+    // is marked stale in the same eval that navigates; the wait then resolves only on a
+    // replacement whose own prefill has called the wrapped tabs.get (parse done, module ran
+    // that far) — wired() adds the listener, and the click rechecks both, so a lost race
+    // throws here instead of reddening as a five-second status timeout
+    await evalIn(lp, `window.__chatStale = true, location.replace(location.pathname + "?tab=${chatTabId}"), true`);
+    await waitFor(() => evalIn(lp, `!window.__chatStale && typeof window.__releaseTabsGet === "function"`), "replacement document reached delayed chrome.tabs.get before click", 10000);
     await wired(lp, "outputs-run", "chat-late-click");
-    await evalIn(lp, `document.getElementById("outputs-run").click(), true`);
+    await evalIn(lp, `(() => { if (window.__chatStale || typeof window.__releaseTabsGet !== "function") throw new Error("the click's document went stale or unwired");
+      document.getElementById("outputs-run").click(); return true; })()`);
     await waitFor(() => evalIn(lp, `!document.getElementById("outputs-status").hidden`), "click-before-prefill status line", 5000);
     const afterClickRace = await evalIn(lp, `(async () => { await window.__releaseTabsGet(); await Promise.resolve(); await Promise.resolve();
       return { value: document.getElementById("chats").value, hidden: document.getElementById("outputs-prefill").hidden }; })()`);
