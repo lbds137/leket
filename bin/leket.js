@@ -200,12 +200,13 @@ usage: leket convert claude-code <transcript>... [--out DIR] [--user LABEL]
                      sessionId; an explicit sessionId is kept as written): a tab-separated
                      file with the columns sha256 (of a name or two-word phrase, lowercased,
                      one space between the words) and words (1 or 2). In the text a pair's
-                     words may be separated by a run of whitespace, one hyphen or one underscore
-                     (Quimby_Fenn matches), and an underscore is not part of a word, so a
-                     listed single name also matches inside underscore-joined runs (a
-                     listed Zorblat turns zorblat_notes into [old name]_notes). The names are not
-                     stored or printed. With --json, source (and any filename-derived id) is
-                     redacted too, so source no longer works as a path to the transcript.
+                     words may be separated by a run of whitespace, one hyphen (ASCII, U+2010
+                     or U+2011) or one underscore (Quimby_Fenn matches), and an underscore
+                     is not part of a word, so a listed single name also matches inside
+                     underscore-joined runs (a listed Zorblat turns zorblat_notes into
+                     [old name]_notes). The names are not stored or printed. With --json,
+                     source (and any filename-derived id) is redacted too, so source no
+                     longer works as a path to the transcript.
   --index-header     each file's header in the form an index builder reads (Source, Created,
                      Updated and Messages lines); its times are the transcripts' own UTC
                      times, so not with --tz or --json.
