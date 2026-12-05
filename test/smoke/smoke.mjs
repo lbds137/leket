@@ -1561,6 +1561,9 @@ async function scenarios(cdp, downloads) {
     // click before prefill resolves: runSeq > 0 blocks the late fill and keeps the note hidden
     await evalIn(lp, `location.replace(location.pathname + "?tab=${chatTabId}"), true`);
     await waitFor(() => evalIn(lp, `typeof window.__releaseTabsGet === "function"`), "delayed chrome.tabs.get before click", 10000);
+    // page.js is a deferred module: the document_start script above proves the new document
+    // exists, not that the button's listener does — a click ahead of the wire drops silently
+    await wired(lp, "outputs-run", "chat-late-click");
     await evalIn(lp, `document.getElementById("outputs-run").click(), true`);
     await waitFor(() => evalIn(lp, `!document.getElementById("outputs-status").hidden`), "click-before-prefill status line", 5000);
     const afterClickRace = await evalIn(lp, `(async () => { await window.__releaseTabsGet(); await Promise.resolve(); await Promise.resolve();
