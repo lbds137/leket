@@ -60,7 +60,7 @@
     return;
   }
 
-  const { normalize, isCipherText, mediaName, validMediaName, unreadParts, unreadPhrase, plural } = globalThis.LeketMessengerRead;
+  const { normalize, isCipherText, isSenderlessAdmin, mediaName, validMediaName, unreadParts, unreadPhrase, plural } = globalThis.LeketMessengerRead;
 
   const cleanTitle = (raw) => {
     let t = String(raw ?? "").replace(/^\(\d+\)\s*/, "");
@@ -147,7 +147,9 @@
   // component comes first in the walk. Neither kind of row is a person. Known limit: a real
   // person whose rows so far all lack both a time and a name is left out of the group count
   // too, so a group warning can come late or not at all; nothing is lost from the save.
-  const isNotice = (entry) => entry.adminNotice || (entry.msg.time === null && entry.msg.sender === null);
+  const isNotice = (entry) => entry.adminNotice
+    || isSenderlessAdmin(entry.msg)
+    || (entry.msg.time === null && entry.msg.sender === null);
 
   const isGroup = () => {
     const ids = new Set();
@@ -356,15 +358,16 @@
   // only a numeric status counts: a timeout or network error carries none
   const refusedForGood = (status) => Number.isInteger(status) && status >= 400 && status < 500 && status !== 408 && status !== 429;
   // Reads in flight, each with its own abort: Close and a move to another conversation abort
-  // them all at once (a deadline abort stays per-read). An aborted read surfaces exactly like
-  // its deadline twin — the fetch is cancelled and the promise rejects with the deadline's
-  // "timed out" — but the source is not blacklisted: the stall was the panel's, not the
-  // link's, so a later save may read it. The external abort also clears the read's deadline
-  // timer first, so a fetch that ignores the signal is never blacklisted by a deadline that
-  // no longer runs; only a deadline that actually fires blacklists its source.
+  // them all at once (a deadline abort stays per-read). An external abort marks its rejection
+  // with externalAbort so callers distinguish it from a real deadline (a fast move-away and
+  // move-back mid-read bails cleanly instead of falling back to preview with a bogus "timed out")
+  // and does not blacklist the source: the stall was the panel's, not the link's, so a later
+  // save may read it. The external abort also clears the read's deadline timer first, so a fetch
+  // that ignores the signal is never blacklisted by a deadline that no longer runs; only a
+  // deadline that actually fires blacklists its source.
   const cdnReads = new Set();
   const abortCdnReads = () => {
-    for (const read of cdnReads) read.abort();
+    for (const read of cdnReads) read.abort(true);
   };
   const readCdnBlob = (src) => new Promise((resolve, reject) => {
     if (timedOutSources.has(src)) return reject(new Error("timed out"));
@@ -377,13 +380,14 @@
       // the abort clears the deadline timer first: on the external path (abortCdnReads —
       // Close, a move) a fetch that ignores the signal must not be blacklisted later by a
       // deadline that no longer runs; on the deadline path the timer has already fired and
-      // blacklisted, so this clear is a no-op. Either path rejects "timed out" — an external
-      // abort must still settle the awaiting sweep. `timer` is declared below; call-time only
-      abort() {
+      // blacklisted, so this clear is a no-op. Reject runs before ctl.abort() so a synchronous
+      // abort handler cannot settle the promise with an unmarked error first. `timer` is
+      // declared below; call-time only
+      abort(external = false) {
         clearTimeout(timer);
         cdnReads.delete(read);
+        reject(Object.assign(new Error(external ? "aborted" : "timed out"), external ? { externalAbort: true } : {}));
         ctl.abort();
-        reject(new Error("timed out"));
       },
     };
     cdnReads.add(read);
@@ -593,7 +597,7 @@
     try {
       full = await readMediaSource(fullSrc);
     } catch (err) {
-      if (closed || movedAway()) return null;
+      if (closed || movedAway() || (err && err.externalAbort)) return null;
       // the CDN refusing a link this computer's clock had passed (read only because of the
       // skew margin) is the expiry, not some other refusal
       if (err && refusedForGood(err.status) && readPastExpiry) {
@@ -666,7 +670,7 @@
     // read again. Known limit: a notice that carries a time (the -admin-timed shape) keeps
     // the time it had when its text was read; a time that hydrated only later would stay
     // null (not seen live: the store's message object had its time from first sight)
-    const noticeRead = entry.adminNotice && m.text !== null;
+    const noticeRead = (entry.adminNotice || isSenderlessAdmin(m)) && m.text !== null;
     if (!noticeRead && (m.time === null || m.sender_id === null || typeof m.outgoing !== "boolean" || m.sender === null)) return false;
     // Guard (photo-late): a media row is complete only once at least one item was captured and every seen item is captured
     // Guard (settled row): or once every seen item is accounted for (captured, or not capturable for a reason that a later visit cannot change)
@@ -934,7 +938,9 @@
   // (or the user navigated away and back) with no sweep running to notice it. It is the same
   // guarded path the hidden-pause resume branch uses, and it acts only when no run is
   // active — a running sweep's own steps, or its hidden pause (handled by
-  // onVisibilityChange above), own the check.
+  // onVisibilityChange above), own the check. In-tab pushState navigation fires neither focus
+  // nor popstate and is not caught while idle (Start, Save, or the next focus/popstate still
+  // catches it).
   const onIdleReturn = () => {
     if (closed || sweeping || pausedHidden) return;
     checkMoved();
@@ -949,7 +955,7 @@
     window.addEventListener("popstate", onIdleReturn);
   }
 
-  const checkMoved = () => {
+  const checkMoved = ({ announceAgain = false } = {}) => {
     const wasMoved = moved;
     moved = movedAway();
     if (!moved) {
@@ -957,15 +963,15 @@
       return false;
     }
     // on the false→true transition the in-flight CDN reads have lost their page: abort them
-    // (each rejects deadline-class; callers discard on the move either way)
+    // (each rejects with externalAbort; callers discard on the move or external abort)
     if (!wasMoved) abortCdnReads();
     stopRequested = true;
     cancelWait();
-    // the counts redraw once, on the false→true transition: later calls find the move
-    // already known and leave the line alone
+    // the counts redraw and the screen-reader announcement fire once on the false→true
+    // transition (repeated idle focus/popstate stays quiet; explicit Save asks announceAgain)
     if (!closed && !wasMoved) renderCounts();
     // a confirmed Close has taken the panel away: no status, no announcement after it
-    if (!closed) setStatus(MOVED_TEXT, { withGroup: false, announce: true });
+    if (!closed) setStatus(MOVED_TEXT, { withGroup: false, announce: !wasMoved || announceAgain });
     return true;
   };
 
@@ -1027,6 +1033,7 @@
           }
           m.unsent = m.unsent || norm.unsent;
           m.edited = m.edited || norm.edited;
+          m.admin = m.admin || norm.admin;
           for (const kind of norm.kinds) {
             if (!m.kinds.includes(kind)) m.kinds.push(kind);
           }
@@ -1038,7 +1045,10 @@
         // recorded on the stored entry, so a miss on first sight counts too
         if (walked) recordWalk(entry, fiber, rendered, loading);
         // sticky: once seen, the row stays a notice
-        if (adminNotice) entry.adminNotice = true;
+        if (adminNotice) {
+          entry.adminNotice = true;
+          entry.msg.admin = true;
+        }
         entry.replyUnread = Boolean(entry.msg.reply_to && entry.msg.reply_to.text === null);
         if (entry.replySourceId === null && msgObj.replySourceId != null) entry.replySourceId = String(msgObj.replySourceId);
 
@@ -1107,6 +1117,7 @@
                 if (closed) return;
                 // the tab moved to another conversation mid-read (TASK-90)
                 if (checkMoved()) return;
+                if (err && err.externalAbort) return;
                 if (isSlotOrKeyCaptured(entry, slot, key)) continue;
                 setNotCaptured(entry, slot, key, "photo", `fetch failed: ${(err && err.message) || String(err)}`);
               }
@@ -1174,7 +1185,7 @@
               totalBytes += size;
               totalVideos++;
             } catch (err) {
-              if (closed || checkMoved()) return;
+              if (closed || checkMoved() || (err && err.externalAbort)) return;
               if (isSlotOrKeyCaptured(entry, slot, key)) continue;
               // Guard (video fetch failure): record a failed video fetch in media_not_captured
               setNotCaptured(entry, slot, key, "video", `fetch failed: ${(err && err.message) || String(err)}`);
@@ -1498,7 +1509,7 @@
     renderCounts();
     try {
       // Guard (thread pin): a tab that has moved to another conversation saves nothing
-      if (checkMoved()) return;
+      if (checkMoved({ announceAgain: true })) return;
       if (sweeping || inFlightHarvest || sweepPromise) {
         stopRequested = true;
         cancelWait();

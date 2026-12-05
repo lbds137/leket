@@ -6,7 +6,9 @@
   const KIND_BITS = new Map([
     [1n, "text"],
     [2n, "media"],
+    [128n, "emoji"],
     [1024n, "link"],
+    [4096n, "sticker"],
     [16384n, "sticker"],
   ]);
 
@@ -58,7 +60,10 @@
     let rem = raw < 0n ? BigInt.asUintN(32, raw) : raw;
     let bit = 1n;
     while (rem > 0n) {
-      if (rem & 1n) out.push(KIND_BITS.get(bit) || `other:${bit}`);
+      if (rem & 1n) {
+        const label = KIND_BITS.get(bit) || `other:${bit}`;
+        if (!out.includes(label)) out.push(label);
+      }
       rem >>= 1n;
       bit <<= 1n;
     }
@@ -93,6 +98,8 @@
       : stored;
     const time = toIso(message.timestampMs);
     const kinds = contentKinds(message.displayedContentTypes);
+    const hasAdminCta = (v) => (typeof v === "string" ? v.trim() !== "" : typeof v === "number" ? v > 0 : Boolean(v));
+    const admin = message.isAdminMessage === true || hasAdminCta(message.adminMsgCtaId) || hasAdminCta(message.adminMsgCtaType);
     const out = {
       id: message.messageId != null ? String(message.messageId) : null,
       time,
@@ -102,18 +109,20 @@
       text,
       unsent: Boolean(message.isUnsent),
       edited: Boolean(edits && Number(edits) > 0),
+      admin,
       reply_to: replyText !== undefined ? { text: replyText } : null,
       kinds,
       link: null,
       media: [],
     };
-    // TASK-78: a message Leket can't explain (a kind it doesn't know, no kind at all, or no
-    // time) keeps the NAMES of the store fields that held a value, never the values, so a
-    // later save shows where the missing part lives. Every key is kept, not an allowlist:
-    // finding fields Leket doesn't know is the point, and the save already holds the text.
-    // The collector unions the names over every such read of the row (a read history, not
-    // a snapshot), so a row later read whole keeps the names from its partial reads.
-    if (!time || !kinds.length || kinds.some((k) => k.startsWith("other:"))) {
+    // TASK-78: a message Leket can't explain (a kind it doesn't know, no kind at all, or a
+    // row with no time other than a senderless admin notice) keeps the NAMES of the store
+    // fields that held a value, never the values, so a later save shows where the missing
+    // part lives. Every key is kept, not an allowlist: finding fields Leket doesn't know is
+    // the point, and the save already holds the text. The collector unions the names over
+    // every such read of the row (a read history, not a snapshot), so a row later read whole
+    // keeps the names from its partial reads.
+    if ((!time && !isSenderlessAdmin(out)) || !kinds.length || kinds.some((k) => k.startsWith("other:"))) {
       out.raw_fields = Object.keys(message).filter((k) => message[k] != null).sort();
     }
     return out;
@@ -185,6 +194,13 @@
 
   function oneLine(s) {
     return String(s ?? "").replace(/\s+/g, " ").trim();
+  }
+
+  // A system/encryption notice carries admin: true, no sender name, and no participant id
+  // (null or "0"). Distinct from a participant-attributed admin row whose name failed to load.
+  function isSenderlessAdmin(m) {
+    const sid = m && m.sender_id != null ? String(m.sender_id) : null;
+    return Boolean(m && m.admin === true && !oneLine(m.sender) && (sid === null || sid === "0"));
   }
 
   // An angle-bracket link destination ends at a space or `>`, and a `\` in it escapes.
@@ -264,8 +280,9 @@
     }
 
     const renderMessage = (m, hhmm) => {
-      const name = oneLine(m.sender) || oneLine(m.sender_id) || "unknown";
-      const label = `${escapeInline(name)}${m.outgoing === true ? " (you)" : ""}`;
+      const systemNotice = isSenderlessAdmin(m);
+      const name = systemNotice ? "Messenger" : oneLine(m.sender) || oneLine(m.sender_id) || "unknown";
+      const label = `${escapeInline(name)}${m.outgoing === true && !systemNotice ? " (you)" : ""}`;
       const blocks = [`**${label}**${hhmm ? ` ${hhmm}` : ""}`];
       const unreadParts = unread.get(m.id) || new Set();
       if (m.reply_to && m.reply_to.text != null && String(m.reply_to.text).trim() !== "") {
@@ -369,7 +386,7 @@
     return phrase ? `, ${phrase} still encrypted (marked "could not be read")` : "";
   }
 
-  const api = { i64, toIso, contentKinds, isCipherText, unreadParts, plural, unreadPhrase, unreadCountText, normalize, renderMarkdown, safePart, mediaName, validMediaName, validSaveName };
+  const api = { i64, toIso, contentKinds, isCipherText, isSenderlessAdmin, unreadParts, plural, unreadPhrase, unreadCountText, normalize, renderMarkdown, safePart, mediaName, validMediaName, validSaveName };
   globalThis.LeketMessengerRead = api;
   if (typeof module === "object" && module) module.exports = api;
 })();

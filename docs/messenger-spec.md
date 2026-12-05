@@ -46,8 +46,13 @@ Each line says what was observed, and where, or marks the claim as inferred.
   they look like the row's previews (inferred; the media viewer is NOT compared yet,
   TASK-62); `1024` link-preview card (has an
   `a[href^="http"]`; its thumbnail is a `blob:` img); `1032`/`1033` share or preview
-  variants (fbcdn https imgs, links); `16384` sticker-like (one `blob:` img 220x259, no
-  link); `4`, `4096`, `536870912` (2^29) unknown (no image, no link).
+  variants (`8 | 1024`, most carrying `metadataDataclass`; 10 of 35 textless `1032` rows
+  in the 6531-message save had no `a[href^="http"]` in the DOM and stay `[link, not
+  captured]`); `128` large/hot emoji (`hotEmojiSize`, single emoji `text`; observed on
+  22/22 rows); `4096` legacy sticker (`stickerId`; observed on 24/24 rows); `16384`
+  sticker-like (one `blob:` img 220x259, no link); `4`, `536870912` (2^29) unknown (no
+  image, no link). Four 2014 rows with `displayedContentTypes = 0` (`kinds: []`) carried
+  only the 25 base store fields and stay `[an item Leket can't show yet]`.
 - **Photo bytes** (observed): `data:` URLs carry the bytes in the DOM itself. A `blob:` URL
   is readable by `fetch()` from the page (28,315 bytes, image/jpeg), and the export tab
   cannot read it. A photo `<img>` can be empty for a moment after mount, so read only
@@ -112,12 +117,14 @@ Units A, B and C all use this one shape. The export JSON:
   text_not_read: [{ message_id, part: "text"|"reply", reason }],   // still ciphertext at Save
   messages: [Message] }            // sorted by time, then id
 Message = { id, time (ISO|null), sender_id (string|null), sender (string|null),
-  outgoing (bool|null), text (string|null), unsent (bool), edited (bool),
+  outgoing (bool|null), text (string|null), unsent (bool), edited (bool), admin (bool),
   reply_to: { text (string|null) } | null,   // text null = an encrypted quote, listed in text_not_read
   kinds: [string],   // per contentKinds, plus "video" when seen
   link: string|null, media: [Media],
-  raw_fields?: [string] }   // only on a row with an unknown kind, no kind or no time: the
-                            // sorted NAMES (never values) of its non-null store fields (TASK-78)
+  raw_fields?: [string] }   // only on a row with an unknown kind, no kind, or no time
+                            // (except a senderless admin notice: admin true, no sender,
+                            // sender_id null or "0"): the sorted NAMES (never values) of
+                            // its non-null store fields (TASK-78)
 Media = { file, kind: "photo"|"video", mime, width, height, bytes, duration_s }      // file = name inside messenger-media/
   // a photo also carries full_size (true | false | null: a data: or blob: photo, no size
   // variants), full_size_missing (string|null: why a CDN photo is at preview size) and
@@ -142,8 +149,9 @@ A classic script, with no `import` or `export`. It is injected into the page bef
 - `i64([high, low])` → BigInt `(BigInt(high) << 32n) + BigInt(low >>> 0)`. A string or
   number input passes through `BigInt(x)`. Anything else returns null.
 - `toIso(ts)` → the ISO string of `Number(i64(ts))`, or null.
-- `contentKinds(bits)` → a list drawn from `text` (1), `media` (2), `link` (1024),
-  `sticker` (16384) and `other:<bit>` for every other set bit. It takes `[0, n]` or `n`.
+- `contentKinds(bits)` → a list drawn from `text` (1), `media` (2), `emoji` (128), `link`
+  (1024), `sticker` (4096 and 16384, deduplicated) and `other:<bit>` for every other set bit.
+  It takes `[0, n]` or `n`.
 - `normalize(message, senderName, outgoing, renderedText)` → a Message (see Data shape). `sender_id` is `i64(senderId).toString()`.
   A ciphertext `text` (`isCipherText`) becomes `renderedText` when that is plain, else null.
   `reply_to` is `{ text }` from the first non-empty plain (not ciphertext) field of
@@ -152,7 +160,9 @@ A classic script, with no `import` or `export`. It is injected into the page bef
 - `renderMarkdown(exp)` → one Markdown document: a title line, then a meta line with the
   host, thread id, message count, first and last date, and save time. After that, each
   day gets a `## YYYY-MM-DD` heading (in the page's time zone, passed in), and each message
-  is a `**<sender>** HH:MM` paragraph, then the reply's quoted text as its own `> ` block,
+  is a `**<sender>** HH:MM` paragraph (a senderless admin notice — `admin: true`, no
+  `sender`, and `sender_id` null or `"0"` — labels itself `**Messenger**` instead of its
+  `sender_id`), then the reply's quoted text as its own `> ` block,
   then its text (source lines joined with backslash hard breaks, blank lines kept as
   paragraph breaks), then one notes paragraph. Blank lines separate every block, so a quote
   never swallows what follows it.
@@ -189,7 +199,7 @@ A classic script, with no `import` or `export`. It is injected into the page bef
 
 Tests (`test/messenger-read.test.js`, synthetic only): `i64` on `[0, 1]`, on a negative low
 word (`[1, -1]` → 2^33 − 1), and on a real-shaped ms pair built from `Date.UTC`; `toIso`
-round trip; `contentKinds` for 1, 2, 1024, 16384 and 1|4096; `safePart`/`mediaName` on an id
+round trip; `contentKinds` for 1, 2, 128, 1024, 4096, 16384, 4096|16384 and 1|4; `safePart`/`mediaName` on an id
 holding `/`, `$`, `=`, `..` and a leading dot; `normalize` on an e2ee-shaped
 and a plain-shaped object; `renderMarkdown` day split across midnight in a non-UTC zone,
 the photo link, the placeholders (including TASK-78's for a message with nothing else to

@@ -60,14 +60,17 @@ test("toIso round-trips a Date.UTC pair and returns null for invalid inputs", ()
 
 const plain = (v) => JSON.parse(JSON.stringify(v));
 
-test("contentKinds decodes 1, 2, 1024, 16384, 1|4096, [0, n], and 0 or missing", () => {
+test("contentKinds decodes 1, 2, 128, 1024, 4096, 16384, dedupes 4096|16384, keeps unknown bits, and handles 0 or missing", () => {
   const { globalApi: R } = loadRead();
   assert.deepEqual(plain(R.contentKinds(1)), ["text"]);
   assert.deepEqual(plain(R.contentKinds(2)), ["media"]);
+  assert.deepEqual(plain(R.contentKinds(128)), ["emoji"]);
   assert.deepEqual(plain(R.contentKinds(1024)), ["link"]);
+  assert.deepEqual(plain(R.contentKinds(4096)), ["sticker"]);
   assert.deepEqual(plain(R.contentKinds(16384)), ["sticker"]);
-  assert.deepEqual(plain(R.contentKinds(1 | 4096)), ["text", "other:4096"]);
-  assert.deepEqual(plain(R.contentKinds([0, 1 | 4096])), ["text", "other:4096"]);
+  assert.deepEqual(plain(R.contentKinds(4096 | 16384)), ["sticker"]);
+  assert.deepEqual(plain(R.contentKinds(1 | 4)), ["text", "other:4"]);
+  assert.deepEqual(plain(R.contentKinds([0, 1 | 4])), ["text", "other:4"]);
   assert.deepEqual(plain(R.contentKinds(0)), []);
   assert.deepEqual(plain(R.contentKinds([0, 0])), []);
   assert.deepEqual(plain(R.contentKinds(null)), []);
@@ -127,6 +130,7 @@ test("normalize handles both e2ee-shaped and plain-shaped message objects", () =
     text: "synthetic reply",
     unsent: false,
     edited: true,
+    admin: false,
     reply_to: { text: "quoted line" },
     kinds: ["text"],
     link: null,
@@ -152,6 +156,7 @@ test("normalize handles both e2ee-shaped and plain-shaped message objects", () =
     text: null,
     unsent: false,
     edited: false,
+    admin: false,
     reply_to: null,
     kinds: ["media"],
     link: null,
@@ -343,18 +348,44 @@ test("toIso treats a zero timestamp as missing; normalize without a name gives n
   assert.deepEqual(plain(R.contentKinds(-2147483648)), ["other:2147483648"]);
 });
 
-test("TASK-78: a message Leket can't explain keeps its store field names, never their values", () => {
+test("TASK-78: a message Leket can't explain keeps its store field names, never their values; known stickers, emoji and timeless admin notices omit raw_fields", () => {
   const { globalApi: R } = loadRead();
   const ts = [0, 1_700_000_000];
   const base = { messageId: "m1", senderId: [0, 7], timestampMs: ts, mysteryBlob: "SECRET-VALUE", nothing: null };
-  // an unknown kind bit, no kind at all, and no time each keep the names (null fields left out)
-  for (const msg of [{ ...base, displayedContentTypes: [0, 4096] }, { ...base }, { ...base, timestampMs: undefined, displayedContentTypes: [0, 1] }]) {
+  // an unknown kind bit, no kind at all, and a non-admin message with no time each keep the names (null fields left out)
+  for (const msg of [{ ...base, displayedContentTypes: [0, 4] }, { ...base }, { ...base, timestampMs: undefined, displayedContentTypes: [0, 1] }]) {
     const n = R.normalize(msg);
     assert.deepEqual(plain(n.raw_fields), Object.keys(msg).filter((k) => msg[k] != null).sort());
     assert.ok(!JSON.stringify(n).includes("SECRET-VALUE"));
   }
-  // a timed message of known kinds carries no raw_fields key at all
-  assert.ok(!("raw_fields" in R.normalize({ ...base, displayedContentTypes: [0, 1 | 1024] })));
+  // timed messages of known kinds (including 128 emoji — with supplementary-plane surrogate pair — and 4096 legacy sticker) carry no raw_fields
+  for (const [bits, text] of [[1 | 1024, "hi"], [128, "🎉"], [4096, undefined], [16384, undefined]]) {
+    const n = R.normalize({ ...base, displayedContentTypes: [0, bits], text });
+    assert.ok(!("raw_fields" in n), `bits=${bits}`);
+    if (bits === 128) assert.equal(n.text, "🎉");
+  }
+  // a timeless senderless admin notice (senderId 0 or missing) sets admin: true and omits raw_fields
+  for (const mark of [{ isAdminMessage: true }, { adminMsgCtaId: "1" }, { adminMsgCtaType: "e2ee" }]) {
+    const n = R.normalize({ ...base, timestampMs: [0, 0], senderId: [0, 0], displayedContentTypes: [0, 1], text: "Encrypted.", ...mark });
+    assert.equal(n.admin, true);
+    assert.equal(R.isSenderlessAdmin(n), true);
+    assert.equal(n.time, null);
+    assert.ok(!("raw_fields" in n), `senderless admin notice omits raw_fields for ${JSON.stringify(mark)}`);
+  }
+  // falsy/empty/string-false defaults must NOT classify an ordinary row as admin
+  for (const nonMark of [{ isAdminMessage: false }, { isAdminMessage: "false" }, { adminMsgCtaId: "" }, { adminMsgCtaId: 0 }, { adminMsgCtaType: "" }]) {
+    const n = R.normalize({ ...base, displayedContentTypes: [0, 1], ...nonMark });
+    assert.equal(n.admin, false, `non-admin default ${JSON.stringify(nonMark)}`);
+  }
+  // a participant-attributed timeless admin row (real senderId) is NOT senderless and keeps raw_fields
+  const personAdmin = R.normalize({ ...base, timestampMs: [0, 0], senderId: [0, 7], isAdminMessage: true, displayedContentTypes: [0, 1] });
+  assert.equal(personAdmin.admin, true);
+  assert.equal(R.isSenderlessAdmin(personAdmin), false);
+  assert.ok(Array.isArray(personAdmin.raw_fields) && personAdmin.raw_fields.includes("timestampMs"));
+  // a senderless admin notice with an unknown kind still keeps raw_fields
+  const unknownAdmin = R.normalize({ ...base, timestampMs: [0, 0], senderId: [0, 0], isAdminMessage: true, displayedContentTypes: [0, 4] });
+  assert.equal(unknownAdmin.admin, true);
+  assert.ok(Array.isArray(unknownAdmin.raw_fields) && unknownAdmin.raw_fields.includes("isAdminMessage"));
 });
 
 test("mediaName always passes the export page's name check", () => {
