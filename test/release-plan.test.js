@@ -9,7 +9,12 @@ import { fileURLToPath } from "node:url";
 import { check } from "../tools/release-plan.js";
 
 const PLAN = fileURLToPath(new URL("../tools/release-plan.js", import.meta.url));
-const scratch = () => mkdtempSync(join(process.env.CLAUDE_JOB_DIR ? join(process.env.CLAUDE_JOB_DIR, "tmp") : tmpdir(), "plan-"));
+// each scratch dies with its test (t.after), so reruns don't accumulate scratch dirs
+const scratch = (t) => {
+  const dir = mkdtempSync(join(process.env.CLAUDE_JOB_DIR ? join(process.env.CLAUDE_JOB_DIR, "tmp") : tmpdir(), "plan-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+};
 
 test("check: the bump itself, or the bump with the rest of its own PR above it, releases", () => {
   const prOf = (s) => ({ a: [7], b: [7], c: [8], d: [] })[s];
@@ -25,9 +30,7 @@ test("check: the bump itself, or the bump with the rest of its own PR above it, 
 // leaves manifest.json alone, then (in the refusing case) one from another PR. gh is a
 // stand-in on PATH that answers each commit's PR from a table
 function repo(t, prs) {
-  const dir = scratch();
-  // each test's repo dies with the test, so reruns don't accumulate scratch dirs
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dir = scratch(t);
   const run = (...a) => execFileSync("git", a, { cwd: dir, encoding: "utf8" }).trim();
   run("init", "-q", "-b", "main");
   run("config", "user.email", "t@example.invalid");
