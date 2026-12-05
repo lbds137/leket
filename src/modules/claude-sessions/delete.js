@@ -6,7 +6,7 @@
 // and the count it printed must all still match at delete time — so a list that changed
 // in between deletes nothing.
 import { API_ORIGIN } from "./listing.js";
-import { sid, diagnosticText, notSentDetail, httpDetail, isAmbiguousHttpError, originStopParts } from "./rename.js";
+import { sid, diagnosticText, notSentDetail, httpDetail, isAmbiguousHttpError, isTimeoutHttpError, originStopParts } from "./rename.js";
 
 // The prefix is always the user's own typing — the Deck script's default prefix never
 // appears here — so an empty or whitespace-only one is refused, not defaulted.
@@ -89,7 +89,8 @@ export async function deleteAll(hits, { fetch: doFetch = fetch, timeoutMs = 60_0
   // - unanswered (DELETE threw or timed out): may have reached the server;
   // - 5xx / 408: server or gateway may have committed before erroring, so read back:
   //   - 404 -> deleted despite the error;
-  //   - 200 -> confirmed still present (didn't take);
+  //   - 200 on 408/504 -> timeoutNotObserved (uncertain: a late commit is still possible);
+  //   - 200 on other 5xx -> confirmedNotTaken (confirmed still present, didn't take);
   //   - anything else or throw -> errorUnverified (uncertain: check the session list);
   // - other non-OK (e.g. 4xx): server answered with an error;
   // - 2xx: succeeded.
@@ -128,11 +129,16 @@ export async function deleteAll(hits, { fetch: doFetch = fetch, timeoutMs = 60_0
         }
         if (rb.status === 404) return { tookAfterError: true, status: r.status, diag };
         if (rb.status === 200) {
-          // a 408/504 read back unchanged isn't proof the delete didn't take: the gateway may still commit
-          const e = new Error(`${label} (still present, read back 200${r.status === 408 || r.status === 504 ? " — a late commit is still possible" : ""})`);
-          e.kind = "confirmedNotTaken";
+          const e = new Error(`${label} (still present, read back 200)`);
           e.status = r.status;
           e.diag = diag;
+          if (isTimeoutHttpError(r.status)) {
+            // a 408/504 read back 200 isn't proof the delete didn't take: the request may still commit late
+            e.kind = "timeoutNotObserved";
+            e.uncertain = true;
+          } else {
+            e.kind = "confirmedNotTaken";
+          }
           throw e;
         }
         const rbNotSent = Boolean(rb.refused || rb.status === 0);
@@ -183,14 +189,15 @@ export async function deleteAll(hits, { fetch: doFetch = fetch, timeoutMs = 60_0
       return { deleted: 0, failed: [], uncertain: 0, stopped: true,
         error: `First delete wasn't sent (${e.message}): stopped, nothing deleted.` };
     }
+    if (e.kind === "timeoutNotObserved") {
+      const detail = e.diag ? ` (${e.diag})` : "";
+      return { deleted: 0, failed: [], uncertain: 1, stopped: true,
+        error: `First delete answered ${e.status}${detail}, and the read-back still found it (200) — a late commit is still possible: stopped, nothing else sent; check the session list before running again.` };
+    }
     if (e.kind === "confirmedNotTaken") {
       const detail = e.diag ? ` (${e.diag})` : "";
-      // a 408/504 read back unchanged isn't proof the delete didn't take, as in del() above
-      const took = e.status === 408 || e.status === 504
-        ? "it didn't take, but a late commit is still possible"
-        : "it didn't take";
       return { deleted: 0, failed: [], uncertain: 0, stopped: true,
-        error: `First delete answered ${e.status}${detail}, and the read-back still found it (200) — ${took}: stopped, nothing deleted.` };
+        error: `First delete answered ${e.status}${detail}, and the read-back still found it (200) — it didn't take: stopped, nothing deleted.` };
     }
     if (e.kind === "errorUnverified") {
       const detail = e.diag ? ` (${e.diag})` : "";
@@ -222,8 +229,9 @@ export async function deleteAll(hits, { fetch: doFetch = fetch, timeoutMs = 60_0
   }
   const failed = [];
   let deleted = 1;
-  // of failed, the DELETEs that may have happened (no answer, or 5xx/408 whose read-back
-  // didn't confirm 200 or 404): counted apart from confirmed failures and not-sent items
+  // of failed, the DELETEs that may have happened (no answer, 5xx/408 whose read-back
+  // didn't confirm 200 or 404, or 408/504 read back 200): counted apart from confirmed
+  // failures and not-sent items
   let uncertain = 0;
   let verifiedAfterError = 0;
   if (onProgress) onProgress(1, hits.length); // the verified first delete counts too: the bar never jumps 0 → 2
@@ -237,6 +245,8 @@ export async function deleteAll(hits, { fetch: doFetch = fetch, timeoutMs = 60_0
       if (isUncertain) uncertain++;
       if (e.notSent) {
         failed.push(`${hits[i].title}: not sent (${e.message})`);
+      } else if (e.kind === "timeoutNotObserved") {
+        failed.push(`${hits[i].title}: ${e.message} — a late commit is still possible; check the session list`);
       } else if (e.kind === "errorUnverified") {
         failed.push(`${hits[i].title}: ${e.message} — it may have been deleted; check the session list`);
       } else {

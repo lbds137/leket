@@ -256,7 +256,7 @@ test("archiveAll: the first-item proof runs through the list argument passed in"
   const done = await archiveAll([session("cse_a", "one")],
     { fetch, list: async () => { listed++; return listingOf([{ id: "cse_a", status: "archived" }]); } });
   assert.equal(done.archived, 1);
-  assert.equal(listed, 1); // the proof used the caller's list, not some other listing
+  assert.equal(listed, 1); // the proof called the caller's list exactly once
 });
 
 test("archiveAll: a 5xx that didn't archive is a confirmed stop, nothing archived", async () => {
@@ -265,8 +265,22 @@ test("archiveAll: a 5xx that didn't archive is a confirmed stop, nothing archive
     { fetch, list: async () => listingOf([{ id: "cse_a", status: "paused" }]) });
   assert.equal(done.stopped, true);
   assert.equal(done.archived, 0);
+  assert.equal(done.uncertain, 0);
   assert.match(done.error, /answered 502 \(bad gateway\), but the fresh listing still shows it "paused", not archived/);
   assert.equal(calls.length, 1); // b was never sent
+});
+
+test("archiveAll: a first-item 408 or 504 whose proof still shows the old status stops uncertain", async () => {
+  for (const [status, text] of [[504, "gateway timeout"], [408, "request timeout"]]) {
+    const { calls, fetch } = apiFetch([archiveRoute("cse_a", { status, text }), archiveRoute("cse_b", { status: 200 })]);
+    const done = await archiveAll([session("cse_a", "one"), session("cse_b", "two")],
+      { fetch, list: async () => listingOf([{ id: "cse_a", status: "paused" }]) });
+    assert.equal(done.stopped, true);
+    assert.equal(done.archived, 0);
+    assert.equal(done.uncertain, 1);
+    assert.equal(done.error, `First archive answered ${status} (${text}), and the fresh listing still shows it "paused", not archived — a late commit is still possible: stopped, nothing else sent; check the session list before running again.`);
+    assert.equal(calls.length, 1); // b was never sent
+  }
 });
 
 test("archiveAll: a first 4xx stops before any listing", async () => {
@@ -354,6 +368,6 @@ test("archiveDoneLine: clean, single, and mixed-failure variants", () => {
     "Done: 1 archived (the first proven in a fresh listing).");
   const mixed = archiveDoneLine({ archived: 3, failed: ["x: archive 409: no", "y: no answer"], uncertain: 1 });
   assert.equal(mixed.text,
-    "Done: 3 archived (the first proven in a fresh listing; the rest on the server's OK), 1 failed, 1 may have been archived (no answer, or unverified error — check the session list).");
+    "Done: 3 archived (the first proven in a fresh listing; the rest on the server's OK), 1 failed, 1 may have been archived (no answer, timed out, or unverified error — check the session list).");
   assert.equal(mixed.cls, "warn");
 });

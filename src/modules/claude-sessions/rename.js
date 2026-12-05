@@ -62,6 +62,9 @@ export const httpDetail = (verb, status, diag) => (diag ? `${verb} ${status}: ${
 // HTTP statuses where a server or gateway may have committed the write before answering
 export const isAmbiguousHttpError = (status) => (status >= 500 && status < 600) || status === 408;
 
+// Timeout statuses where an unchanged read-back cannot rule out a late commit
+export const isTimeoutHttpError = (status) => status === 408 || status === 504;
+
 // Shared mid-run origin-stop summary + tail formatting for renameAll and deleteAll.
 // `currentUncertain` is true when the current item itself was already sent (2xx or 5xx/408)
 // and the tab left claude.ai during its read-back (already counted in `uncertain`).
@@ -121,8 +124,9 @@ export function orderRenames(list, currentTitles) {
 // The run: PUT {title}, then GET and require response_shape.title === target. A failure
 // at index 0 (after orderRenames) stops the whole list — nothing else was changed. A
 // later one is recorded and the run goes on; when it may still have taken (no answer,
-// accepted but unverified, or 5xx/408 whose read-back failed) its line says so and it
-// counts in `uncertain`, apart from confirmed failures and not-sent items.
+// accepted but unverified, 5xx/408 whose read-back failed, or 408/504 whose read-back
+// didn't show the target title) its line says so and it counts in `uncertain`, apart
+// from confirmed failures and not-sent items.
 export async function renameAll(list, { fetch: doFetch = fetch, timeoutMs = 60_000, onProgress } = {}) {
   const headers = { "anthropic-version": "2023-06-01", "content-type": "application/json" };
   const titleOf = async (id) => {
@@ -143,7 +147,8 @@ export async function renameAll(list, { fetch: doFetch = fetch, timeoutMs = 60_0
   // - unanswered (PUT threw or timed out): may have reached the server;
   // - 5xx / 408: server or gateway may have committed before erroring, so read back:
   //   - read-back matches target -> took despite the error;
-  //   - read-back differs -> confirmed didn't take;
+  //   - read-back differs on 408/504 -> timeoutNotObserved (uncertain: a late commit is still possible);
+  //   - read-back differs on other 5xx -> confirmedNotTaken (didn't take);
   //   - read-back failed -> errorUnverified (uncertain: check that session);
   // - other non-OK (e.g. 4xx): server answered with an error;
   // - 2xx accepted: read back; failure/mismatch is acceptedUnverified (uncertain).
@@ -185,12 +190,17 @@ export async function renameAll(list, { fetch: doFetch = fetch, timeoutMs = 60_0
           throw e;
         }
         if (now === title) return { tookAfterError: true, status: r.status, diag };
-        // a 408/504 read back unchanged isn't proof the write didn't take: the gateway may still commit
-        const e = new Error(`${label} (read back "${now}"${r.status === 408 || r.status === 504 ? " — a late commit is still possible" : ""})`);
-        e.kind = "confirmedNotTaken";
+        const e = new Error(`${label} (read back "${now}")`);
         e.status = r.status;
         e.diag = diag;
         e.readBack = now;
+        if (isTimeoutHttpError(r.status)) {
+          // a 408/504 whose read-back didn't show the target isn't proof the write didn't take: it may still commit late
+          e.kind = "timeoutNotObserved";
+          e.uncertain = true;
+        } else {
+          e.kind = "confirmedNotTaken";
+        }
         throw e;
       }
       const e = new Error(label);
@@ -212,8 +222,9 @@ export async function renameAll(list, { fetch: doFetch = fetch, timeoutMs = 60_0
   };
   const failed = [];
   let ok = 0;
-  // renames that may still have taken (no answer, accepted but unverified, or 5xx/408
-  // whose read-back failed): counted apart from confirmed failures and not-sent items
+  // renames that may still have taken (no answer, accepted but unverified, 5xx/408
+  // whose read-back failed, or 408/504 whose read-back didn't show the target):
+  // counted apart from confirmed failures and not-sent items
   let uncertain = 0;
   for (const [i, [id, title]] of list.entries()) {
     try {
@@ -245,15 +256,17 @@ export async function renameAll(list, { fetch: doFetch = fetch, timeoutMs = 60_0
           return { ok, failed, uncertain: 1, stopped: true,
             error: `Stopped: the first rename got no answer (${err.message}) — it may have taken; check that session. Nothing else was changed.` };
         }
+        if (err.kind === "timeoutNotObserved") {
+          const detail = err.diag ? ` (${err.diag})` : "";
+          failed.push(`${id}: ${err.message} — a late commit is still possible; check that session`);
+          return { ok, failed, uncertain: 1, stopped: true,
+            error: `Stopped: the first rename answered ${err.status}${detail} and read back "${err.readBack}" — a late commit is still possible; check that session. Nothing else was sent.` };
+        }
         if (err.kind === "confirmedNotTaken") {
           const detail = err.diag ? ` (${err.diag})` : "";
-          // a 408/504 read back unchanged isn't proof the write didn't take, as in the construction above
-          const took = err.status === 408 || err.status === 504
-            ? "it didn't take, but a late commit is still possible"
-            : "it didn't take";
           failed.push(`${id}: ${err.message}`);
           return { ok, failed, uncertain: 0, stopped: true,
-            error: `Stopped: the first rename answered ${err.status}${detail} and read back "${err.readBack}" — ${took}. Nothing else was changed.` };
+            error: `Stopped: the first rename answered ${err.status}${detail} and read back "${err.readBack}" — it didn't take. Nothing else was changed.` };
         }
         if (err.kind === "errorUnverified") {
           const detail = err.diag ? ` (${err.diag})` : "";
@@ -271,7 +284,9 @@ export async function renameAll(list, { fetch: doFetch = fetch, timeoutMs = 60_0
           ? `${id}: accepted, but its check failed (${err.message}) — it may have taken (the server can also normalise a title); check that session`
           : err.unanswered
             ? `${id}: no answer (${err.message}) — it may have taken; check that session`
-            : `${id}: ${err.message} — it may have taken; check that session`);
+            : err.kind === "timeoutNotObserved"
+              ? `${id}: ${err.message} — a late commit is still possible; check that session`
+              : `${id}: ${err.message} — it may have taken; check that session`);
       } else if (err.notSent) {
         failed.push(`${id}: not sent (${err.message})`);
       } else {

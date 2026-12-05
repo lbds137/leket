@@ -205,14 +205,14 @@ test("renameDoneLine: all read back is ok; uncertain results are counted apart f
     { text: "Done: 3/3 renamed, every one read back.", cls: "ok" });
   // both kinds: one parenthetical, and it says the list holds both kinds
   assert.deepEqual(renameDoneLine({ ok: 1, failed: ["x", "y", "z"], uncertain: 2 }, 4), {
-    text: "Done: 1/4 renamed and read back; 1 failed, 2 may have taken (no answer, or unverified — check those sessions; both kinds listed below).",
+    text: "Done: 1/4 renamed and read back; 1 failed, 2 may have taken (no answer, timed out, or unverified — check those sessions; both kinds listed below).",
     cls: "warn",
   });
   assert.equal(renameDoneLine({ ok: 2, failed: ["x"], uncertain: 0 }, 3).text,
     "Done: 2/3 renamed and read back; 1 failed (listed below).");
   // every failure uncertain: no "0 failed" clause
   assert.deepEqual(renameDoneLine({ ok: 1, failed: ["x", "y"], uncertain: 2 }, 3), {
-    text: "Done: 1/3 renamed and read back; 2 may have taken (no answer, or unverified — check those sessions; listed below).",
+    text: "Done: 1/3 renamed and read back; 2 may have taken (no answer, timed out, or unverified — check those sessions; listed below).",
     cls: "warn",
   });
 });
@@ -222,12 +222,12 @@ test("deleteDoneLine: uncertain deletes are counted apart from failures, and a z
   assert.deepEqual(deleteDoneLine({ deleted: 3, failed: [], uncertain: 0 }),
     { text: "Done: 3 deleted (the first read back as gone; the rest on the server's OK).", cls: "ok" });
   assert.deepEqual(deleteDoneLine({ deleted: 2, failed: ["b", "c"], uncertain: 1 }), {
-    text: "Done: 2 deleted (the first read back as gone; the rest on the server's OK), 1 failed, 1 may have been deleted (no answer, or unverified error — check the session list).",
+    text: "Done: 2 deleted (the first read back as gone; the rest on the server's OK), 1 failed, 1 may have been deleted (no answer, timed out, or unverified error — check the session list).",
     cls: "warn",
   });
   // every failure uncertain: no "0 failed" clause
   assert.deepEqual(deleteDoneLine({ deleted: 1, failed: ["b"], uncertain: 1 }), {
-    text: "Done: 1 deleted (the first read back as gone; the rest on the server's OK), 1 may have been deleted (no answer, or unverified error — check the session list).",
+    text: "Done: 1 deleted (the first read back as gone; the rest on the server's OK), 1 may have been deleted (no answer, timed out, or unverified error — check the session list).",
     cls: "warn",
   });
   // later deletes verified gone after 5xx/408 say so accurately
