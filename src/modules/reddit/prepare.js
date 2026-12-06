@@ -1,6 +1,7 @@
-// The reddit save's prepare half, and the only code the offscreen document runs: one
-// fetch of the post's .json with the browser's own login riding along, validated,
-// rendered to Markdown (md.js) and made into two blobs — the json and its .md.
+// The reddit save's prepare half, and the only code the offscreen document runs: fetches
+// the post's .json with the browser's own login riding along, follows collapsed "more"
+// comment branches up to REDDIT_MAX_MORE_FETCHES extra signed-in .json fetches, validates,
+// renders to Markdown (md.js) and makes two blobs — the json and its .md.
 // chrome.runtime is the only extension API an offscreen document gets, so
 // this file must never reach for the downloads API — a test pins that — and the worker
 // downloads the blob it returns (same extension origin). The document stays open until
@@ -9,16 +10,736 @@
 // its old.reddit advice stays advice in the error text — never an auto-retry.
 import { POST_PATHNAME } from "../registry.js";
 import { render, notFetched, postOf, images, imageFileName } from "./md.js";
-import { MEDIA_CAP_MB, MAX_MEDIA_BYTES } from "../../lib/limits.js";
+import {
+  MEDIA_CAP_MB, MAX_MEDIA_BYTES,
+  REDDIT_JSON_CAP_MB, REDDIT_MAX_MORE_FETCHES, REDDIT_MORE_PAUSE_MS, REDDIT_MORE_BUDGET_MS,
+} from "../../lib/limits.js";
 
 // the manifest's image host_permissions
 const REDDIT_IMAGE_HOSTS = new Set(["i.redd.it", "preview.redd.it", "external-preview.redd.it"]);
+const VALID_ID = /^[a-z0-9]+$/i;
+// Exact post-level permalink only (no trailing comment segment), so appending <cid>.json
+// always targets a comment on this post rather than nesting under another comment id.
+const POST_PERMALINK = /^\/(?:(?:r|u|user)\/[^/]+\/)?comments\/([a-z0-9]+)(?:\/[^/]+)?\/$/i;
+const MAX_JSON_BYTES = REDDIT_JSON_CAP_MB * 1048576;
+const MAX_TREE_DEPTH = 200;
+const defaultSleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const defaultNow = () => (typeof performance !== "undefined" && typeof performance.now === "function"
+  ? performance.now()
+  : Date.now());
 
-export async function preparePostJson(tabUrl, { fetch: doFetch = fetch } = {}) {
+class ResponseTooLargeError extends Error {
+  constructor(maxBytes) {
+    super(`reddit response exceeded ${maxBytes} bytes`);
+    this.name = "ResponseTooLargeError";
+  }
+}
+
+// Stream-read a response body up to maxBytes of UTF-8 bytes so an oversized initial or
+// branch response is aborted before buffering or JSON.parse(). Falls back to .text()
+// for minimal mock responses without a ReadableStream body.
+async function readTextWithByteLimit(response, maxBytes) {
+  const cl = Number(response.headers && typeof response.headers.get === "function" && response.headers.get("content-length"));
+  if (cl > maxBytes) {
+    if (response.body && typeof response.body.cancel === "function") response.body.cancel().catch(() => {});
+    throw new ResponseTooLargeError(maxBytes);
+  }
+  if (response.body && typeof response.body.getReader === "function") {
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    const parts = [];
+    let bytesRead = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const chunk = value instanceof Uint8Array ? value : new Uint8Array(value);
+        bytesRead += chunk.byteLength;
+        if (bytesRead > maxBytes) throw new ResponseTooLargeError(maxBytes);
+        parts.push(decoder.decode(chunk, { stream: true }));
+      }
+      parts.push(decoder.decode());
+      return parts.join("");
+    } catch (err) {
+      if (typeof reader.cancel === "function") reader.cancel().catch(() => {});
+      throw err;
+    } finally {
+      if (typeof reader.releaseLock === "function") reader.releaseLock();
+    }
+  }
+  const text = await response.text();
+  if (new TextEncoder().encode(text).byteLength > maxBytes) {
+    throw new ResponseTooLargeError(maxBytes);
+  }
+  return text;
+}
+
+function t1ParentId(d) {
+  if (typeof d.parent_id !== "string" || !d.parent_id.startsWith("t1_")) return null;
+  const id = d.parent_id.slice(3);
+  return VALID_ID.test(id) ? id : null;
+}
+
+function getRepliesChildren(node) {
+  const replies = node && node.data && node.data.replies;
+  const children = replies && typeof replies === "object" && replies.data && replies.data.children;
+  return Array.isArray(children) ? children : [];
+}
+
+function ensureRepliesChildren(node) {
+  const replies = node.data.replies;
+  if (replies && typeof replies === "object" && replies.data && Array.isArray(replies.data.children)) {
+    return replies.data.children;
+  }
+  const children = [];
+  node.data.replies = { kind: "Listing", data: { children } };
+  return children;
+}
+
+function indexAttached(children, attachedById) {
+  const visited = new Set();
+  const stack = [{ list: children, depth: 0 }];
+  while (stack.length > 0) {
+    const { list, depth } = stack.pop();
+    if (!Array.isArray(list) || visited.has(list) || depth > MAX_TREE_DEPTH) continue;
+    visited.add(list);
+    for (let i = list.length - 1; i >= 0; i--) {
+      const c = list[i];
+      if (!c || c.kind !== "t1" || !c.data || typeof c.data !== "object") continue;
+      if (typeof c.data.id === "string" && c.data.id && !attachedById.has(c.data.id)) {
+        attachedById.set(c.data.id, c);
+      }
+      const kids = getRepliesChildren(c);
+      if (kids.length) stack.push({ list: kids, depth: depth + 1 });
+    }
+  }
+}
+
+function findCommentById(children, targetId) {
+  const visited = new Set();
+  const stack = [{ list: children, depth: 0 }];
+  while (stack.length > 0) {
+    const { list, depth } = stack.pop();
+    if (!Array.isArray(list) || visited.has(list) || depth > MAX_TREE_DEPTH) continue;
+    visited.add(list);
+    for (let i = list.length - 1; i >= 0; i--) {
+      const c = list[i];
+      if (!c || c.kind !== "t1" || !c.data || typeof c.data !== "object") continue;
+      if (c.data.id === targetId) return c;
+      const kids = getRepliesChildren(c);
+      if (kids.length) stack.push({ list: kids, depth: depth + 1 });
+    }
+  }
+  return null;
+}
+
+function moreChildIds(d) {
+  const seen = new Set();
+  const ids = [];
+  if (Array.isArray(d.children)) {
+    for (const id of d.children) {
+      if (typeof id === "string" && VALID_ID.test(id) && !seen.has(id)) {
+        seen.add(id);
+        ids.push(id);
+      }
+    }
+  }
+  return ids;
+}
+
+function mergeMoreIntoList(targetKids, incomingMore, expectedParent, attachedById, fetchedParentIds, queue) {
+  const md = (incomingMore && incomingMore.data && typeof incomingMore.data === "object") ? incomingMore.data : {};
+  if (expectedParent && typeof md.parent_id === "string" && md.parent_id !== expectedParent) return false;
+  const existingMoreIds = new Set();
+  let hasDepthCut = false;
+  for (const k of targetKids) {
+    if (!k || k.kind !== "more") continue;
+    const kd = (k.data && typeof k.data === "object") ? k.data : {};
+    const kcids = moreChildIds(kd);
+    if (kcids.length > 0) {
+      for (const id of kcids) existingMoreIds.add(id);
+    } else if (t1ParentId(kd) && kd.parent_id === expectedParent) {
+      hasDepthCut = true;
+    }
+  }
+  const cids = moreChildIds(md);
+  if (cids.length > 0) {
+    const fresh = cids.filter((id) => !attachedById.has(id) && !existingMoreIds.has(id));
+    if (fresh.length === 0) return false;
+    const origCount = Number.isFinite(md.count) && md.count > 0 ? md.count : 0;
+    const count = origCount > 0 ? Math.max(fresh.length, origCount - (cids.length - fresh.length)) : fresh.length;
+    const copy = {
+      ...incomingMore,
+      data: {
+        ...md,
+        id: fresh[0],
+        ...(typeof md.name === "string" ? { name: `t1_${fresh[0]}` } : {}),
+        count,
+        children: fresh,
+      },
+    };
+    targetKids.push(copy);
+    queue.push({ list: targetKids, node: copy, expectedParent });
+    return true;
+  }
+  const mp = t1ParentId(md);
+  if (!mp || expectedParent !== `t1_${mp}` || hasDepthCut || fetchedParentIds.has(mp)) return false;
+  const copy = { ...incomingMore, data: { ...md } };
+  targetKids.push(copy);
+  queue.push({ list: targetKids, node: copy, expectedParent });
+  return true;
+}
+
+// Merge any newly discovered t1 descendants and continuation "more" markers from an
+// incoming duplicate comment into the already-attached comment node so a shallower saved
+// branch (a -> b) gains deeper replies or continuation markers from a later branch fetch.
+function mergeIntoExisting(existing, incoming, attachedById, enqueueMores, fetchedParentIds, queue, ancestry = new Set(), depth = 0) {
+  if (depth > MAX_TREE_DEPTH) return false;
+  const existingId = existing && existing.data && typeof existing.data.id === "string" && existing.data.id
+    ? existing.data.id
+    : null;
+  const expectedParent = existingId ? `t1_${existingId}` : null;
+  let changed = false;
+  if (existingId) ancestry.add(existingId);
+  try {
+    for (const child of getRepliesChildren(incoming)) {
+      if (!child || typeof child !== "object") continue;
+      if (child.kind === "t1" && child.data && typeof child.data === "object") {
+        if (expectedParent && typeof child.data.parent_id === "string" && child.data.parent_id !== expectedParent) {
+          continue;
+        }
+        const cid = typeof child.data.id === "string" && child.data.id ? child.data.id : null;
+        if (cid && ancestry.has(cid)) continue;
+        if (cid && attachedById.has(cid)) {
+          if (mergeIntoExisting(attachedById.get(cid), child, attachedById, enqueueMores, fetchedParentIds, queue, ancestry, depth + 1)) {
+            changed = true;
+          }
+          continue;
+        }
+        const attached = attachSubtree(child, attachedById, enqueueMores, fetchedParentIds, queue, ancestry, depth + 1);
+        if (attached) {
+          const targetKids = ensureRepliesChildren(existing);
+          const firstMore = targetKids.findIndex((k) => k && k.kind === "more");
+          if (firstMore === -1) targetKids.push(attached);
+          else targetKids.splice(firstMore, 0, attached);
+          enqueueMores([attached], expectedParent);
+          changed = true;
+        }
+      } else if (child.kind === "more") {
+        const targetKids = ensureRepliesChildren(existing);
+        if (mergeMoreIntoList(targetKids, child, expectedParent, attachedById, fetchedParentIds, queue)) {
+          changed = true;
+        }
+      }
+    }
+  } finally {
+    if (existingId) ancestry.delete(existingId);
+  }
+  return changed;
+}
+
+function attachSubtree(node, attachedById, enqueueMores, fetchedParentIds, queue, ancestry = new Set(), depth = 0) {
+  if (depth > MAX_TREE_DEPTH) return null;
+  if (!node || node.kind !== "t1" || !node.data || typeof node.data !== "object") return null;
+  const id = typeof node.data.id === "string" && node.data.id ? node.data.id : null;
+  if (id && (attachedById.has(id) || ancestry.has(id))) return null;
+  const replies = node.data.replies;
+  const kids = replies && typeof replies === "object" && replies.data && Array.isArray(replies.data.children)
+    ? replies.data.children
+    : null;
+  const nextKids = kids ? [] : null;
+  const copy = { ...node, data: { ...node.data } };
+  if (kids) {
+    copy.data.replies = { ...replies, data: { ...replies.data, children: nextKids } };
+  }
+  if (id) {
+    attachedById.set(id, copy);
+    ancestry.add(id);
+  }
+  const childExpectedParent = id ? `t1_${id}` : null;
+  try {
+    if (!kids) return copy;
+    for (const child of kids) {
+      if (child && child.kind === "t1") {
+        if (childExpectedParent && child.data && typeof child.data.parent_id === "string"
+            && child.data.parent_id !== childExpectedParent) {
+          continue;
+        }
+        const cid = child.data && typeof child.data.id === "string" && child.data.id ? child.data.id : null;
+        if (cid && ancestry.has(cid)) continue;
+        if (cid && attachedById.has(cid)) {
+          mergeIntoExisting(attachedById.get(cid), child, attachedById, enqueueMores, fetchedParentIds, queue, ancestry, depth + 1);
+        } else {
+          const attached = attachSubtree(child, attachedById, enqueueMores, fetchedParentIds, queue, ancestry, depth + 1);
+          if (attached) nextKids.push(attached);
+        }
+      } else if (child && child.kind === "more") {
+        const md = (child.data && typeof child.data === "object") ? child.data : {};
+        if (!childExpectedParent || typeof md.parent_id !== "string" || md.parent_id === childExpectedParent) {
+          nextKids.push({ ...child, data: { ...md } });
+        }
+      }
+    }
+  } finally {
+    if (id) ancestry.delete(id);
+  }
+  return copy;
+}
+
+function countSubtree(node) {
+  let t1Count = 0;
+  let moreCount = 0;
+  const stack = [{ node, depth: 0 }];
+  while (stack.length > 0) {
+    const { node: c, depth } = stack.pop();
+    if (!c || typeof c !== "object" || depth > MAX_TREE_DEPTH) continue;
+    if (c.kind === "more") {
+      const d = (c.data && typeof c.data === "object") ? c.data : {};
+      if (Number.isFinite(d.count) && d.count > 0) moreCount += d.count;
+      else if (t1ParentId(d)) moreCount += 1;
+      continue;
+    }
+    if (c.kind !== "t1") continue;
+    t1Count += 1;
+    const kids = getRepliesChildren(c);
+    for (let i = kids.length - 1; i >= 0; i--) stack.push({ node: kids[i], depth: depth + 1 });
+  }
+  return { t1Count, moreCount };
+}
+
+function countMoreNodes(mores) {
+  let total = 0;
+  for (const m of mores) {
+    const d = (m && m.data && typeof m.data === "object") ? m.data : {};
+    if (Number.isFinite(d.count) && d.count > 0) total += d.count;
+    else if (t1ParentId(d)) total += 1;
+  }
+  return total;
+}
+
+// Validate the post's permalink before appending a comment id to it so a malformed,
+// comment-level, or foreign permalink in JSON can never steer a credentialed fetch
+// off-origin or to another post; fall back to Reddit's canonical short branch path.
+function branchBasePath(postId, permalink) {
+  if (typeof permalink === "string" && permalink.startsWith("/") && !permalink.startsWith("//")
+      && !permalink.includes("?") && !permalink.includes("#") && !permalink.includes("\\")) {
+    try {
+      const u = new URL(permalink, "https://www.reddit.com");
+      const m = u.pathname.match(POST_PERMALINK);
+      if (u.origin === "https://www.reddit.com" && !u.search && !u.hash
+          && m && m[1].toLowerCase() === postId.toLowerCase()) {
+        return u.pathname;
+      }
+    } catch { /* fall back */ }
+  }
+  return `/comments/${postId}/_/`;
+}
+
+// Follow collapsed "more" comment nodes in [post, comments] using signed-in .json branch
+// fetches, merging fetched subtrees in place up to maxFetches and maxDurationMs. Failures
+// and anything past the cap or budget stay in the tree as "more" nodes so notFetched()
+// and md.js's links stay accurate (note: Reddit's "more" count is an estimate, so adjusted
+// residual counts remain lower-bound estimates).
+export async function followMore(data, {
+  origin,
+  postId,
+  permalink,
+  fetch: doFetch = fetch,
+  maxFetches = REDDIT_MAX_MORE_FETCHES,
+  pauseMs = REDDIT_MORE_PAUSE_MS,
+  maxDurationMs = REDDIT_MORE_BUDGET_MS,
+  maxJsonBytes = MAX_JSON_BYTES,
+  sleep = defaultSleep,
+  now = defaultNow,
+  timeoutMs = 30_000,
+} = {}) {
+  const topChildren = data && data[1] && data[1].data && data[1].data.children;
+  if (!Array.isArray(topChildren)) return { merged: false, fetches: 0, stopReason: "done" };
+  if (maxFetches <= 0) return { merged: false, fetches: 0, stopReason: "cap" };
+
+  const deadline = now() + maxDurationMs;
+  const basePath = branchBasePath(postId, permalink);
+  const attachedById = new Map();
+  indexAttached(topChildren, attachedById);
+  const fetchedParentIds = new Set();
+  const fetchedCommentIds = new Set();
+
+  let fetches = 0;
+  let merged = false;
+  let stopped = false;
+  let stopReason = null;
+  let hitCap = false;
+  let consecutiveErrors = 0;
+
+  const stopWith = (reason) => {
+    stopped = true;
+    if (!stopReason) stopReason = reason;
+  };
+
+  const recordError = () => {
+    consecutiveErrors++;
+    if (consecutiveErrors >= 2) stopWith("errors");
+  };
+
+  async function fetchBranch(commentId) {
+    const remainingBeforePause = deadline - now();
+    if (remainingBeforePause <= 0) {
+      stopWith("budget");
+      return { kind: "stop" };
+    }
+    if (fetches > 0 && pauseMs > 0) {
+      await sleep(Math.min(pauseMs, remainingBeforePause));
+      if (deadline - now() <= 0) {
+        stopWith("budget");
+        return { kind: "stop" };
+      }
+    }
+    fetches++;
+    const reqTimeout = Math.min(timeoutMs, Math.max(1, deadline - now()));
+    const url = `${origin}${basePath}${commentId}.json?raw_json=1&limit=500`;
+    let r;
+    try {
+      r = await doFetch(url, { credentials: "include", signal: AbortSignal.timeout(reqTimeout) });
+    } catch (e) {
+      if (e && (e.name === "TimeoutError" || e.name === "AbortError")) {
+        stopWith("timeout");
+        return { kind: "stop" };
+      }
+      recordError();
+      return { kind: stopped ? "stop" : "error" };
+    }
+    if (r.status === 403 || r.status === 429) {
+      if (r.body && typeof r.body.cancel === "function") r.body.cancel().catch(() => {});
+      stopWith("rate_limit");
+      return { kind: "stop" };
+    }
+    if (!r.ok) {
+      if (r.body && typeof r.body.cancel === "function") r.body.cancel().catch(() => {});
+      if (r.status >= 500) {
+        recordError();
+        return { kind: stopped ? "stop" : "error" };
+      }
+      consecutiveErrors = 0;
+      return { kind: "missing" };
+    }
+    let bodyText;
+    try {
+      bodyText = await readTextWithByteLimit(r, maxJsonBytes);
+    } catch (e) {
+      if (e instanceof ResponseTooLargeError) {
+        recordError();
+        return { kind: stopped ? "stop" : "invalid" };
+      }
+      if (e && (e.name === "TimeoutError" || e.name === "AbortError")) {
+        stopWith("timeout");
+        return { kind: "stop" };
+      }
+      recordError();
+      return { kind: stopped ? "stop" : "error" };
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(bodyText);
+    } catch {
+      recordError();
+      return { kind: stopped ? "stop" : "invalid" };
+    }
+    let branchPost;
+    try {
+      branchPost = postOf(parsed);
+    } catch {
+      recordError();
+      return { kind: stopped ? "stop" : "invalid" };
+    }
+    if (typeof branchPost.id !== "string" || branchPost.id.toLowerCase() !== postId.toLowerCase()) {
+      recordError();
+      return { kind: stopped ? "stop" : "invalid" };
+    }
+    const children = parsed[1] && parsed[1].data && parsed[1].data.children;
+    if (!Array.isArray(children)) {
+      recordError();
+      return { kind: stopped ? "stop" : "invalid" };
+    }
+    consecutiveErrors = 0;
+    return { kind: "ok", children };
+  }
+
+  const queue = [];
+  let qHead = 0;
+  function enqueueMores(children, expectedParent) {
+    const visited = new Set();
+    const stack = [{ list: children, idx: 0, parent: expectedParent, depth: 0 }];
+    while (stack.length > 0) {
+      const frame = stack[stack.length - 1];
+      if (!Array.isArray(frame.list) || frame.depth > MAX_TREE_DEPTH) {
+        stack.pop();
+        continue;
+      }
+      if (frame.idx === 0) {
+        if (visited.has(frame.list)) {
+          stack.pop();
+          continue;
+        }
+        visited.add(frame.list);
+      }
+      if (frame.idx >= frame.list.length) {
+        stack.pop();
+        continue;
+      }
+      const c = frame.list[frame.idx++];
+      if (!c || typeof c !== "object") continue;
+      if (c.kind === "more") {
+        queue.push({ list: frame.list, node: c, expectedParent: frame.parent });
+      } else if (c.kind === "t1") {
+        const cid = c.data && typeof c.data.id === "string" && c.data.id ? c.data.id : null;
+        const kids = getRepliesChildren(c);
+        if (kids.length) {
+          stack.push({ list: kids, idx: 0, parent: cid ? `t1_${cid}` : null, depth: frame.depth + 1 });
+        }
+      }
+    }
+  }
+  enqueueMores(topChildren, `t3_${postId}`);
+
+  while (qHead < queue.length && !stopped && fetches < maxFetches) {
+    if (deadline - now() <= 0) {
+      stopWith("budget");
+      break;
+    }
+    const { list, node, expectedParent } = queue[qHead++];
+    const idx = list.indexOf(node);
+    if (idx === -1) continue;
+
+    const d = (node.data && typeof node.data === "object") ? node.data : {};
+    const t1Pid = t1ParentId(d);
+    const origCount = Number.isFinite(d.count) && d.count > 0 ? d.count : 0;
+    const childIds = moreChildIds(d);
+    if (childIds.length === 0 && !t1Pid) continue;
+    // Refuse to expand a marker whose parent_id disagrees with the list that holds it.
+    if (expectedParent && typeof d.parent_id === "string" && d.parent_id !== expectedParent) continue;
+
+    // Path 1: fetch the t1 parent comment's branch JSON once. One request resolves both
+    // depth cuts (count: 0) and most collapsed sibling batches under that comment.
+    if (t1Pid && expectedParent === `t1_${t1Pid}` && !fetchedParentIds.has(t1Pid)) {
+      fetchedParentIds.add(t1Pid);
+      const outcome = await fetchBranch(t1Pid);
+      if (outcome.kind === "stop") break;
+      const target = outcome.kind === "ok" ? findCommentById(outcome.children, t1Pid) : null;
+      if (!target) {
+        // Non-terminal miss on the parent: fall back to direct child IDs if any remain.
+        if (childIds.length > 0 && !stopped) {
+          if (fetches < maxFetches) queue.push({ list, node, expectedParent });
+          else hitCap = true;
+        }
+        continue;
+      }
+      const fetchedReplies = getRepliesChildren(target);
+      const newT1s = [];
+      const fetchedMores = [];
+      let mergedExisting = false;
+      for (const c of fetchedReplies) {
+        if (c && c.kind === "t1") {
+          if (c.data && typeof c.data.parent_id === "string" && c.data.parent_id !== expectedParent) continue;
+          const cid = c.data && typeof c.data.id === "string" && c.data.id ? c.data.id : null;
+          if (cid && attachedById.has(cid)) {
+            if (mergeIntoExisting(attachedById.get(cid), c, attachedById, enqueueMores, fetchedParentIds, queue)) {
+              mergedExisting = true;
+            }
+          } else {
+            const attached = attachSubtree(c, attachedById, enqueueMores, fetchedParentIds, queue);
+            if (attached) newT1s.push(attached);
+          }
+        } else if (c && c.kind === "more") {
+          const md = (c.data && typeof c.data === "object") ? c.data : {};
+          if (typeof md.parent_id !== "string" || md.parent_id === expectedParent) {
+            fetchedMores.push({ ...c, data: { ...md } });
+          }
+        }
+      }
+
+      if (childIds.length > 0) {
+        // Reconcile the original placeholder's named children against what is now attached
+        // or covered by returned "more" nodes so unresolved IDs are never silently dropped.
+        const coveredByFetchedMores = new Set();
+        for (const m of fetchedMores) {
+          for (const cid of moreChildIds((m && m.data) || {})) coveredByFetchedMores.add(cid);
+        }
+        const unresolved = childIds.filter((cid) => !attachedById.has(cid));
+        const uncovered = unresolved.filter((cid) => !coveredByFetchedMores.has(cid));
+        if (newT1s.length === 0 && !mergedExisting && uncovered.length === childIds.length) {
+          if (!stopped) {
+            if (fetches < maxFetches) queue.push({ list, node, expectedParent });
+            else hitCap = true;
+          }
+          continue;
+        }
+        const replacement = [...newT1s, ...fetchedMores];
+        let residualMore = null;
+        if (uncovered.length > 0) {
+          let loadedCount = 0;
+          let nestedMoreCount = 0;
+          for (const n of newT1s) {
+            const stats = countSubtree(n);
+            loadedCount += stats.t1Count;
+            nestedMoreCount += stats.moreCount;
+          }
+          const fetchedMoreCount = countMoreNodes(fetchedMores);
+          const remainingCount = origCount > 0
+            ? Math.max(uncovered.length, origCount - loadedCount - nestedMoreCount - fetchedMoreCount)
+            : uncovered.length;
+          residualMore = {
+            ...node,
+            data: {
+              ...d,
+              id: uncovered[0],
+              ...(typeof d.name === "string" ? { name: `t1_${uncovered[0]}` } : {}),
+              count: remainingCount,
+              children: uncovered,
+            },
+          };
+          replacement.push(residualMore);
+        }
+        list.splice(idx, 1, ...replacement);
+        merged = true;
+        enqueueMores(newT1s, expectedParent);
+        for (const m of fetchedMores) queue.push({ list, node: m, expectedParent });
+        if (residualMore) queue.push({ list, node: residualMore, expectedParent });
+      } else if (newT1s.length > 0 || mergedExisting) {
+        list.splice(idx, 1, ...newT1s, ...fetchedMores);
+        merged = true;
+        enqueueMores(newT1s, expectedParent);
+        for (const m of fetchedMores) queue.push({ list, node: m, expectedParent });
+      } else if (fetchedMores.length > 0) {
+        // Depth cut returned only "more" nodes: accept if any carries an actionable target.
+        const actionable = fetchedMores.some((m) => {
+          const md = (m && m.data && typeof m.data === "object") ? m.data : {};
+          const mp = t1ParentId(md);
+          return moreChildIds(md).length > 0 || (mp && !fetchedParentIds.has(mp));
+        });
+        if (actionable) {
+          list.splice(idx, 1, ...fetchedMores);
+          merged = true;
+          for (const m of fetchedMores) queue.push({ list, node: m, expectedParent });
+        }
+      }
+      continue;
+    }
+
+    // Path 2: top-level "more" (parent_id t3_*) or a parent fetch that left named child
+    // IDs unresolved — fetch one candidate per turn (round-robin across placeholders) and
+    // reconcile remaining IDs against attachedById after each fetch.
+    if (childIds.length === 0) continue;
+    const alreadyAttached = [];
+    const candidates = [];
+    for (const cid of childIds) {
+      if (attachedById.has(cid)) alreadyAttached.push(cid);
+      else if (!fetchedCommentIds.has(cid)) candidates.push(cid);
+    }
+
+    if (candidates.length === 0) {
+      if (alreadyAttached.length === childIds.length) {
+        list.splice(idx, 1);
+        merged = true;
+      } else if (alreadyAttached.length > 0) {
+        const remainingIds = childIds.filter((cid) => !attachedById.has(cid));
+        const remainingCount = origCount > 0
+          ? Math.max(remainingIds.length, origCount - alreadyAttached.length)
+          : remainingIds.length;
+        list.splice(idx, 1, {
+          ...node,
+          data: {
+            ...d,
+            id: remainingIds[0],
+            ...(typeof d.name === "string" ? { name: `t1_${remainingIds[0]}` } : {}),
+            count: remainingCount,
+            children: remainingIds,
+          },
+        });
+        merged = true;
+      }
+      continue;
+    }
+
+    const cid = candidates[0];
+    fetchedCommentIds.add(cid);
+    const outcome = await fetchBranch(cid);
+    let attachedNode = null;
+    let loadedCount = 0;
+    let nestedMoreCount = 0;
+    if (outcome.kind === "ok") {
+      const found = findCommentById(outcome.children, cid);
+      const parentOk = Boolean(
+        found
+        && expectedParent
+        && typeof found.data.parent_id === "string"
+        && found.data.parent_id === expectedParent,
+      );
+      if (parentOk) {
+        attachedNode = attachSubtree(found, attachedById, enqueueMores, fetchedParentIds, queue);
+        if (attachedNode) {
+          const stats = countSubtree(attachedNode);
+          loadedCount = stats.t1Count;
+          nestedMoreCount = stats.moreCount;
+        }
+      }
+    }
+
+    const remainingIds = childIds.filter((id) => !attachedById.has(id));
+    if (!attachedNode && remainingIds.length === childIds.length) {
+      if (!stopped && remainingIds.some((id) => !fetchedCommentIds.has(id))) {
+        if (fetches < maxFetches) queue.push({ list, node, expectedParent });
+        else hitCap = true;
+      }
+      continue;
+    }
+
+    merged = true;
+    if (remainingIds.length === 0) {
+      list.splice(idx, 1, ...(attachedNode ? [attachedNode] : []));
+    } else {
+      const remainingCount = origCount > 0
+        ? Math.max(remainingIds.length, origCount - loadedCount - nestedMoreCount - alreadyAttached.length)
+        : remainingIds.length;
+      const restMore = {
+        ...node,
+        data: {
+          ...d,
+          id: remainingIds[0],
+          ...(typeof d.name === "string" ? { name: `t1_${remainingIds[0]}` } : {}),
+          count: remainingCount,
+          children: remainingIds,
+        },
+      };
+      list.splice(idx, 1, ...(attachedNode ? [attachedNode] : []), restMore);
+      if (!stopped && remainingIds.some((id) => !fetchedCommentIds.has(id))) {
+        if (fetches < maxFetches) queue.push({ list, node: restMore, expectedParent });
+        else hitCap = true;
+      }
+    }
+    if (attachedNode) enqueueMores([attachedNode], expectedParent);
+  }
+
+  if (!stopReason && (hitCap || (fetches >= maxFetches && qHead < queue.length))) {
+    stopReason = "cap";
+  }
+  return { merged, fetches, stopReason: stopReason || "done" };
+}
+
+export async function preparePostJson(tabUrl, {
+  fetch: doFetch = fetch,
+  maxMoreFetches = REDDIT_MAX_MORE_FETCHES,
+  morePauseMs = REDDIT_MORE_PAUSE_MS,
+  moreBudgetMs = REDDIT_MORE_BUDGET_MS,
+  maxJsonBytes = MAX_JSON_BYTES,
+  sleep = defaultSleep,
+  now = defaultNow,
+  branchTimeoutMs = 30_000,
+} = {}) {
   const here = new URL(tabUrl);
-  // the pathname pattern alone would accept any host: pin the two the manifest covers,
-  // so a lookalike page can't draw a credentialed fetch to its own origin
-  if (!/^(www|old)\.reddit\.com$/.test(here.hostname)) {
+  // the pathname pattern alone would accept any host/scheme/port: pin the two HTTPS
+  // origins the manifest covers, so a lookalike or non-https URL can't draw a
+  // credentialed fetch
+  if (here.protocol !== "https:" || here.port || !/^(www|old)\.reddit\.com$/.test(here.hostname)) {
     throw new Error("Not a reddit post page — open the post on www.reddit.com or old.reddit.com and click again.");
   }
   const id = here.pathname.match(POST_PATHNAME);
@@ -33,11 +754,17 @@ export async function preparePostJson(tabUrl, { fetch: doFetch = fetch } = {}) {
   } catch (e) {
     throw unreachable(e);
   }
-  if (!r.ok) throw new Error(`reddit answered ${r.status}; try again from old.reddit.com/comments/${id[1]}`);
+  if (!r.ok) {
+    if (r.body && typeof r.body.cancel === "function") r.body.cancel().catch(() => {});
+    throw new Error(`reddit answered ${r.status}; try again from old.reddit.com/comments/${id[1]}`);
+  }
   let text;
   try {
-    text = await r.text();
+    text = await readTextWithByteLimit(r, maxJsonBytes);
   } catch (e) {
+    if (e instanceof ResponseTooLargeError) {
+      throw new Error(`reddit's answer for post ${id[1]} is over ${REDDIT_JSON_CAP_MB} MB`);
+    }
     throw unreachable(e);
   }
   let data;
@@ -49,11 +776,29 @@ export async function preparePostJson(tabUrl, { fetch: doFetch = fetch } = {}) {
     // this guard is for the popup flow, which has no console to see it fail in.)
     throw new Error(`reddit answered with a page, not this post's JSON — try again from old.reddit.com/comments/${id[1]}`);
   }
-  // the .md is rendered here, before anything downloads: a 200 that parses but isn't a
-  // post page used to land as junk json — now the save refuses with the CLI-voiced
-  // wrapper (md.js's own message inside), so Chrome never writes a file that can't be read
-  // the count is taken inside the try too: an odd shape (children not a list) is the
-  // same not-this-post's-data refusal, not a bare TypeError
+  // validate the post and comment listing shape before following branches or rendering:
+  // a 200 that parses but isn't a post page (or has non-list children) refuses in the
+  // CLI-voiced wrapper, so Chrome never writes an unreadable file or fetches bogus branches
+  let post;
+  try {
+    post = postOf(data);
+    notFetched(data);
+  } catch (e) {
+    throw new Error(`reddit answered with something that isn't this post's data — try again from old.reddit.com/comments/${id[1]} (${e && e.message || e})`);
+  }
+  const { merged } = await followMore(data, {
+    origin: here.origin,
+    postId: id[1],
+    permalink: post.permalink,
+    fetch: doFetch,
+    maxFetches: maxMoreFetches,
+    pauseMs: morePauseMs,
+    maxDurationMs: moreBudgetMs,
+    maxJsonBytes,
+    sleep,
+    now,
+    timeoutMs: branchTimeoutMs,
+  });
   let mdText, nf, imgs;
   try {
     nf = notFetched(data);
@@ -62,11 +807,12 @@ export async function preparePostJson(tabUrl, { fetch: doFetch = fetch } = {}) {
   } catch (e) {
     throw new Error(`reddit answered with something that isn't this post's data — try again from old.reddit.com/comments/${id[1]} (${e && e.message || e})`);
   }
+  const jsonText = merged ? JSON.stringify(data) : text;
   return {
     id: id[1],
     data,
     images: imgs,
-    url: URL.createObjectURL(new Blob([text], { type: "application/json" })),
+    url: URL.createObjectURL(new Blob([jsonText], { type: "application/json" })),
     name: `reddit-${id[1]}.json`,
     mdUrl: URL.createObjectURL(new Blob([mdText], { type: "text/markdown" })),
     mdName: `reddit-${id[1]}.md`,

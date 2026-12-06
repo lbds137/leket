@@ -364,8 +364,10 @@ const REDDIT_USAGE = `usage: leket reddit <post-url> [--out DIR] [--file PATH]
   linked relatively; one that can't be saved keeps its remote link (and an earlier
   save's copy of it stays). Up to ${REDDIT_MAX_IMAGES} images, ${REDDIT_IMAGES_CAP_MB} MB in all.
   <post-url>        a post on reddit.com (www, old, new, np, m, sh, i) or redd.it, or a share link
-                    (/r/SUB/s/CODE). Reddit usually refuses a logged-out fetch (HTTP
-                    403): then save the post with the extension and use --from-json.
+                    (/r/SUB/s/CODE). Reddit may block logged-out .json fetches (HTTP
+                    403); if so, save the post while signed in with the Leket extension
+                    (which also follows collapsed reply branches up to a cap) and pass
+                    its reddit-<id>.json to --from-json.
   --from-json FILE  the post's .json as the extension saves it (reddit-<id>.json)
   --file PATH       write the Markdown to PATH instead of into DIR (its images in PATH
                     minus .md, plus -images); --file - prints it and fetches no images
@@ -1755,9 +1757,14 @@ export async function fetchRedditPost(address, { fetch: doFetch = fetch } = {}) 
     const got = await redditGet(u, doFetch, { stopAtPost: true });
     id = redditPostId(got.url);
     if (got.r) dropBody(got.r);
-    if (!id) throw new Error(`${u.href} didn't lead to a post${got.r ? ` (reddit answered ${got.r.status})` : ""}`);
+    if (!id) {
+      const signedInHint = got.r && (got.r.status === 403 || got.r.status === 429)
+        ? "; open it while signed in and save with the Leket extension"
+        : "";
+      throw new Error(`${u.href} didn't lead to a post${got.r ? ` (reddit answered ${got.r.status})` : ""}${signedInHint}`);
+    }
   }
-  const fromJson = `save the post with the Leket extension (it writes reddit-${id}.json), then run leket reddit --from-json reddit-${id}.json`;
+  const fromJson = `save the post while signed in with the Leket extension (it writes reddit-${id}.json), then run leket reddit --from-json reddit-${id}.json`;
   const { r } = await redditGet(new URL(`https://www.reddit.com/comments/${id}.json?raw_json=1&limit=500`), doFetch);
   if (!r.ok) dropBody(r);
   if (r.status === 403 || r.status === 429) throw new Error(`reddit refused a logged-out fetch (HTTP ${r.status}); ${fromJson}`);
