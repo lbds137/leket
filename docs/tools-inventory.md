@@ -56,7 +56,7 @@ input format only; the exact script paths are kept privately with the Leket sess
 | O | claude.ai data export → Markdown | **DEFERRED (gap, nothing to move)** | No converter exists; the export sits unconverted. Becomes `leket convert claude` when Lila wants that archive readable. |
 | P | Chat-archive → memory-import JSON; a Discord server channel lister | **OUT** | Feed one bot project's import pipeline. |
 | Q | Google Takeout extract/plan/verify family, Discord data-package unpacker | **OUT** (tentative, as listed in TASK-32) | They place Takeout contents into Drive folders against that project's own plan files and decisions; no conversion, and not usable standalone. |
-| R | The Discord console mirror in the personal archive project | **IN** (Lila 11-30) | Its only addition is a private in-page redaction pass; the owner moves that to its own ingest of Leket's zip, which it trashes after redacting. Leket's path already ships; the owner retires its copy. |
+| R | The Discord console mirror in the personal archive project | **RETIRED 2026-12-05** (ruled IN 11-30) | Its only addition was a private in-page redaction pass; the owner now ingests Leket's Discord zip directly, redacts on ingest and trashes the raw zip, and has retired its console copy. The `collector.js` mirroring rule is ended. |
 
 ## Ruling (Lila 2026-11-26)
 

@@ -6,7 +6,7 @@ title: >-
 status: Done
 assignee: []
 created_date: '2026-11-25T19:44:00Z'
-updated_date: '2026-11-30T21:24:00Z'
+updated_date: '2026-12-06T00:04:54Z'
 labels:
   - epic
 dependencies: []
@@ -50,4 +50,6 @@ Owners of G, I and J told 2026-11-26 to retire them (Deck's TASK-395 carries it;
 2026-11-30: row R (the archive session's Discord console mirror) ruled IN by Lila: retire into Leket's existing Discord zip; the archive session redacts on ingest and trashes the raw zip. Leket's path already ships, so the archive session was told the same day (SendMessage); the redaction code stays in the archive repo. When the archive session confirms the retirement, the collector.js mirroring rule (CLAUDE.md, role Charter) ends.
 
 2026-11-30: closed; all three acceptance criteria met. Remaining open child TASK-32.16 (low) stands alone. Deferrals moved to their own tasks: row O -> TASK-80, row D's site module -> TASK-81. Row R's retirement (archive session confirming) still ends the collector.js mirroring rule; that rule's text in CLAUDE.md/Charter is the reminder.
+
+2026-12-05: row R closed — the archive session confirmed it now ingests Leket's Discord zip directly and retired its Discord console mirror. Removed the collector.js mirroring rule from CLAUDE.md, docs/tools-inventory.md, docs/leket-design.md, docs/etsy-script-spec.md, and the role Charter (Etsy mirroring remains).
 <!-- SECTION:NOTES:END -->
