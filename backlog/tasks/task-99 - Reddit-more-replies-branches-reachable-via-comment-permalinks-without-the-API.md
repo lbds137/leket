@@ -1,10 +1,10 @@
 ---
 id: TASK-99
 title: Reddit more-replies branches reachable via comment permalinks without the API
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-04T18:10:24Z'
-updated_date: '2026-12-04T18:29:16Z'
+updated_date: '2026-12-06T02:04:57Z'
 labels: []
 dependencies: []
 priority: medium
@@ -43,4 +43,6 @@ Scope line for any design: a session-reuse mode must be read-only by constructio
 12-04 Chats amendment — strengthens the resequencing, reopens nothing: the automation (agent) browser profile is NOT signed in to reddit any more; the session has lapsed. Verified by Chats with three in-page reads (app element carries no logged-in attribute; device id is the zero-prefixed logged-out form; log-in and sign-up prompts present in body text), re-checked after a visible start — a windowed instance, which rules out the known keyring/headless artifact that once made a profile present as logged out. Consequences recorded: (a) every fetch in the probes ran logged out, as intended — the probe-1 answer stands exactly as recorded; (b) any session-reuse mode carries a RECURRING human prerequisite: someone signs the profile in by hand in a window (start, sign in, stop) and it lapses again — a maintenance cost on the feature, not a one-time setup, and no lane can perform it; (c) the comment-permalink route as primary is better supported still: it needs no session, so nothing can break when one expires. Whether the profile gets re-signed-in is the owner call, made only if the session-reuse route is ever picked up — no ask filed; entering credentials is not a session job.
 
 12-04 Chats follow-up — end-to-end result (Lila re-signed the automation profile in by hand, her call; body checks and the CLI run are Chats session output, relayed): with a session live, a page-context fetch of the .json path returns HTTP 200 with the full thread — 396 KB for a ~500-comment post — so the earlier 403 was purely auth, exactly as recorded; origin and bot detection played no part in it. leket reddit --from-json consumed that file unmodified: 60 KB Markdown transcript, no errors, and notFetched() reports 3 unfetched branches where the rendered HTML page folded away 20 — the gap accounting pays for itself: a high limit on the JSON route recovers most of what the page hides. Route shape now: JSON with a high limit FIRST, permalink fetch only as mop-up for whatever notFetched() still reports — cheaper and more faithful than either route alone. Rough edge if a --via-browser mode is ever built: the wrapper CLI returns the body as one JSON-encoded string inside a fenced block — survived 396 KB untruncated, but it needs a decode step (split on the fence, decode the string literal, write the file) before --from-json takes it; writing the body straight to a file is the part worth owning, the fetch itself is one line. Session-reuse stays sequenced after, hand sign-in cost as noted above; note the agent profile NOW carries a live session (signed in by hand today), so that cost is currently being paid.
+
+2026-12-05 probe + Lila ruling: logged-out Node fetch of www/old.reddit.com .json and HTML comment permalinks all returned HTTP 403; Lila scoped TASK-99 to extension-side capped follow-more via signed-in .json branch fetches + CLI --help/403 wording (no CLI --via-browser). Shipped in 0.20.53 (PR #344, merged 74a26e8; cloud-test green task99-r2-1083cd3da9-20261206T015719Z, tree eb2d8afc68).
 <!-- SECTION:NOTES:END -->
