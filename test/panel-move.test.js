@@ -622,6 +622,88 @@ test("a panel attach() met before insertion still gets its corner (forced settle
   assert.equal(corner(panel), "64px 12px auto auto");
 });
 
+test("a panel detached at attach() takes its stored corner while still detached, without sliding or announcing", async () => {
+  const { panel } = panelWithHeading();
+  panel.connected = false;
+  const slides = [];
+  panel.animate = () => { const a = { cancelled: false, cancel() { this.cancelled = true; } }; slides.push(a); return a; };
+  const { api, writes } = await load({ stored: { "panelCorner:leket-messenger-panel": "bottom-left" } });
+  api.attach(panel);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(corner(panel), "auto auto 12px 12px", "stored corner was dropped on a detached-at-attach panel");
+  assert.equal(panel.dataset.leketCorner, "bottom-left");
+  assert.equal(slides.length, 0, "stored corner on a detached panel slid");
+  assert.deepEqual(writes, []);
+  assert.equal(live(panel).textContent, "");
+  // once inserted, a click on Move advances clockwise from the stored corner (bottom-left -> top-left)
+  panel.connected = true;
+  grip(panel).fire("click");
+  assert.equal(corner(panel), "64px auto auto 12px");
+  assert.equal(panel.dataset.leketCorner, "top-left");
+
+  // an invalid stored value on a detached panel leaves the default corner
+  const invalid = panelWithHeading("leket-panel");
+  invalid.panel.connected = false;
+  const { api: invalidApi } = await load({ stored: { "panelCorner:leket-panel": "middle" } });
+  invalidApi.attach(invalid.panel);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(corner(invalid.panel), "64px 12px auto auto");
+});
+
+test("a panel detached at attach() and inserted before storage resolves applies the stored corner unless the user moved it first", async () => {
+  // user moves the panel after insertion, before storage resolves: user move wins
+  const raced = panelWithHeading();
+  raced.panel.connected = false;
+  let releaseRaced;
+  const gateRaced = new Promise((r) => { releaseRaced = r; });
+  const { api: racedApi } = await load({
+    stored: { "panelCorner:leket-messenger-panel": "bottom-left" },
+    gate: gateRaced,
+  });
+  racedApi.attach(raced.panel);
+  raced.panel.connected = true;
+  grip(raced.panel).fire("click"); // top-right -> bottom-right
+  assert.equal(corner(raced.panel), "auto 12px 12px auto");
+  releaseRaced();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(corner(raced.panel), "auto 12px 12px auto", "late stored corner overwrote user move after insertion");
+
+  // no user move before storage resolves: stored corner lands cleanly without saving or announcing
+  const inserted = panelWithHeading();
+  inserted.panel.connected = false;
+  let releaseInserted;
+  const gateInserted = new Promise((r) => { releaseInserted = r; });
+  const loadInserted = await load({
+    stored: { "panelCorner:leket-messenger-panel": "top-left" },
+    gate: gateInserted,
+  });
+  loadInserted.api.attach(inserted.panel);
+  inserted.panel.connected = true;
+  releaseInserted();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(corner(inserted.panel), "64px auto auto 12px");
+  assert.deepEqual(loadInserted.writes, []);
+  assert.equal(live(inserted.panel).textContent, "");
+});
+
+test("a panel connected at attach() and removed before storage resolves skips the stored corner", async () => {
+  const { panel } = panelWithHeading();
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const { writes } = await load({
+    panels: { "leket-messenger-panel": panel },
+    stored: { "panelCorner:leket-messenger-panel": "bottom-left" },
+    gate,
+  });
+  panel.connected = false;
+  release();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(corner(panel), "64px 12px auto auto", "connected-then-detached panel settled after teardown");
+  assert.equal(panel.dataset.leketCorner, "top-right");
+  assert.deepEqual(writes, []);
+  assert.equal(live(panel).textContent, "");
+});
+
 test("a captured drag's pointerup delivered at document, then again at the handle, ends the drag once", async () => {
   // with capture up, the browser delivers pointerup at document (capture phase) first,
   // then at the capture target; the second delivery must be a no-op

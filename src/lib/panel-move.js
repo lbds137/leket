@@ -69,6 +69,7 @@
 
   function attach(panel) {
     if (!panel || panel.querySelector("[data-leket-move]")) return;
+    const detachedAtAttach = !panel.isConnected;
     let corner = valid(panel.dataset.leketCorner) ? panel.dataset.leketCorner : "top-right";
     // a move made before the stored corner arrives wins over it; a put-down is not a move
     let moved = false;
@@ -104,8 +105,9 @@
     const stopSlide = () => { if (sliding) { sliding.cancel(); sliding = null; } };
     // `animate`: a move she made (a click, a key, a drag let go or called off) slides;
     // the first placement and a stored corner arriving at load just land. `force`: the
-    // initial placement runs while the panel may not be in the page yet (attach() can
-    // meet a panel before its collector inserts it), so it places anyway
+    // initial placement and a stored corner resolving before insertion run while the
+    // panel is not in the page yet (attach() can meet a panel before its collector
+    // inserts it), so they place anyway
     const settle = (to, save = true, animate = save, force = false) => {
       if (!force && !panel.isConnected) { stopSlide(); return; }
       corner = to;
@@ -246,8 +248,15 @@
     if (store) {
       store.get(storageKey(panel)).then((got) => {
         const saved = got && got[storageKey(panel)];
-        // not over a move already made, nor mid-drag (the drag settles where it's let go)
-        if (!moved && !drag && valid(saved) && panel.isConnected) settle(saved, false);
+        // not over a move already made, nor mid-drag (the drag settles where it's let go).
+        // A panel detached at attach() takes its stored corner before insertion (without an
+        // observer to distinguish never-inserted from inserted-then-removed, only inline
+        // style/dataset update since save and animate are false); one connected at attach()
+        // and later removed stays untouched
+        if (moved || drag || !valid(saved)) return;
+        const connected = panel.isConnected;
+        if (!connected && !detachedAtAttach) return;
+        settle(saved, false, false, !connected);
       }, () => { /* no stored corner: the default stays */ });
     }
   }
