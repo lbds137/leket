@@ -111,7 +111,7 @@ const reset = () => {
 };
 
 const { commands } = await import("../src/modules/reddit/json.js");
-const { preparePostJson, fetchImage, isPrivateHost } = await import("../src/modules/reddit/prepare.js");
+const { preparePostJson, followMore, fetchImage, isPrivateHost } = await import("../src/modules/reddit/prepare.js");
 const { downloadPrepared } = await import("../src/modules/reddit/download.js");
 const { render } = await import("../src/modules/reddit/md.js");
 
@@ -309,6 +309,551 @@ test("preparePostJson returns id, data and savable images for gallery, single-im
     { n: 1, u: "https://i.redd.it/one.png", ext: ".png" },
     { n: 3, u: "https://preview.redd.it/three.jpg", ext: ".jpg" },
   ]);
+});
+
+// --- followMore via preparePostJson: capped signed-in .json branch fetches
+
+const t1 = (id, body, replies = [], parentId) => ({
+  kind: "t1",
+  data: {
+    id,
+    ...(parentId ? { parent_id: parentId } : {}),
+    author: `user_${id}`,
+    score: 2,
+    created_utc: 1699000100,
+    body,
+    replies: replies.length ? { kind: "Listing", data: { children: replies } } : "",
+  },
+});
+
+const okJson = (body) => ({ ok: true, status: 200, text: async () => JSON.stringify(body) });
+
+test("preparePostJson follows collapsed t1 branches and nested depth cuts, deduplicates, paces fetches, and updates both json and md blobs", async () => {
+  const initial = postPage({}, [
+    t1("c1", "root comment", [
+      t1("c1a", "already loaded"),
+      { kind: "more", data: { count: 2, parent_id: "t1_c1", children: ["c1b", "c1c"] } },
+    ]),
+  ]);
+  const branchC1 = postPage({}, [
+    t1("c1", "root comment", [
+      t1("c1a", "already loaded"),
+      t1("c1b", "loaded branch b", [
+        { kind: "more", data: { count: 0, parent_id: "t1_c1b", children: [] } },
+      ]),
+      t1("c1c", "loaded branch c"),
+    ]),
+  ]);
+  const branchC1b = postPage({}, [
+    t1("c1b", "loaded branch b", [
+      t1("c1b1", "deep reply past cut"),
+    ]),
+  ]);
+  const calls = [];
+  const sleeps = [];
+  const fetch = async (url, opts) => {
+    calls.push({ url, opts });
+    if (url.endsWith("/comments/abc123.json?raw_json=1&limit=500")) return okJson(initial);
+    if (url.endsWith("/r/x/comments/abc123/a_post/c1.json?raw_json=1&limit=500")) return okJson(branchC1);
+    if (url.endsWith("/r/x/comments/abc123/a_post/c1b.json?raw_json=1&limit=500")) return okJson(branchC1b);
+    throw new Error(`unexpected url: ${url}`);
+  };
+  const realCreate = URL.createObjectURL;
+  const blobs = [];
+  URL.createObjectURL = (b) => { blobs.push(b); return realCreate(b); };
+  let prep;
+  try {
+    prep = await preparePostJson("https://old.reddit.com/r/x/comments/abc123/a_post/", {
+      fetch,
+      morePauseMs: 50,
+      sleep: async (ms) => { sleeps.push(ms); },
+    });
+  } finally {
+    URL.createObjectURL = realCreate;
+  }
+  assert.deepEqual(calls.map((c) => c.url), [
+    "https://old.reddit.com/comments/abc123.json?raw_json=1&limit=500",
+    "https://old.reddit.com/r/x/comments/abc123/a_post/c1.json?raw_json=1&limit=500",
+    "https://old.reddit.com/r/x/comments/abc123/a_post/c1b.json?raw_json=1&limit=500",
+  ]);
+  for (const c of calls) {
+    assert.equal(c.opts.credentials, "include");
+    assert.ok(c.opts.signal instanceof AbortSignal);
+  }
+  assert.deepEqual(sleeps, [50], "pause runs between consecutive branch fetches, not before the first");
+  assert.deepEqual(prep.notFetched, { count: 0, atLeast: false });
+
+  const jsonBlob = blobs.find((b) => b && b.type === "application/json");
+  const mdBlob = blobs.find((b) => b && b.type === "text/markdown");
+  const savedJson = JSON.parse(await jsonBlob.text());
+  const savedMd = await mdBlob.text();
+  assert.equal(savedMd, render(savedJson), "md blob matches render() over the merged json blob");
+  assert.equal(savedMd.split("already loaded").length - 1, 1, "already-present sibling is not duplicated");
+  assert.ok(savedMd.includes("loaded branch b"), savedMd);
+  assert.ok(savedMd.includes("loaded branch c"), savedMd);
+  assert.ok(savedMd.includes("deep reply past cut"), savedMd);
+  assert.ok(!savedMd.includes("not fetched"), savedMd);
+});
+
+test("followMore fetches top-level t3 more children up to maxMoreFetches and keeps remaining count accurate", async () => {
+  const initial = postPage({}, [
+    t1("c1", "first"),
+    { kind: "more", data: { id: "t10", name: "t1_t10", count: 10, parent_id: "t3_abc123", children: ["t10", "t11", "t12", "t13"] } },
+  ]);
+  const asked = [];
+  const fetch = async (url) => {
+    asked.push(url);
+    if (url.endsWith("/comments/abc123.json?raw_json=1&limit=500")) return okJson(initial);
+    if (url.endsWith("/t10.json?raw_json=1&limit=500")) {
+      return okJson(postPage({}, [t1("t10", "ten", [t1("t10a", "ten-a", [], "t1_t10"), t1("t10b", "ten-b", [], "t1_t10")], "t3_abc123")]));
+    }
+    if (url.endsWith("/t11.json?raw_json=1&limit=500")) {
+      return okJson(postPage({}, [t1("t11", "eleven", [t1("t11a", "eleven-a", [], "t1_t11")], "t3_abc123")]));
+    }
+    throw new Error(`unexpected url beyond cap: ${url}`);
+  };
+  const prep = await preparePostJson("https://www.reddit.com/r/x/comments/abc123/a_post/", {
+    fetch,
+    maxMoreFetches: 2,
+    morePauseMs: 0,
+  });
+  assert.equal(asked.length, 3, "main post + 2 capped branch fetches");
+  assert.deepEqual(prep.notFetched, { count: 5, atLeast: false }, "10 - 3 (t10 subtree) - 2 (t11 subtree) = 5 remaining");
+  const top = prep.data[1].data.children;
+  assert.deepEqual(top.map((c) => c.kind === "t1" ? c.data.id : `more:${c.data.count}:${c.data.children.join(",")}`), [
+    "c1", "t10", "t11", "more:5:t12,t13",
+  ]);
+  assert.equal(top[3].data.id, "t12");
+  assert.equal(top[3].data.name, "t1_t12");
+});
+
+test("followMore falls back to individual child IDs when a mega-parent fetch does not expand them", async () => {
+  const moreNode = { kind: "more", data: { count: 2, parent_id: "t1_p1", children: ["r2", "r3"] } };
+  const initial = postPage({}, [t1("p1", "mega", [t1("r1", "one"), moreNode])]);
+  const asked = [];
+  const fetch = async (url) => {
+    asked.push(url);
+    if (url.endsWith("/comments/abc123.json?raw_json=1&limit=500")) return okJson(initial);
+    if (url.endsWith("/p1.json?raw_json=1&limit=500")) {
+      return okJson(postPage({}, [t1("p1", "mega", [t1("r1", "one"), { ...moreNode }])]));
+    }
+    if (url.endsWith("/r2.json?raw_json=1&limit=500")) return okJson(postPage({}, [t1("r2", "two", [], "t1_p1")]));
+    if (url.endsWith("/r3.json?raw_json=1&limit=500")) return okJson(postPage({}, [t1("r3", "three", [], "t1_p1")]));
+    throw new Error(`unexpected url: ${url}`);
+  };
+  const prep = await preparePostJson("https://www.reddit.com/r/x/comments/abc123/a_post/", { fetch, morePauseMs: 0 });
+  assert.deepEqual(asked.map((u) => u.split("/").pop()), [
+    "abc123.json?raw_json=1&limit=500",
+    "p1.json?raw_json=1&limit=500",
+    "r2.json?raw_json=1&limit=500",
+    "r3.json?raw_json=1&limit=500",
+  ]);
+  assert.deepEqual(prep.notFetched, { count: 0, atLeast: false });
+  assert.deepEqual(prep.data[1].data.children[0].data.replies.data.children.map((c) => c.data.id), ["r1", "r2", "r3"]);
+});
+
+test("followMore stops immediately on 429, 403, or timeout, skips a single 404, and trips after two consecutive 5xx/network errors", async () => {
+  // 429 and 403 each stop further branch fetches while keeping earlier merges
+  for (const status of [429, 403]) {
+    const initial = postPage({}, [
+      t1("p1", "one", [{ kind: "more", data: { count: 1, parent_id: "t1_p1", children: ["a1"] } }]),
+      t1("p2", "two", [{ kind: "more", data: { count: 2, parent_id: "t1_p2", children: ["b1", "b2"] } }]),
+      t1("p3", "three", [{ kind: "more", data: { count: 3, parent_id: "t1_p3", children: ["c1"] } }]),
+    ]);
+    const asked = [];
+    let cancelled = false;
+    const fetch = async (url) => {
+      asked.push(url);
+      if (url.endsWith("/comments/abc123.json?raw_json=1&limit=500")) return okJson(initial);
+      if (url.endsWith("/p1.json?raw_json=1&limit=500")) return okJson(postPage({}, [t1("p1", "one", [t1("a1", "merged a1")])]));
+      if (url.endsWith("/p2.json?raw_json=1&limit=500")) {
+        return { ok: false, status, body: { cancel: async () => { cancelled = true; } } };
+      }
+      throw new Error(`should have stopped after ${status}: ${url}`);
+    };
+    const prep = await preparePostJson("https://www.reddit.com/r/x/comments/abc123/a_post/", { fetch, morePauseMs: 0 });
+    assert.equal(asked.length, 3, `status ${status}: stops before p3`);
+    assert.equal(cancelled, true, `status ${status}: unread body cancelled`);
+    assert.deepEqual(prep.notFetched, { count: 5, atLeast: false }, `status ${status}: p2 (2) + p3 (3) stay unfetched`);
+  }
+
+  // Timeout stops immediately
+  {
+    const initial = postPage({}, [
+      t1("p1", "one", [{ kind: "more", data: { count: 1, parent_id: "t1_p1" } }]),
+      t1("p2", "two", [{ kind: "more", data: { count: 2, parent_id: "t1_p2" } }]),
+    ]);
+    const asked = [];
+    const fetch = async (url) => {
+      asked.push(url);
+      if (url.endsWith("/comments/abc123.json?raw_json=1&limit=500")) return okJson(initial);
+      throw new DOMException("timed out", "TimeoutError");
+    };
+    const prep = await preparePostJson("https://www.reddit.com/r/x/comments/abc123/a_post/", { fetch, morePauseMs: 0 });
+    assert.equal(asked.length, 2, "timeout stops before p2");
+    assert.deepEqual(prep.notFetched, { count: 3, atLeast: false });
+  }
+
+  // Single 404 continues, success resets consecutive 5xx counter, two consecutive 500s stop before p5
+  {
+    const initial = postPage({}, [
+      t1("p1", "one", [{ kind: "more", data: { count: 1, parent_id: "t1_p1" } }]),
+      t1("p2", "two", [{ kind: "more", data: { count: 1, parent_id: "t1_p2" } }]),
+      t1("p3", "three", [{ kind: "more", data: { count: 1, parent_id: "t1_p3" } }]),
+      t1("p4", "four", [{ kind: "more", data: { count: 1, parent_id: "t1_p4" } }]),
+      t1("p5", "five", [{ kind: "more", data: { count: 1, parent_id: "t1_p5" } }]),
+    ]);
+    const asked = [];
+    const fetch = async (url) => {
+      asked.push(url);
+      if (url.endsWith("/comments/abc123.json?raw_json=1&limit=500")) return okJson(initial);
+      if (url.endsWith("/p1.json?raw_json=1&limit=500")) return { ok: false, status: 404 };
+      if (url.endsWith("/p2.json?raw_json=1&limit=500")) return okJson(postPage({}, [t1("p2", "two", [t1("r2", "ok")])]));
+      if (url.endsWith("/p3.json?raw_json=1&limit=500")) return { ok: false, status: 500 };
+      if (url.endsWith("/p4.json?raw_json=1&limit=500")) return { ok: false, status: 503 };
+      throw new Error(`should have stopped after two consecutive 5xx: ${url}`);
+    };
+    const prep = await preparePostJson("https://www.reddit.com/r/x/comments/abc123/a_post/", { fetch, morePauseMs: 0 });
+    assert.equal(asked.length, 5, "main + p1(404) + p2(ok) + p3(500) + p4(503); p5 skipped");
+    assert.deepEqual(prep.notFetched, { count: 4, atLeast: false }, "only p2 resolved");
+  }
+});
+
+test("followMore validates permalinks, rejects wrong-post or malformed branch responses, and visits initial branches in BFS order", async () => {
+  // Foreign/bad permalink falls back to /comments/<postId>/_/<cid>.json; bad IDs ignored; wrong-post response ignored
+  const initial = postPage({ permalink: "//evil.example/r/x/comments/abc123/a_post/" }, [
+    { kind: "more", data: { count: 2, parent_id: "t3_abc123", children: ["../evil", "good1", "wrong1"] } },
+  ]);
+  const asked = [];
+  const fetch = async (url) => {
+    asked.push(url);
+    if (url.endsWith("/comments/abc123.json?raw_json=1&limit=500")) return okJson(initial);
+    if (url === "https://www.reddit.com/comments/abc123/_/good1.json?raw_json=1&limit=500") {
+      return okJson(postPage({}, [t1("good1", "good reply", [], "t3_abc123")]));
+    }
+    if (url === "https://www.reddit.com/comments/abc123/_/wrong1.json?raw_json=1&limit=500") {
+      return okJson(postPage({ id: "other99" }, [t1("wrong1", "wrong post", [], "t3_abc123")]));
+    }
+    throw new Error(`unexpected url: ${url}`);
+  };
+  const prep = await preparePostJson("https://www.reddit.com/r/x/comments/abc123/a_post/", { fetch, morePauseMs: 0 });
+  assert.deepEqual(asked, [
+    "https://www.reddit.com/comments/abc123.json?raw_json=1&limit=500",
+    "https://www.reddit.com/comments/abc123/_/good1.json?raw_json=1&limit=500",
+    "https://www.reddit.com/comments/abc123/_/wrong1.json?raw_json=1&limit=500",
+  ]);
+  assert.deepEqual(prep.notFetched, { count: 1, atLeast: false }, "wrong1 rejected and stays unfetched");
+
+  // BFS: initial branches p1 and p2 are fetched before deeper p1a discovered inside p1
+  const bfsInitial = postPage({}, [
+    t1("p1", "one", [{ kind: "more", data: { count: 1, parent_id: "t1_p1" } }]),
+    t1("p2", "two", [{ kind: "more", data: { count: 1, parent_id: "t1_p2" } }]),
+  ]);
+  const order = [];
+  const bfsFetch = async (url) => {
+    if (url.endsWith("/comments/abc123.json?raw_json=1&limit=500")) return okJson(bfsInitial);
+    const seg = url.split("/").pop().split(".")[0];
+    order.push(seg);
+    if (seg === "p1") {
+      return okJson(postPage({}, [t1("p1", "one", [t1("p1a", "deep", [{ kind: "more", data: { count: 0, parent_id: "t1_p1a" } }])])]));
+    }
+    if (seg === "p2") return okJson(postPage({}, [t1("p2", "two", [t1("p2a", "sibling")])]));
+    if (seg === "p1a") return okJson(postPage({}, [t1("p1a", "deep", [t1("p1b", "deepest")])]));
+    throw new Error(`unexpected url: ${url}`);
+  };
+  const bfsPrep = await preparePostJson("https://www.reddit.com/r/x/comments/abc123/a_post/", {
+    fetch: bfsFetch,
+    maxMoreFetches: 2,
+    morePauseMs: 0,
+  });
+  assert.deepEqual(order, ["p1", "p2"], "initial branches p1 and p2 run before newly discovered deeper p1a");
+  assert.deepEqual(bfsPrep.notFetched, { count: 1, atLeast: true }, "p1a's depth cut stays unfetched past cap");
+});
+
+test("followMore reconciles partial parent responses, merges new descendants into existing comments, and follows actionable more-only depth-cut replies", async () => {
+  // Partial parent response: placeholder names ["r2", "r3"], parent fetch returns only r2
+  // (no replacement more) -> r3 is kept in a residual more node and tried directly in Path 2.
+  {
+    const initial = postPage({}, [
+      t1("p1", "parent", [
+        { kind: "more", data: { count: 2, parent_id: "t1_p1", children: ["r2", "r3"] } },
+      ]),
+    ]);
+    const fetch = async (url) => {
+      if (url.endsWith("/comments/abc123.json?raw_json=1&limit=500")) return okJson(initial);
+      if (url.endsWith("/p1.json?raw_json=1&limit=500")) return okJson(postPage({}, [t1("p1", "parent", [t1("r2", "got r2")])]));
+      if (url.endsWith("/r3.json?raw_json=1&limit=500")) return { ok: false, status: 404 };
+      throw new Error(`unexpected url: ${url}`);
+    };
+    const prep = await preparePostJson("https://www.reddit.com/r/x/comments/abc123/a_post/", { fetch, morePauseMs: 0 });
+    assert.deepEqual(prep.notFetched, { count: 1, atLeast: false }, "r3 was not silently dropped");
+    const kids = prep.data[1].data.children[0].data.replies.data.children;
+    assert.deepEqual(kids.map((c) => c.kind === "t1" ? c.data.id : `more:${c.data.children.join(",")}`), ["r2", "more:r3"]);
+  }
+
+  // Duplicate ancestor with new descendants: saved a -> b, fetched a -> b -> c merges c into b
+  {
+    const initial = postPage({}, [
+      t1("a", "root", [
+        t1("b", "mid"),
+        { kind: "more", data: { count: 0, parent_id: "t1_a", children: [] } },
+      ]),
+    ]);
+    const fetch = async (url) => {
+      if (url.endsWith("/comments/abc123.json?raw_json=1&limit=500")) return okJson(initial);
+      if (url.endsWith("/a.json?raw_json=1&limit=500")) {
+        return okJson(postPage({}, [t1("a", "root", [t1("b", "mid", [t1("c", "new deep child")])])]));
+      }
+      throw new Error(`unexpected url: ${url}`);
+    };
+    const prep = await preparePostJson("https://www.reddit.com/r/x/comments/abc123/a_post/", { fetch, morePauseMs: 0 });
+    assert.deepEqual(prep.notFetched, { count: 0, atLeast: false });
+    const bNode = prep.data[1].data.children[0].data.replies.data.children[0];
+    assert.equal(bNode.data.id, "b");
+    assert.deepEqual(bNode.data.replies.data.children.map((c) => c.data.id), ["c"], "c merged into existing b");
+  }
+
+  // Depth cut returning only an actionable more node with childIds gets followed
+  {
+    const initial = postPage({}, [
+      t1("a", "root", [{ kind: "more", data: { count: 0, parent_id: "t1_a", children: [] } }]),
+    ]);
+    const fetch = async (url) => {
+      if (url.endsWith("/comments/abc123.json?raw_json=1&limit=500")) return okJson(initial);
+      if (url.endsWith("/a.json?raw_json=1&limit=500")) {
+        return okJson(postPage({}, [t1("a", "root", [{ kind: "more", data: { count: 1, parent_id: "t1_a", children: ["x1"] } }])]));
+      }
+      if (url.endsWith("/x1.json?raw_json=1&limit=500")) {
+        return okJson(postPage({}, [t1("x1", "resolved via more-only", [], "t1_a")]));
+      }
+      throw new Error(`unexpected url: ${url}`);
+    };
+    const prep = await preparePostJson("https://www.reddit.com/r/x/comments/abc123/a_post/", { fetch, morePauseMs: 0 });
+    assert.deepEqual(prep.notFetched, { count: 0, atLeast: false });
+    assert.deepEqual(prep.data[1].data.children[0].data.replies.data.children.map((c) => c.data.id), ["x1"]);
+  }
+});
+
+test("followMore enforces parent_id match, wall-clock budget, repeated-invalid breaker, comment-permalink fallback, and https-only origin", async () => {
+  // Non-https or custom-port tabUrl is refused before any fetch
+  for (const bad of ["http://www.reddit.com/r/x/comments/abc123/t/", "https://www.reddit.com:8443/r/x/comments/abc123/t/"]) {
+    await assert.rejects(preparePostJson(bad, { fetch: okFetch().fetch }), /Not a reddit post page/);
+  }
+
+  // Comment-level permalink falls back to /comments/<postId>/_/; parent_id mismatch rejected
+  {
+    const initial = postPage({ permalink: "/r/x/comments/abc123/a_post/other_comment/" }, [
+      { kind: "more", data: { count: 1, parent_id: "t3_abc123", children: ["c10"] } },
+    ]);
+    const asked = [];
+    const fetch = async (url) => {
+      asked.push(url);
+      if (url.endsWith("/comments/abc123.json?raw_json=1&limit=500")) return okJson(initial);
+      return okJson(postPage({}, [{ kind: "t1", data: { id: "c10", parent_id: "t1_elsewhere", body: "wrong parent", replies: "" } }]));
+    };
+    const prep = await preparePostJson("https://www.reddit.com/r/x/comments/abc123/a_post/", { fetch, morePauseMs: 0 });
+    assert.equal(asked[1], "https://www.reddit.com/comments/abc123/_/c10.json?raw_json=1&limit=500");
+    assert.deepEqual(prep.notFetched, { count: 1, atLeast: false }, "mismatched parent_id rejected");
+  }
+
+  // Two consecutive invalid 200 responses (HTML/missing id) trip the circuit breaker
+  {
+    const initial = postPage({}, [
+      t1("p1", "one", [{ kind: "more", data: { count: 1, parent_id: "t1_p1" } }]),
+      t1("p2", "two", [{ kind: "more", data: { count: 1, parent_id: "t1_p2" } }]),
+      t1("p3", "three", [{ kind: "more", data: { count: 1, parent_id: "t1_p3" } }]),
+    ]);
+    const asked = [];
+    const fetch = async (url) => {
+      asked.push(url);
+      if (url.endsWith("/comments/abc123.json?raw_json=1&limit=500")) return okJson(initial);
+      return { ok: true, status: 200, text: async () => "<html>login wall</html>" };
+    };
+    const prep = await preparePostJson("https://www.reddit.com/r/x/comments/abc123/a_post/", { fetch, morePauseMs: 0 });
+    assert.equal(asked.length, 3, "stops after 2 consecutive invalid 200 responses (p3 never fetched)");
+    assert.deepEqual(prep.notFetched, { count: 3, atLeast: false });
+  }
+
+  // Overall wall-clock budget stops before fetching once elapsed
+  {
+    const initial = postPage({}, [
+      t1("p1", "one", [{ kind: "more", data: { count: 1, parent_id: "t1_p1" } }]),
+      t1("p2", "two", [{ kind: "more", data: { count: 1, parent_id: "t1_p2" } }]),
+    ]);
+    let clock = 1000;
+    const asked = [];
+    const fetch = async (url) => {
+      asked.push(url);
+      if (url.endsWith("/comments/abc123.json?raw_json=1&limit=500")) return okJson(initial);
+      clock += 65_000;
+      return okJson(postPage({}, [t1("p1", "one", [t1("r1", "ok")])]));
+    };
+    const prep = await preparePostJson("https://www.reddit.com/r/x/comments/abc123/a_post/", {
+      fetch,
+      morePauseMs: 0,
+      moreBudgetMs: 60_000,
+      now: () => clock,
+    });
+    assert.equal(asked.length, 2, "budget expired after p1, so p2 is skipped");
+    assert.deepEqual(prep.notFetched, { count: 1, atLeast: false });
+  }
+});
+
+test("preparePostJson and followMore enforce streaming byte caps without buffering past maxJsonBytes", async () => {
+  // Oversized streamed initial response (no Content-Length) cancels reader before full read
+  let cancelled = false;
+  let pulled = 0;
+  const bigChunk = new TextEncoder().encode("x".repeat(40));
+  const endlessInitial = async () => ({
+    ok: true,
+    status: 200,
+    headers: headersOf({}),
+    body: {
+      getReader: () => ({
+        read: async () => { pulled++; return { done: false, value: bigChunk }; },
+        cancel: async () => { cancelled = true; },
+      }),
+    },
+  });
+  await assert.rejects(
+    preparePostJson("https://www.reddit.com/r/x/comments/abc123/a_post/", { fetch: endlessInitial, maxJsonBytes: 100 }),
+    /is over 64 MB/,
+  );
+  assert.equal(cancelled, true, "oversized initial stream cancelled");
+  assert.equal(pulled, 3, "stopped on third 40-byte chunk (> 100 bytes)");
+
+  // Multi-byte UTF-8 streamed branch response exceeds byte limit before UTF-16 string length
+  const emojiBytes = new TextEncoder().encode("😀".repeat(60)); // 240 UTF-8 bytes, 120 UTF-16 units
+  const data2 = postPage({}, [
+    t1("p1", "one", [{ kind: "more", data: { count: 1, parent_id: "t1_p1" } }]),
+    t1("p2", "two", [{ kind: "more", data: { count: 1, parent_id: "t1_p2" } }]),
+    t1("p3", "three", [{ kind: "more", data: { count: 1, parent_id: "t1_p3" } }]),
+  ]);
+  let branchCancels = 0;
+  const branchAsked = [];
+  const res = await followMore(data2, {
+    origin: "https://www.reddit.com",
+    postId: "abc123",
+    permalink: "/r/x/comments/abc123/a_post/",
+    maxJsonBytes: 200, // emojiBytes is 240 bytes > 200, even though string length is 120 < 200
+    pauseMs: 0,
+    fetch: async (url) => {
+      branchAsked.push(url);
+      return {
+        ok: true,
+        status: 200,
+        headers: headersOf({}),
+        body: streamOf([emojiBytes], { onCancel: () => { branchCancels++; } }),
+      };
+    },
+  });
+  assert.equal(branchAsked.length, 2, "two oversized branch responses trip consecutive-error breaker before p3");
+  assert.equal(branchCancels, 2, "each oversized branch stream cancelled");
+  assert.equal(res.stopReason, "errors");
+});
+
+test("followMore merges incoming more markers on duplicate comments, guards nested self-duplicates, enforces list ownership, handles zero-count root markers, and survives deep trees", async () => {
+  // Duplicate comment whose only new reply is a more marker retains, deduplicates, queues, and resolves it
+  {
+    const data = postPage({}, [
+      t1("a", "root", [
+        t1("b", "mid", [], "t1_a"),
+        { kind: "more", data: { count: 0, parent_id: "t1_a", children: [] } },
+      ], "t3_abc123"),
+    ]);
+    const res = await followMore(data, {
+      origin: "https://www.reddit.com",
+      postId: "abc123",
+      permalink: "/r/x/comments/abc123/a_post/",
+      pauseMs: 0,
+      fetch: async (url) => {
+        if (url.endsWith("/a.json?raw_json=1&limit=500")) {
+          return okJson(postPage({}, [
+            t1("a", "root", [
+              t1("b", "mid", [
+                { kind: "more", data: { count: 1, parent_id: "t1_b", children: ["c1"] } },
+                { kind: "more", data: { count: 1, parent_id: "t1_b", children: ["c1"] } },
+              ], "t1_a"),
+            ], "t3_abc123"),
+          ]));
+        }
+        if (url.endsWith("/b.json?raw_json=1&limit=500")) {
+          return okJson(postPage({}, [t1("b", "mid", [t1("c1", "resolved under b", [], "t1_b")], "t1_a")]));
+        }
+        throw new Error(`unexpected url: ${url}`);
+      },
+    });
+    assert.equal(res.merged, true);
+    assert.equal(res.fetches, 2);
+    assert.equal(res.stopReason, "done");
+    const bKids = data[1].data.children[0].data.replies.data.children[0].data.replies.data.children;
+    assert.deepEqual(bKids.map((c) => c.data.id), ["c1"]);
+  }
+
+  // Nested self-duplicate (a contains a) does not mutate source tree or recurse infinitely
+  {
+    const incomingInner = t1("x", "dup", [t1("x", "self-dup", [t1("y", "under dup", [], "t1_x")], "t1_x")], "t3_abc123");
+    const snapshot = JSON.stringify(incomingInner);
+    const data = postPage({}, [
+      { kind: "more", data: { count: 0, parent_id: "t3_abc123", children: ["x"] } }, // zero-count root marker with valid childIds!
+    ]);
+    const res = await followMore(data, {
+      origin: "https://www.reddit.com",
+      postId: "abc123",
+      permalink: "/r/x/comments/abc123/a_post/",
+      pauseMs: 0,
+      fetch: async () => okJson(postPage({}, [incomingInner])),
+    });
+    assert.equal(res.merged, true, "zero-count root marker with valid childIds is followed");
+    assert.equal(JSON.stringify(incomingInner), snapshot, "incoming tree was not mutated");
+    assert.equal(data[1].data.children[0].data.id, "x");
+  }
+
+  // List ownership: misplaced marker ignored, missing parent_id in Path 2 rejected, wrong parent_id in Path 1 rejected
+  {
+    const data = postPage({}, [
+      { kind: "more", data: { count: 2, parent_id: "t1_other", children: ["z1"] } }, // misplaced at root
+      { kind: "more", data: { count: 1, parent_id: "t3_abc123", children: ["no_pid"] } },
+      t1("p1", "parent", [{ kind: "more", data: { count: 1, parent_id: "t1_p1", children: ["bad_child"] } }], "t3_abc123"),
+    ]);
+    const asked = [];
+    const res = await followMore(data, {
+      origin: "https://www.reddit.com",
+      postId: "abc123",
+      permalink: "/r/x/comments/abc123/a_post/",
+      pauseMs: 0,
+      fetch: async (url) => {
+        asked.push(url);
+        if (url.endsWith("/no_pid.json?raw_json=1&limit=500")) {
+          return okJson(postPage({}, [t1("no_pid", "missing parent_id")]));
+        }
+        if (url.endsWith("/p1.json?raw_json=1&limit=500")) {
+          return okJson(postPage({}, [t1("p1", "parent", [t1("bad_child", "wrong parent", [], "t1_elsewhere")], "t3_abc123")]));
+        }
+        if (url.endsWith("/bad_child.json?raw_json=1&limit=500")) {
+          return okJson(postPage({}, [t1("bad_child", "wrong parent", [], "t1_elsewhere")]));
+        }
+        throw new Error(`unexpected url: ${url}`);
+      },
+    });
+    assert.equal(res.merged, false, "none of the misplaced or wrong/missing-parent comments were attached");
+    assert.ok(!asked.some((u) => u.includes("other.json") || u.includes("z1.json")), "misplaced root marker never fetched");
+  }
+
+  // Deep 250-level tree does not blow the stack
+  {
+    let cur = t1("d250", "leaf", [], "t1_d249");
+    for (let i = 249; i >= 1; i--) cur = t1(`d${i}`, `lvl ${i}`, [cur], i === 1 ? "t3_abc123" : `t1_d${i - 1}`);
+    const data = postPage({}, [cur]);
+    const res = await followMore(data, {
+      origin: "https://www.reddit.com",
+      postId: "abc123",
+      permalink: "/r/x/comments/abc123/a_post/",
+      pauseMs: 0,
+      fetch: async () => { throw new Error("should not fetch"); },
+    });
+    assert.deepEqual(res, { merged: false, fetches: 0, stopReason: "done" });
+  }
 });
 
 // --- fetchImage: image fetch, ctype/size guards, blob creation

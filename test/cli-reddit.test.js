@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import { shown } from "../src/lib/shown.js";
 import { render } from "../src/modules/reddit/md.js";
 import { fetchRedditPost, redditPostId, redditUrl, saveRedditPost } from "../bin/leket.js";
-import { fetchImageData } from "../src/modules/reddit/prepare.js";
+import { fetchImageData, preparePostJson } from "../src/modules/reddit/prepare.js";
 import { postPage } from "./fixtures/reddit.js";
 
 const BIN = join(dirname(fileURLToPath(import.meta.url)), "..", "bin", "leket.js");
@@ -48,6 +48,49 @@ test("--from-json writes reddit-<id>.md into --out, byte for byte what the exten
   assert.equal(r.stdout, `${dest}\n`);
   assert.equal(readFileSync(dest, "utf8"), render(selfPost));
   assert.deepEqual(readdirSync(out), ["reddit-abc123.md"], "no image folder for a post without images");
+});
+
+test("preparePostJson's merged JSON feeds --from-json and produces the same Markdown with followed and remaining branches", async () => {
+  const dir = tmp();
+  const initial = postPage({}, [
+    comment("c1", "parent", {
+      kind: "Listing",
+      data: { children: [{ kind: "more", data: { count: 2, parent_id: "t1_c1", children: ["c2", "c3"] } }] },
+    }),
+    { kind: "more", data: { count: 3, parent_id: "t3_abc123", children: ["t10", "t11", "t12"] } },
+  ]);
+  const branchC1 = postPage({}, [
+    comment("c1", "parent", {
+      kind: "Listing",
+      data: { children: [comment("c2", "followed child two"), comment("c3", "followed child three")] },
+    }),
+  ]);
+  const fetch = async (url) => {
+    if (url.endsWith("/comments/abc123.json?raw_json=1&limit=500")) {
+      return { ok: true, status: 200, text: async () => JSON.stringify(initial) };
+    }
+    if (url.endsWith("/c1.json?raw_json=1&limit=500")) {
+      return { ok: true, status: 200, text: async () => JSON.stringify(branchC1) };
+    }
+    return { ok: false, status: 429 };
+  };
+  const realCreate = URL.createObjectURL;
+  const blobs = [];
+  URL.createObjectURL = (b) => { blobs.push(b); return realCreate(b); };
+  try {
+    await preparePostJson("https://www.reddit.com/r/x/comments/abc123/a_post/", { fetch, morePauseMs: 0 });
+  } finally {
+    URL.createObjectURL = realCreate;
+  }
+  const jsonText = await blobs.find((b) => b.type === "application/json").text();
+  const extMd = await blobs.find((b) => b.type === "text/markdown").text();
+  const src = join(dir, "reddit-abc123.json");
+  writeFileSync(src, jsonText);
+  const r = leket(["--from-json", src, "--file", "-"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, extMd, "CLI --from-json renders byte-identical Markdown from the extension's merged JSON");
+  assert.ok(r.stdout.includes("followed child two") && r.stdout.includes("followed child three"));
+  assert.ok(r.stdout.includes("3 more comments were not fetched"));
 });
 
 test("--file - prints the Markdown and writes nothing; --file PATH writes there", () => {
@@ -135,6 +178,8 @@ test("usage: one source, --out or --file, a reddit address; an unreadable or non
   assert.equal(off.status, 2);
   assert.match(off.stderr, /give a reddit post address/);
   assert.equal(leket(["--help"]).status, 0);
+  const helpOut = leket(["--help"]).stdout;
+  assert.match(helpOut, /while signed in with the Leket extension\s+\(which also follows collapsed reply branches up to a cap\)/);
   const missing = leket(["--from-json", join(dir, "nope.json")]);
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /couldn't read/);
@@ -179,8 +224,8 @@ test("fetchRedditPost: a redirect off reddit, a 403, a 5xx and a page instead of
   const offSite = async () => new Response(null, { status: 302, headers: { location: "https://evil.example/r/x/comments/abc123/" } });
   await assert.rejects(fetchRedditPost("https://www.reddit.com/r/x/s/Code", { fetch: offSite }), /redirects off reddit, to https:\/\/evil\.example/);
   const refused = async () => new Response("blocked", { status: 403 });
-  await assert.rejects(fetchRedditPost("https://redd.it/abc123", { fetch: refused }), /refused a logged-out fetch \(HTTP 403\).*--from-json reddit-abc123\.json/);
-  await assert.rejects(fetchRedditPost("https://www.reddit.com/r/x/s/Code", { fetch: refused }), /didn't lead to a post \(reddit answered 403\)/);
+  await assert.rejects(fetchRedditPost("https://redd.it/abc123", { fetch: refused }), /refused a logged-out fetch \(HTTP 403\); save the post while signed in with the Leket extension.*--from-json reddit-abc123\.json/);
+  await assert.rejects(fetchRedditPost("https://www.reddit.com/r/x/s/Code", { fetch: refused }), /didn't lead to a post \(reddit answered 403\); open it while signed in and save with the Leket extension/);
   const down = async () => new Response("", { status: 503 });
   await assert.rejects(fetchRedditPost("https://redd.it/abc123", { fetch: down }), /reddit answered 503 for post abc123/);
   const page = async () => new Response("<html>login</html>", { headers: { "content-type": "text/html" } });
