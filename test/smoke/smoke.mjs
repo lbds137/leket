@@ -80,9 +80,47 @@ function findChrome() {
 // ---- the synthetic web: every URL the flows may fetch, and nothing else ----
 const REDDIT_POST = "https://www.reddit.com/r/x/comments/abc123/a_post/";
 const REDDIT_JSON = "https://www.reddit.com/comments/abc123.json?raw_json=1&limit=500";
+const REDDIT_BRANCH_C1 = "https://www.reddit.com/r/x/comments/abc123/a_post/c1.json?raw_json=1&limit=500";
+const REDDIT_BRANCH_C9 = "https://www.reddit.com/r/x/comments/abc123/a_post/c9.json?raw_json=1&limit=500";
 const redditBody = JSON.stringify(postPage({}, [
-  { kind: "t1", data: { id: "c1", author: "someone_else", body: "a comment", score: 3, created_utc: 1699000100, replies: "" } },
-  { kind: "more", data: { count: 2, parent_id: "t1_c1", children: ["x", "y"] } },
+  {
+    kind: "t1",
+    data: {
+      id: "c1",
+      parent_id: "t3_abc123",
+      author: "someone_else",
+      body: "a comment",
+      score: 3,
+      created_utc: 1699000100,
+      replies: {
+        kind: "Listing",
+        data: { children: [{ kind: "more", data: { count: 2, parent_id: "t1_c1", children: ["c2", "c3"] } }] },
+      },
+    },
+  },
+  { kind: "more", data: { count: 2, parent_id: "t3_abc123", children: ["c9", "c10"] } },
+]));
+const redditBranchC1Body = JSON.stringify(postPage({}, [
+  {
+    kind: "t1",
+    data: {
+      id: "c1",
+      parent_id: "t3_abc123",
+      author: "someone_else",
+      body: "a comment",
+      score: 3,
+      created_utc: 1699000100,
+      replies: {
+        kind: "Listing",
+        data: {
+          children: [
+            { kind: "t1", data: { id: "c2", parent_id: "t1_c1", author: "replier_two", body: "followed reply one", score: 4, created_utc: 1699000200, replies: "" } },
+            { kind: "t1", data: { id: "c3", parent_id: "t1_c1", author: "replier_three", body: "followed reply two", score: 5, created_utc: 1699000300, replies: "" } },
+          ],
+        },
+      },
+    },
+  },
 ]));
 const REDDIT_GALLERY = "https://www.reddit.com/r/x/comments/def456/a_gallery/";
 const REDDIT_GALLERY_JSON = "https://www.reddit.com/comments/def456.json?raw_json=1&limit=500";
@@ -408,6 +446,8 @@ const smokePhotoPng = (() => {
 const WEB = new Map([
   [REDDIT_POST, { type: "text/html", body: html("a reddit post") }],
   [REDDIT_JSON, { type: "application/json", body: redditBody }],
+  [REDDIT_BRANCH_C1, { type: "application/json", body: redditBranchC1Body }],
+  [REDDIT_BRANCH_C9, { type: "text/plain", body: "rate limited", status: 429 }],
   [REDDIT_GALLERY, { type: "text/html", body: html("a reddit gallery") }],
   [REDDIT_GALLERY_JSON, { type: "application/json", body: redditGalleryBody }],
   [SMOKE_IMG_A, { type: "image/png", body: SMOKE_PNG }],
@@ -942,7 +982,20 @@ async function scenarios(cdp, downloads) {
       check(JSON.stringify(mine) === JSON.stringify(["reddit-abc123.json", "reddit-abc123.md"]),
         `reddit save ${round}: exactly reddit-abc123.json + .md on disk, no renamed copy (found: ${mine.join(", ")})`);
       if (existsSync(join(downloads, "reddit-abc123.json"))) {
-        check(readFileSync(join(downloads, "reddit-abc123.json"), "utf8") === redditBody, `reddit save ${round}: the json is the post's json, byte for byte`);
+        const saved = JSON.parse(readFileSync(join(downloads, "reddit-abc123.json"), "utf8"));
+        const c1Replies = saved?.[1]?.data?.children?.[0]?.data?.replies?.data?.children || [];
+        check(JSON.stringify(c1Replies.map((c) => c.data && c.data.id)) === JSON.stringify(["c2", "c3"]),
+          `reddit save ${round}: the json merges followed branch c1 replies c2 and c3`);
+        const remaining = saved?.[1]?.data?.children?.[1];
+        check(remaining && remaining.kind === "more" && remaining.data && remaining.data.parent_id === "t1_c9",
+          `reddit save ${round}: the json keeps the failed c9 more node`);
+      }
+      if (existsSync(join(downloads, "reddit-abc123.md"))) {
+        const md = readFileSync(join(downloads, "reddit-abc123.md"), "utf8");
+        check(md.includes("followed reply one") && md.includes("followed reply two"),
+          `reddit save ${round}: the md includes the followed branch replies`);
+        check(md.includes("2 more comments were not fetched"),
+          `reddit save ${round}: the md notes the 2 remaining unfetched comments`);
       }
       await evalIn(popup.sessionId, "window.close()").catch(() => {});
       await waitFor(async () => !(await cdp.send("Target.getTargets")).targetInfos.some((t) => t.url.endsWith("/src/popup/popup.html")), "the popup to close");
