@@ -519,7 +519,7 @@ test("followMore stops immediately on 429, 403, or timeout, skips a single 404, 
   }
 });
 
-test("followMore validates permalinks, rejects wrong-post or malformed branch responses, and visits initial branches in BFS order", async () => {
+test("followMore validates permalinks, rejects wrong-post or malformed branch responses, and visits initial branches in document order before newly discovered deeper branches", async () => {
   // Foreign/bad permalink falls back to /comments/<postId>/_/<cid>.json; bad IDs ignored; wrong-post response ignored
   const initial = postPage({ permalink: "//evil.example/r/x/comments/abc123/a_post/" }, [
     { kind: "more", data: { count: 2, parent_id: "t3_abc123", children: ["../evil", "good1", "wrong1"] } },
@@ -853,6 +853,79 @@ test("followMore merges incoming more markers on duplicate comments, guards nest
       fetch: async () => { throw new Error("should not fetch"); },
     });
     assert.deepEqual(res, { merged: false, fetches: 0, stopReason: "done" });
+  }
+
+  // Finding 1 regression: parent fetch merges deeper replies into an already-attached child while
+  // leaving the placeholder's named childIds uncovered, then the follow-up Path 2 fetch gets 429
+  // -> JSON and MD blobs must both include the merged reply (merged flag set on in-place merge).
+  {
+    const initial = postPage({}, [
+      t1("p1", "parent", [
+        t1("b", "already here", [], "t1_p1"),
+        { kind: "more", data: { count: 2, parent_id: "t1_p1", children: ["r2", "r3"] } },
+      ], "t3_abc123"),
+    ]);
+    const branchP1 = postPage({}, [
+      t1("p1", "parent", [
+        t1("b", "already here", [t1("b1", "new deep reply under b", [], "t1_b")], "t1_p1"),
+      ], "t3_abc123"),
+    ]);
+    const fetch = async (url) => {
+      if (url.endsWith("/comments/abc123.json?raw_json=1&limit=500")) return okJson(initial);
+      if (url.endsWith("/p1.json?raw_json=1&limit=500")) return okJson(branchP1);
+      if (url.endsWith("/r2.json?raw_json=1&limit=500")) return { ok: false, status: 429 };
+      throw new Error(`unexpected url: ${url}`);
+    };
+    const realCreate = URL.createObjectURL;
+    const blobs = [];
+    URL.createObjectURL = (b) => { blobs.push(b); return realCreate(b); };
+    let prep;
+    try {
+      prep = await preparePostJson("https://www.reddit.com/r/x/comments/abc123/a_post/", { fetch, morePauseMs: 0 });
+    } finally {
+      URL.createObjectURL = realCreate;
+    }
+    const savedJson = JSON.parse(await blobs.find((b) => b.type === "application/json").text());
+    const savedMd = await blobs.find((b) => b.type === "text/markdown").text();
+    assert.equal(savedMd, render(savedJson), "JSON and MD blobs agree after merge-only parent fetch + 429");
+    assert.ok(savedMd.includes("new deep reply under b"), "MD includes merged deeper reply");
+    const bKids = savedJson[1].data.children[0].data.replies.data.children[0].data.replies.data.children;
+    assert.deepEqual(bKids.map((c) => c.data.id), ["b1"], "JSON blob preserves merged deeper reply");
+    assert.deepEqual(prep.notFetched, { count: 2, atLeast: false }, "uncovered r2/r3 stay unfetched");
+  }
+
+  // Finding 4 regression: Path 1 fetchedMores overlapping a sibling more in the same list are deduplicated
+  {
+    const data = postPage({}, [
+      t1("p1", "parent", [
+        { kind: "more", data: { count: 1, parent_id: "t1_p1", children: ["r1"] } },
+        { kind: "more", data: { count: 2, parent_id: "t1_p1", children: ["r2", "r3"] } },
+      ], "t3_abc123"),
+    ]);
+    const res = await followMore(data, {
+      origin: "https://www.reddit.com",
+      postId: "abc123",
+      permalink: "/r/x/comments/abc123/a_post/",
+      pauseMs: 0,
+      maxFetches: 1,
+      fetch: async (url) => {
+        if (url.endsWith("/p1.json?raw_json=1&limit=500")) {
+          return okJson(postPage({}, [
+            t1("p1", "parent", [
+              t1("r1", "loaded r1", [], "t1_p1"),
+              { kind: "more", data: { count: 3, parent_id: "t1_p1", children: ["r2", "r3", "r4"] } },
+            ], "t3_abc123"),
+          ]));
+        }
+        throw new Error(`unexpected url: ${url}`);
+      },
+    });
+    assert.equal(res.merged, true);
+    const kids = data[1].data.children[0].data.replies.data.children;
+    const moreIds = kids.filter((c) => c.kind === "more").flatMap((c) => c.data.children);
+    assert.deepEqual(moreIds.sort(), ["r2", "r3", "r4"], "overlapping sibling more IDs are not duplicated");
+    const totalCount = kids.filter((c) => c.kind === "more").reduce((s, c) => s + c.data.count, 0);
+    assert.equal(totalCount, 3, "notFetched count is not double-counted across sibling mores");
   }
 });
 

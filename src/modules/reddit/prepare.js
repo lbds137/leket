@@ -147,7 +147,7 @@ function moreChildIds(d) {
   return ids;
 }
 
-function mergeMoreIntoList(targetKids, incomingMore, expectedParent, attachedById, fetchedParentIds, queue) {
+function mergeMoreIntoList(targetKids, incomingMore, expectedParent, attachedById, fetchedParentIds, queue, markMerged) {
   const md = (incomingMore && incomingMore.data && typeof incomingMore.data === "object") ? incomingMore.data : {};
   if (expectedParent && typeof md.parent_id === "string" && md.parent_id !== expectedParent) return false;
   const existingMoreIds = new Set();
@@ -179,6 +179,7 @@ function mergeMoreIntoList(targetKids, incomingMore, expectedParent, attachedByI
       },
     };
     targetKids.push(copy);
+    markMerged();
     queue.push({ list: targetKids, node: copy, expectedParent });
     return true;
   }
@@ -186,14 +187,59 @@ function mergeMoreIntoList(targetKids, incomingMore, expectedParent, attachedByI
   if (!mp || expectedParent !== `t1_${mp}` || hasDepthCut || fetchedParentIds.has(mp)) return false;
   const copy = { ...incomingMore, data: { ...md } };
   targetKids.push(copy);
+  markMerged();
   queue.push({ list: targetKids, node: copy, expectedParent });
   return true;
+}
+
+function dedupePath1Mores(candidates, list, excludeIdx, expectedParent, attachedById) {
+  const coveredIds = new Set();
+  let hasDepthCut = false;
+  for (let i = 0; i < list.length; i++) {
+    if (i === excludeIdx) continue;
+    const k = list[i];
+    if (!k || k.kind !== "more") continue;
+    const kd = (k.data && typeof k.data === "object") ? k.data : {};
+    const kcids = moreChildIds(kd);
+    if (kcids.length > 0) {
+      for (const id of kcids) coveredIds.add(id);
+    } else if (t1ParentId(kd) && kd.parent_id === expectedParent) {
+      hasDepthCut = true;
+    }
+  }
+  const deduped = [];
+  for (const m of candidates) {
+    const md = (m && m.data && typeof m.data === "object") ? m.data : {};
+    const cids = moreChildIds(md);
+    if (cids.length > 0) {
+      const fresh = cids.filter((id) => !attachedById.has(id) && !coveredIds.has(id));
+      if (fresh.length === 0) continue;
+      for (const id of fresh) coveredIds.add(id);
+      const origCount = Number.isFinite(md.count) && md.count > 0 ? md.count : 0;
+      const count = origCount > 0 ? Math.max(fresh.length, origCount - (cids.length - fresh.length)) : fresh.length;
+      deduped.push({
+        ...m,
+        data: {
+          ...md,
+          id: fresh[0],
+          ...(typeof md.name === "string" ? { name: `t1_${fresh[0]}` } : {}),
+          count,
+          children: fresh,
+        },
+      });
+    } else if (t1ParentId(md) && (!expectedParent || md.parent_id === expectedParent)) {
+      if (hasDepthCut) continue;
+      hasDepthCut = true;
+      deduped.push(m);
+    }
+  }
+  return { fetchedMores: deduped, coveredIds };
 }
 
 // Merge any newly discovered t1 descendants and continuation "more" markers from an
 // incoming duplicate comment into the already-attached comment node so a shallower saved
 // branch (a -> b) gains deeper replies or continuation markers from a later branch fetch.
-function mergeIntoExisting(existing, incoming, attachedById, enqueueMores, fetchedParentIds, queue, ancestry = new Set(), depth = 0) {
+function mergeIntoExisting(existing, incoming, attachedById, enqueueMores, fetchedParentIds, queue, markMerged, ancestry = new Set(), depth = 0) {
   if (depth > MAX_TREE_DEPTH) return false;
   const existingId = existing && existing.data && typeof existing.data.id === "string" && existing.data.id
     ? existing.data.id
@@ -211,23 +257,24 @@ function mergeIntoExisting(existing, incoming, attachedById, enqueueMores, fetch
         const cid = typeof child.data.id === "string" && child.data.id ? child.data.id : null;
         if (cid && ancestry.has(cid)) continue;
         if (cid && attachedById.has(cid)) {
-          if (mergeIntoExisting(attachedById.get(cid), child, attachedById, enqueueMores, fetchedParentIds, queue, ancestry, depth + 1)) {
+          if (mergeIntoExisting(attachedById.get(cid), child, attachedById, enqueueMores, fetchedParentIds, queue, markMerged, ancestry, depth + 1)) {
             changed = true;
           }
           continue;
         }
-        const attached = attachSubtree(child, attachedById, enqueueMores, fetchedParentIds, queue, ancestry, depth + 1);
+        const attached = attachSubtree(child, attachedById, enqueueMores, fetchedParentIds, queue, markMerged, ancestry, depth + 1);
         if (attached) {
           const targetKids = ensureRepliesChildren(existing);
           const firstMore = targetKids.findIndex((k) => k && k.kind === "more");
           if (firstMore === -1) targetKids.push(attached);
           else targetKids.splice(firstMore, 0, attached);
+          markMerged();
           enqueueMores([attached], expectedParent);
           changed = true;
         }
       } else if (child.kind === "more") {
         const targetKids = ensureRepliesChildren(existing);
-        if (mergeMoreIntoList(targetKids, child, expectedParent, attachedById, fetchedParentIds, queue)) {
+        if (mergeMoreIntoList(targetKids, child, expectedParent, attachedById, fetchedParentIds, queue, markMerged)) {
           changed = true;
         }
       }
@@ -238,7 +285,7 @@ function mergeIntoExisting(existing, incoming, attachedById, enqueueMores, fetch
   return changed;
 }
 
-function attachSubtree(node, attachedById, enqueueMores, fetchedParentIds, queue, ancestry = new Set(), depth = 0) {
+function attachSubtree(node, attachedById, enqueueMores, fetchedParentIds, queue, markMerged, ancestry = new Set(), depth = 0) {
   if (depth > MAX_TREE_DEPTH) return null;
   if (!node || node.kind !== "t1" || !node.data || typeof node.data !== "object") return null;
   const id = typeof node.data.id === "string" && node.data.id ? node.data.id : null;
@@ -268,9 +315,9 @@ function attachSubtree(node, attachedById, enqueueMores, fetchedParentIds, queue
         const cid = child.data && typeof child.data.id === "string" && child.data.id ? child.data.id : null;
         if (cid && ancestry.has(cid)) continue;
         if (cid && attachedById.has(cid)) {
-          mergeIntoExisting(attachedById.get(cid), child, attachedById, enqueueMores, fetchedParentIds, queue, ancestry, depth + 1);
+          mergeIntoExisting(attachedById.get(cid), child, attachedById, enqueueMores, fetchedParentIds, queue, markMerged, ancestry, depth + 1);
         } else {
-          const attached = attachSubtree(child, attachedById, enqueueMores, fetchedParentIds, queue, ancestry, depth + 1);
+          const attached = attachSubtree(child, attachedById, enqueueMores, fetchedParentIds, queue, markMerged, ancestry, depth + 1);
           if (attached) nextKids.push(attached);
         }
       } else if (child && child.kind === "more") {
@@ -366,6 +413,7 @@ export async function followMore(data, {
 
   let fetches = 0;
   let merged = false;
+  const markMerged = () => { merged = true; };
   let stopped = false;
   let stopReason = null;
   let hitCap = false;
@@ -535,38 +583,35 @@ export async function followMore(data, {
       }
       const fetchedReplies = getRepliesChildren(target);
       const newT1s = [];
-      const fetchedMores = [];
+      const rawFetchedMores = [];
       let mergedExisting = false;
       for (const c of fetchedReplies) {
         if (c && c.kind === "t1") {
           if (c.data && typeof c.data.parent_id === "string" && c.data.parent_id !== expectedParent) continue;
           const cid = c.data && typeof c.data.id === "string" && c.data.id ? c.data.id : null;
           if (cid && attachedById.has(cid)) {
-            if (mergeIntoExisting(attachedById.get(cid), c, attachedById, enqueueMores, fetchedParentIds, queue)) {
+            if (mergeIntoExisting(attachedById.get(cid), c, attachedById, enqueueMores, fetchedParentIds, queue, markMerged)) {
               mergedExisting = true;
             }
           } else {
-            const attached = attachSubtree(c, attachedById, enqueueMores, fetchedParentIds, queue);
+            const attached = attachSubtree(c, attachedById, enqueueMores, fetchedParentIds, queue, markMerged);
             if (attached) newT1s.push(attached);
           }
         } else if (c && c.kind === "more") {
           const md = (c.data && typeof c.data === "object") ? c.data : {};
           if (typeof md.parent_id !== "string" || md.parent_id === expectedParent) {
-            fetchedMores.push({ ...c, data: { ...md } });
+            rawFetchedMores.push({ ...c, data: { ...md } });
           }
         }
       }
+      const { fetchedMores, coveredIds } = dedupePath1Mores(rawFetchedMores, list, idx, expectedParent, attachedById);
 
       if (childIds.length > 0) {
         // Reconcile the original placeholder's named children against what is now attached
-        // or covered by returned "more" nodes so unresolved IDs are never silently dropped.
-        const coveredByFetchedMores = new Set();
-        for (const m of fetchedMores) {
-          for (const cid of moreChildIds((m && m.data) || {})) coveredByFetchedMores.add(cid);
-        }
+        // or covered by sibling/returned "more" nodes so unresolved IDs are never silently dropped.
         const unresolved = childIds.filter((cid) => !attachedById.has(cid));
-        const uncovered = unresolved.filter((cid) => !coveredByFetchedMores.has(cid));
-        if (newT1s.length === 0 && !mergedExisting && uncovered.length === childIds.length) {
+        const uncovered = unresolved.filter((cid) => !coveredIds.has(cid));
+        if (newT1s.length === 0 && uncovered.length === childIds.length) {
           if (!stopped) {
             if (fetches < maxFetches) queue.push({ list, node, expectedParent });
             else hitCap = true;
@@ -600,13 +645,13 @@ export async function followMore(data, {
           replacement.push(residualMore);
         }
         list.splice(idx, 1, ...replacement);
-        merged = true;
+        markMerged();
         enqueueMores(newT1s, expectedParent);
         for (const m of fetchedMores) queue.push({ list, node: m, expectedParent });
         if (residualMore) queue.push({ list, node: residualMore, expectedParent });
       } else if (newT1s.length > 0 || mergedExisting) {
         list.splice(idx, 1, ...newT1s, ...fetchedMores);
-        merged = true;
+        markMerged();
         enqueueMores(newT1s, expectedParent);
         for (const m of fetchedMores) queue.push({ list, node: m, expectedParent });
       } else if (fetchedMores.length > 0) {
@@ -618,7 +663,7 @@ export async function followMore(data, {
         });
         if (actionable) {
           list.splice(idx, 1, ...fetchedMores);
-          merged = true;
+          markMerged();
           for (const m of fetchedMores) queue.push({ list, node: m, expectedParent });
         }
       }
@@ -675,7 +720,7 @@ export async function followMore(data, {
         && found.data.parent_id === expectedParent,
       );
       if (parentOk) {
-        attachedNode = attachSubtree(found, attachedById, enqueueMores, fetchedParentIds, queue);
+        attachedNode = attachSubtree(found, attachedById, enqueueMores, fetchedParentIds, queue, markMerged);
         if (attachedNode) {
           const stats = countSubtree(attachedNode);
           loadedCount = stats.t1Count;
