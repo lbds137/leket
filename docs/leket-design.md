@@ -90,7 +90,7 @@ evidence.
   the reader's job (Lila 2026-11-09: it belongs on the consumer, not the producer; the
   redact hook landed with the Etsy module, 8d275bd, and was removed in 0.3.38).
   Script received from Jackalope 11-04 with its personal-data literals flagged out;
-  changes to the Etsy logic go back to Jackalope as a diff, same as collector.js.
+  changes to the Etsy logic go back to the mirror repo as a diff.
 - **Replika** (any my.replika.com / my.replika.ai page) — one command, *Save everything*:
   the page reads the sign-in from the matched tab's localStorage (readReplikaAuth via
   chrome.scripting), pages the chat history backwards over Replika's `wss://ws.replika.com/v17`

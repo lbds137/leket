@@ -21,7 +21,6 @@ so far); it shares its output builders with the extension (`src/modules/youtube/
   notes section); `.claude/settings.json` has a PreToolUse hook that refuses `task edit`
   commands matching `task edit.*--notes([ =]|$)` across the whole command line (including
   text inside `--append-notes`) and fails open if `jq` is missing.
-- `src/modules/discord/collector.js` and the Etsy logic (`src/modules/etsy/`, per the header of
-  `docs/etsy-script-spec.md`) are mirrored in another repo: a change to either goes, as its
-  diff verbatim, into the Jackalope session's inbox file (the role file's Charter names it)
-  so its copy stays in step.
+- The Etsy logic (`src/modules/etsy/`, per the header of `docs/etsy-script-spec.md`) is
+  mirrored in another repo: a change to it goes, as its diff verbatim, into the mirror
+  session's inbox file (the role file's Charter names it) so its copy stays in step.
