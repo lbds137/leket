@@ -40,7 +40,7 @@ test("saveName keeps the title readable, the id unique, and the path safe", () =
   assert.equal(saveName('a/b\\c:d*e?"f<g>h|', "v2", "pdf"), "Play Books/a b c d e f g h (v2).pdf");
   assert.equal(saveName("  ", "v3", "acsm"), "Play Books/book (v3).acsm");
   assert.equal(saveName("Ends with dot.", "v4", "acsm"), "Play Books/Ends with dot (v4).acsm");
-  assert.equal(saveName("‏ספר‏", "v5", "pdf"), "Play Books/ספר (v5).pdf");
+  assert.equal(saveName("\u200f\u05e1\u05e4\u05e8\u200f", "v5", "pdf"), "Play Books/\u05e1\u05e4\u05e8 (v5).pdf");
 });
 
 test("isAcsm refuses an HTML or empty body and passes anything else", () => {
