@@ -74,6 +74,9 @@ async function openFilter(kind, authuser) {
 let stopRequested = false;
 let resolveStop = null;
 let running = false;
+let lastRunSettings = null;
+const extVersion = () => (chrome.runtime && typeof chrome.runtime.getManifest === "function"
+  ? chrome.runtime.getManifest().version || null : null);
 
 async function start() {
   if (running) return;
@@ -103,11 +106,14 @@ async function start() {
   const rawPace = paceBox.value.trim();
   const paceSec = rawPace === "" ? DEFAULT_ACSM_PAUSE_MS / 1000 : Number(rawPace);
   if (paceBox.validity.badInput || !(Number.isInteger(paceSec) && paceSec >= 0 && paceSec <= MAX_ACSM_PAUSE_SEC)) {
-    say(`“Pause after each .acsm download” needs a whole number of seconds from 0 to ${MAX_ACSM_PAUSE_SEC} (default ${DEFAULT_ACSM_PAUSE_MS / 1000}).`, "warn");
+    say(`“Pause … seconds after each .acsm download” needs a whole number of seconds from 0 to ${MAX_ACSM_PAUSE_SEC} (default ${DEFAULT_ACSM_PAUSE_MS / 1000}).`, "warn");
     return;
   }
   const authuser = authuserOf(tab.url);
   const redownloadExpired = $("redownload-expired").checked;
+  const acsmPauseMs = paceSec * 1000;
+  let pauseFallbacks = 0;
+  lastRunSettings = { kinds, limit, redownloadExpired, acsmPauseMs, pauseFallbacks: 0 };
 
   running = true;
   stopRequested = false;
@@ -121,7 +127,7 @@ async function start() {
       kinds,
       limit,
       redownloadExpired,
-      acsmPauseMs: paceSec * 1000,
+      acsmPauseMs,
       load,
       save,
       listBooks: async (kind) => {
@@ -155,18 +161,41 @@ async function start() {
         watch = null;
         return w ? w.wait(ms) : null;
       },
-      pause: (ms) => {
-        if (stopRequested || ms <= 0) return Promise.resolve();
-        return Promise.race([
-          inject(pauseInTab, [ms], ms + 30000).catch(() => {}),
-          stopWait,
+      pause: async (ms) => {
+        const want = Math.max(0, Number(ms) || 0);
+        if (stopRequested || want <= 0) return;
+        const deadline = Date.now() + want;
+        // Prefer running the timer in the foreground Books tab so Chrome doesn't throttle
+        // a background extension page's timer; if injection fails or returns early
+        // (without the smoke harness's leket-poll-ms cap), finish the remaining wait
+        // locally so pacing can never collapse to 0 ms.
+        const res = await Promise.race([
+          inject(pauseInTab, [want], want + 30000).catch(() => null),
+          stopWait.then(() => ({ stopped: true })),
         ]);
+        if (stopRequested || (res && (res.stopped || res.capped))) return;
+        const left = deadline - Date.now();
+        if (!res || left > 50) {
+          pauseFallbacks += 1;
+          if (lastRunSettings) lastRunSettings.pauseFallbacks = pauseFallbacks;
+        }
+        while (!stopRequested) {
+          const remaining = deadline - Date.now();
+          if (remaining <= 0) return;
+          let timer;
+          await Promise.race([
+            new Promise((r) => { timer = setTimeout(r, remaining); }),
+            stopWait,
+          ]);
+          clearTimeout(timer);
+        }
       },
       stopped: () => stopRequested,
       now: () => new Date().toISOString(),
       say,
     }, { authuser });
-    const saved = await saveManifest(result.state, { quiet: true }).catch(() => false);
+    lastRunSettings = { kinds, limit, redownloadExpired, acsmPauseMs, pauseFallbacks };
+    const saved = await saveManifest(result.state, { quiet: true, settings: lastRunSettings }).catch(() => false);
     const where = saved
       ? `The manifest is in Chrome's downloads as ${MANIFEST_NAME}.`
       : "The manifest didn't save — press “Save the manifest” to try again.";
@@ -183,9 +212,14 @@ async function start() {
   }
 }
 
-async function saveManifest(state, { quiet = false } = {}) {
+async function saveManifest(state, { quiet = false, settings = lastRunSettings } = {}) {
   const st = state || await load();
-  const blob = new Blob([`${JSON.stringify(buildManifest(st, { exportedAt: new Date().toISOString() }), null, 2)}\n`], { type: "application/json" });
+  const payload = buildManifest(st, {
+    exportedAt: new Date().toISOString(),
+    version: extVersion(),
+    ...(settings ? { settings } : {}),
+  });
+  const blob = new Blob([`${JSON.stringify(payload, null, 2)}\n`], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   try {
     const ok = await trackDownload(chrome.downloads, { url, filename: MANIFEST_NAME, conflictAction: "overwrite" });

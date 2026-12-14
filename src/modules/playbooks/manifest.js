@@ -86,16 +86,19 @@ export function counts(state) {
 
 // the manifest file: a header, then every book in a stable order (kind, then title, then
 // id), so two saves of the same state are byte-identical
-export function buildManifest(state, { exportedAt } = {}) {
+export function buildManifest(state, { exportedAt, version = null, settings = null } = {}) {
   const books = Object.values(state || {}).slice().sort((a, b) =>
     ENTRY_KINDS.indexOf(a.kind) - ENTRY_KINDS.indexOf(b.kind)
     || a.title.localeCompare(b.title, "en")
     || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  return {
+  const out = {
     source: "leket-extension",
     site: "play.google.com/books",
     exported_at: exportedAt || null,
-    counts: counts(state),
-    books,
   };
+  if (version != null) out.version = version;
+  if (settings != null) out.settings = settings;
+  out.counts = counts(state);
+  out.books = books;
+  return out;
 }

@@ -32,9 +32,17 @@ test("every driver function parses alone and names none of its module's other to
   }
 });
 
-test("pauseInTab resolves after its wait", async () => {
-  assert.equal(await driver.pauseInTab(1), true);
-  assert.equal(await driver.pauseInTab("x"), true);
+test("pauseInTab resolves with { waited, capped } after its wait", async () => {
+  assert.deepEqual(await driver.pauseInTab(1), { waited: true, capped: false });
+  assert.deepEqual(await driver.pauseInTab("x"), { waited: true, capped: false });
+  const prev = globalThis.document;
+  globalThis.document = { querySelector: () => ({ content: "5" }) };
+  try {
+    assert.deepEqual(await driver.pauseInTab(12000), { waited: true, capped: true });
+  } finally {
+    if (prev === undefined) delete globalThis.document;
+    else globalThis.document = prev;
+  }
 });
 
 // minimal document stand-in for listLibrary's "show all" toggle branches

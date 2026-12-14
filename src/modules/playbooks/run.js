@@ -99,8 +99,11 @@ async function saveAcsm(deps, book, authuser, { kind = "purchase", uiCut = "" } 
         error: `${errors.join("; ")}; Export button skipped after an earlier ${uiCut === "lang" ? "unknown UI language" : "unsure download"}`,
       };
     }
-    const plain = await saveViaExport(deps, book);
+    const plain = await saveViaExport(deps, book, { acceptAcsm: true });
     if (plain.status === "downloaded") {
+      if (plain.format === "acsm-epub" || plain.format === "acsm-pdf") {
+        return { status: "downloaded", format: plain.format, triedExport: true };
+      }
       return { status: "downloaded", kind: "plain", source: kind, format: plain.format, triedExport: true };
     }
     // Only exempt per-book missing-Export and ui-cutting states from the streak; real
@@ -127,7 +130,7 @@ async function saveAcsm(deps, book, authuser, { kind = "purchase", uiCut = "" } 
 // for that book, so the run presses no more Export buttons (`unsure`). ACSM purchases
 // and family-shared books follow their own URLs, so they still run. The book is recorded
 // failed: the next run retries it after the books no run has tried yet.
-async function saveViaExport(deps, book) {
+async function saveViaExport(deps, book, { acceptAcsm = false } = {}) {
   let pressed;
   try {
     pressed = await deps.exportUpload(book);
@@ -148,6 +151,13 @@ async function saveViaExport(deps, book) {
   if (item.state !== "complete") return { status: "failed", error: "the download was interrupted" };
   const format = bookFormatOf(item);
   if (format) return { status: "downloaded", format };
+  // Some DRM purchases 404 on the guessed ACSM URL yet return a valid ACSM when their
+  // own Export dialog button is pressed: accept it as an acsm-* download.
+  if (acceptAcsm && isAcsm(item)) {
+    const acsmFmt = pressed.format === "pdf" || /-pdf\.acsm$/i.test(String(item.filename || ""))
+      ? "acsm-pdf" : "acsm-epub";
+    return { status: "downloaded", format: acsmFmt };
+  }
   // untyped, with a name that says nothing either: it may well be the book, so it stays
   // in the downloads for the user to look at; a typed page or an empty file goes
   if (sizeKnownBook(item)) {
@@ -180,6 +190,7 @@ export async function runExport(deps, { authuser = "0" } = {}) {
   const acsmPauseMs = Number.isFinite(deps.acsmPauseMs) && deps.acsmPauseMs >= 0
     ? deps.acsmPauseMs
     : DEFAULT_ACSM_PAUSE_MS;
+  let needAcsmGap = false;
 
   outer:
   for (const kind of deps.kinds) {
@@ -212,6 +223,15 @@ export async function runExport(deps, { authuser = "0" } = {}) {
     const retry = books.filter((b) => state[b.id] && state[b.id].status !== "downloaded" && !isDone(state[b.id]));
     const todo = [...fresh, ...expired, ...retry];
     thisRun.skipped += books.length - todo.length;
+    if (needAcsmGap && kind !== "upload" && todo.length > 0
+      && !deps.stopped() && !(deps.limit != null && handled >= deps.limit)) {
+      const waitMs = Math.max(PAUSE_MS, acsmPauseMs);
+      if (waitMs > PAUSE_MS) {
+        deps.say(`Waiting ${Math.round(waitMs / 1000)}s before ${KIND_WORD[kind]}…`);
+      }
+      await deps.pause(waitMs);
+      needAcsmGap = false;
+    }
     let noExportInARow = 0;
     for (let i = 0; i < todo.length; i += 1) {
       if (deps.stopped()) { ended = "stopped"; break outer; }
@@ -278,14 +298,17 @@ export async function runExport(deps, { authuser = "0" } = {}) {
       if (result.status === "downloaded") failsInARow = 0;
       else if (!isRetry && !noCount && !unknownLang && !noExportLabel) failsInARow += 1;
       if (failsInARow >= MAX_FAILS_IN_A_ROW) { ended = "fails"; break outer; }
+      const isAcsmDownload = result.status === "downloaded"
+        && (result.format === "acsm-epub" || result.format === "acsm-pdf");
+      needAcsmGap = false;
       if (i < todo.length - 1 && !deps.stopped() && !(deps.limit != null && handled >= deps.limit)) {
-        const isAcsmDownload = result.status === "downloaded"
-          && (result.format === "acsm-epub" || result.format === "acsm-pdf");
         const waitMs = isAcsmDownload ? Math.max(PAUSE_MS, acsmPauseMs) : PAUSE_MS;
         if (waitMs > PAUSE_MS) {
           deps.say(`${KIND_WORD[kind]}: ${i + 1} of ${todo.length} saved — waiting ${Math.round(waitMs / 1000)}s before the next book…`);
         }
         await deps.pause(waitMs);
+      } else if (isAcsmDownload) {
+        needAcsmGap = true;
       }
     }
   }
