@@ -58,7 +58,7 @@ export function counts(state) {
 export function buildManifest(state, { exportedAt } = {}) {
   const books = Object.values(state || {}).slice().sort((a, b) =>
     KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind)
-    || a.title.localeCompare(b.title)
+    || a.title.localeCompare(b.title, "en")
     || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return {
     source: "leket-extension",

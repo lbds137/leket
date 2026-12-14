@@ -2388,7 +2388,7 @@ async function scenarios(cdp, downloads) {
       `playbooks: the refused uploads say why (${row("su2").error} / ${row("su3").error})`);
     check(/^epub: Play Books answered with no ACSM \(text\/html.*; pdf: Play Books answered with no ACSM \(text\/html/.test(row("spC").error || ""),
       `playbooks: a book with neither ACSM says what came back instead (${row("spC").error})`);
-    check(/Listed 103 purchases, 4 uploads, 1 family-shared books\./.test(end || ""), `playbooks: the end line says how many books each filter listed (${end})`);
+    check(/Listed 103 purchases, 4 uploads, 1 family-shared book\./.test(end || ""), `playbooks: the end line says how many books each filter listed (${end})`);
   }, async () => { await extEval(`chrome.storage.local.remove("playbooks.books").then(() => true)`); });
 
   // ---- youtube, the tab moves to another video while the driver waits for a

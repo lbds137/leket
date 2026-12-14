@@ -67,7 +67,7 @@ export async function listLibrary(opts) {
       if (again) again.click();
       const backUntil = Date.now() + 30000;
       while (cards().length < before && Date.now() < backUntil) await sleep(stepMs * 2);
-      note = "show-all-was-on";
+      note = cards().length < before ? "show-all-stuck" : "show-all-was-on";
     } else if (last === before) note = "show-all-no-growth";
   }
 
