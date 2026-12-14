@@ -461,7 +461,9 @@ const pbCard = (id, title) => `<div class="card ebook"><div id="title-${id}"></d
   + `<div class="below-cover"><div class="bottompanel"><div class="metadata"><a class="title">${title}</a><div class="author">Smoke Author</div>`
   + `<button class="overflow" aria-label="More options" aria-describedby="title-${id}"><span>more_vert</span></button></div></div></div></div>`;
 // menus: id -> [label, what pressing it does]; dialogs: id -> [label, what pressing it does]
-const pbLibrary = (title, cards, { menus = {}, dialogs = {}, more = [] } = {}) => `<!doctype html><html lang="en"><head><title>${title}</title>
+// (the charset is declared: the route sends none, and the Hebrew labels would otherwise
+// be read as windows-1252, as the real UTF-8 page never is)
+const pbLibrary = (title, cards, { menus = {}, dialogs = {}, more = [] } = {}) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title>
 <meta name="leket-poll-ms" content="40"></head><body>
 <div class="grid">${cards.map(([id, t]) => pbCard(id, t)).join("")}</div>
 <div class="filter-row-buttons"></div>
