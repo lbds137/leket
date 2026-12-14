@@ -58,7 +58,7 @@ const KIND_ONE = { purchase: "purchase", upload: "upload", family: "family-share
 // answer never counts toward the five-failure sign-in stop (noCount: true). A download
 // that was refused, interrupted, timed out or returned another HTTP error leaves the
 // book failed (counting toward the streak) without trying PDF or the UI.
-async function saveAcsm(deps, book, authuser, { kind = "purchase", uiCut = "" } = {}) {
+async function saveAcsm(deps, book, authuser, { kind = "purchase", uiCut = "", requireId = false } = {}) {
   const errors = [];
   let noAcsmFormats = 0;
   for (const format of ["epub", "pdf"]) {
@@ -111,12 +111,13 @@ async function saveAcsm(deps, book, authuser, { kind = "purchase", uiCut = "" } 
         error: `${errors.join("; ")}; Export button skipped after ${cutReason}`,
       };
     }
-    const plain = await saveViaExport(deps, book, { acceptAcsm: true });
+    const plain = await saveViaExport(deps, book, { acceptAcsm: true, requireId });
     if (plain.status === "downloaded") {
+      const recover = plain.needRecover ? { needRecover: true } : {};
       if (plain.format === "acsm-epub" || plain.format === "acsm-pdf") {
-        return { status: "downloaded", format: plain.format, triedExport: true };
+        return { status: "downloaded", format: plain.format, triedExport: true, ...recover };
       }
-      return { status: "downloaded", kind: "plain", source: kind, format: plain.format, triedExport: true };
+      return { status: "downloaded", kind: "plain", source: kind, format: plain.format, triedExport: true, ...recover };
     }
     // Only exempt per-book missing-Export, non-download page navigations, and ui-cutting
     // states from the streak; real Export-fallback errors (interrupted downloads, broken
@@ -126,6 +127,7 @@ async function saveAcsm(deps, book, authuser, { kind = "purchase", uiCut = "" } 
       status: "failed",
       triedExport: true,
       ...(plain.unsure ? { unsure: true } : {}),
+      ...(plain.missingId ? { missingId: true } : {}),
       ...(plain.navigated ? { navigated: true } : {}),
       ...(plain.signedOut ? { signedOut: true } : {}),
       ...(plain.captcha ? { captcha: true } : {}),
@@ -141,13 +143,13 @@ async function saveAcsm(deps, book, authuser, { kind = "purchase", uiCut = "" } 
 
 // A book exported through its card's own Export button (an upload, or a DRM-free
 // purchase whose ACSM URL 404ed). When a press navigates the tab to another page instead
-// of starting a download, the destination (host/path when visible, never query) is
+// of starting a download, the destination (host/path when visible, without query) is
 // recorded and the tab is restored to the library filter, up to MAX_EXPORT_NAV_IN_A_ROW
 // in a row per kind. When no download starts while still on Play Books, uploads stop
 // after one unsure result (upload URLs carry no volume id to guard against late claims),
 // while purchase/family Export fallbacks tolerate up to MAX_EXPORT_UNSURE_IN_A_ROW in a
-// row per kind (books.google.com downloads carry ?id=<vol> so armUploadWatch refuses
-// late downloads belonging to another book).
+// row per kind and switch armUploadWatch to requireId: true after the first unsure so an
+// id-less late download cannot be misattributed to a later book.
 function navigationOutcome(url) {
   const navKind = url ? classifyNavigationUrl(url) : "other";
   const where = describePageUrl(url);
@@ -168,10 +170,10 @@ function navigationOutcome(url) {
   };
 }
 
-async function saveViaExport(deps, book, { acceptAcsm = false } = {}) {
+async function saveViaExport(deps, book, { acceptAcsm = false, requireId = false } = {}) {
   let pressed;
   try {
-    pressed = await deps.exportUpload(book, { acceptAcsm });
+    pressed = await deps.exportUpload(book, { acceptAcsm, ...(requireId ? { requireId: true } : {}) });
   } catch (err) {
     return { status: "failed", unsure: true, needRecover: true, error: `the Play Books tab stopped answering while Export was being pressed (${(err && err.message) || err})` };
   }
@@ -201,6 +203,14 @@ async function saveViaExport(deps, book, { acceptAcsm = false } = {}) {
         error: `no matching Play Books download started after Export (saw download for another book id ${item.mismatchedId})`,
       };
     }
+    if (item && item.missingId) {
+      return {
+        status: "failed",
+        unsure: true,
+        missingId: true,
+        error: "no id-verified Play Books download started after Export (an earlier Export was unsure, so an id-less download was not claimed)",
+      };
+    }
     const hosts = item && Array.isArray(item.unmatchedHosts) && item.unmatchedHosts.length
       ? ` (saw download from ${item.unmatchedHosts.join(", ")})`
       : "";
@@ -212,10 +222,11 @@ async function saveViaExport(deps, book, { acceptAcsm = false } = {}) {
         : "no download started after Export (did Chrome ask to allow several downloads?)",
     };
   }
-  if (item.timedOut) return { status: "failed", error: "the download didn't finish within 30 minutes" };
-  if (item.state !== "complete") return { status: "failed", error: "the download was interrupted" };
+  const recover = item.navigatedAway ? { needRecover: true } : {};
+  if (item.timedOut) return { status: "failed", ...recover, error: "the download didn't finish within 30 minutes" };
+  if (item.state !== "complete") return { status: "failed", ...recover, error: "the download was interrupted" };
   const format = bookFormatOf(item);
-  if (format) return { status: "downloaded", format };
+  if (format) return { status: "downloaded", format, ...recover };
   // Some DRM purchases 404 on the guessed ACSM URL yet return a valid ACSM when their
   // own Export dialog button is pressed: accept explicit ACSM downloads (ADEPT MIME, or
   // .acsm name that passes isAcsm) so small untyped error bodies still fall through to
@@ -226,15 +237,15 @@ async function saveViaExport(deps, book, { acceptAcsm = false } = {}) {
       || /-pdf\.acsm(?:[?#]|$)/i.test(String(item.finalUrl || item.url || ""))
       || /-pdf\.acsm$/i.test(String(item.originalFilename || ""));
     const acsmFmt = isPdfAcsm ? "acsm-pdf" : "acsm-epub";
-    return { status: "downloaded", format: acsmFmt };
+    return { status: "downloaded", format: acsmFmt, ...recover };
   }
   // untyped, with a name that says nothing either: it may well be the book, so it stays
   // in the downloads for the user to look at; a typed page or an empty file goes
   if (sizeKnownBook(item)) {
-    return { status: "failed", error: `Chrome couldn't tell whether the download is a PDF or an EPUB (${describeDownload(item)}); it was kept as ${String(item.filename || "").split(/[\\/]/).pop()}` };
+    return { status: "failed", ...recover, error: `Chrome couldn't tell whether the download is a PDF or an EPUB (${describeDownload(item)}); it was kept as ${String(item.filename || "").split(/[\\/]/).pop()}` };
   }
   await deps.discard(item);
-  return { status: "failed", error: `the download was neither a PDF nor an EPUB (${describeDownload(item)})` };
+  return { status: "failed", ...recover, error: `the download was neither a PDF nor an EPUB (${describeDownload(item)})` };
 }
 
 // an untyped download with something in it: neither a page nor an empty file
@@ -262,6 +273,7 @@ export async function runExport(deps, { authuser = "0" } = {}) {
   let uploadsCut = false;
   let plainCut = false;
   let globalUiCut = "";
+  let requireExportId = false;
   let plainNoExportNoted = false;
   const redownloadExpired = Boolean(deps.redownloadExpired);
   const acsmPauseMs = Number.isFinite(deps.acsmPauseMs) && deps.acsmPauseMs >= 0
@@ -343,11 +355,11 @@ export async function runExport(deps, { authuser = "0" } = {}) {
       try {
         out = kind === "upload"
           ? await saveViaExport(deps, book)
-          : await saveAcsm(deps, book, authuser, { kind: entryKind, uiCut: kindUiCut });
+          : await saveAcsm(deps, book, authuser, { kind: entryKind, uiCut: kindUiCut, requireId: requireExportId });
       } catch (err) {
         out = { status: "failed", error: (err && err.message) || String(err) };
       }
-      const { unsure, navigated, signedOut, captcha, needRecover, unknownLang, lang, noExportLabel, noCount, skippedUi, triedExport, ...result } = out;
+      const { unsure, missingId, navigated, signedOut, captcha, needRecover, unknownLang, lang, noExportLabel, noCount, skippedUi, triedExport, ...result } = out;
       if (skippedUi) plainCut = true;
       // A failed opted-in expired-ACSM re-download intentionally replaces the prior
       // downloaded record with status "failed" so the error lands in the manifest and
@@ -406,7 +418,12 @@ export async function runExport(deps, { authuser = "0" } = {}) {
           notes.push("One upload's Export didn't lead to a download Leket could follow, so no more uploads were pressed this run (a late file mustn't be taken for the next one). If Chrome asked whether Play Books may download several files, allow it; then start again");
           break;
         }
-        if (unsureInARow >= MAX_EXPORT_UNSURE_IN_A_ROW) {
+        requireExportId = true;
+        if (missingId) {
+          kindUiCut = "unsure";
+          plainCut = true;
+          notes.push(`An Export-button book in ${KIND_WORD[kind]} downloaded without a volume id after an earlier unsure Export, so no more Export-button books were pressed in ${KIND_WORD[kind]} (a late file mustn't be taken for the next one)`);
+        } else if (unsureInARow >= MAX_EXPORT_UNSURE_IN_A_ROW) {
           kindUiCut = "unsure";
           plainCut = true;
           notes.push(`${MAX_EXPORT_UNSURE_IN_A_ROW} Export-button books in a row in ${KIND_WORD[kind]} didn't lead to a download Leket could follow, so no more Export-button books were pressed in ${KIND_WORD[kind]}. If Chrome asked whether Play Books may download several files, allow it; then start again`);

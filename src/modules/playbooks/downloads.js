@@ -131,11 +131,12 @@ export async function downloadAcsm(req, {
 // through untouched. Its size isn't known yet when it is named, so the name takes the
 // type, then the file name, and anything else gets a neutral extension: the run checks
 // the finished file and discards it if it is no book.
-export function armUploadWatch(book, { downloads, finishMs = UPLOAD_FINISH_MS, acceptAcsm = false } = {}) {
+export function armUploadWatch(book, { downloads, finishMs = UPLOAD_FINISH_MS, acceptAcsm = false, requireId = false } = {}) {
   let downloadId = null;
   let originalFilename = "";
   const unmatchedHosts = new Set();
   let mismatchedId = null;
+  let missingId = false;
   let resolveCreated;
   const created = new Promise((resolve) => { resolveCreated = resolve; });
   const naming = (item, suggest) => {
@@ -144,6 +145,11 @@ export function armUploadWatch(book, { downloads, finishMs = UPLOAD_FINISH_MS, a
         const gotId = urlVolumeId(item.finalUrl) || urlVolumeId(item.url);
         if (gotId && book && book.id && gotId !== book.id) {
           mismatchedId = gotId;
+          suggest();
+          return;
+        }
+        if (requireId && (!gotId || !book || !book.id)) {
+          missingId = true;
           suggest();
           return;
         }
@@ -170,7 +176,7 @@ export function armUploadWatch(book, { downloads, finishMs = UPLOAD_FINISH_MS, a
   const withOriginal = (it) => (it && originalFilename ? { ...it, originalFilename } : it);
   downloads.onDeterminingFilename.addListener(naming);
   const disarm = () => downloads.onDeterminingFilename.removeListener(naming);
-  const diagnostics = () => ({ unmatchedHosts: [...unmatchedHosts], mismatchedId });
+  const diagnostics = () => ({ unmatchedHosts: [...unmatchedHosts], mismatchedId, missingId });
   // ms to wait for the download to start; then up to finishMs (30 minutes) for it to finish
   const wait = async (ms, { cancelWait = null } = {}) => {
     let timer;

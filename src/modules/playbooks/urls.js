@@ -193,7 +193,7 @@ export function urlVolumeId(url) {
   }
 }
 
-// Host + path of a navigated-to page URL, never query, hash, or data: payloads.
+// Host + path of a navigated-to page URL, omitting query, hash, and data: payloads.
 // Empty/undefined means Chrome withheld tab.url for an origin outside host_permissions.
 export function describePageUrl(url) {
   if (!url) return "another page (outside Play Books)";
@@ -211,7 +211,7 @@ export function describePageUrl(url) {
 }
 
 // True for Google-owned hostnames (used to filter diagnostic unmatched download hosts so
-// unrelated downloads in other tabs are never recorded in the Play Books manifest).
+// non-Google downloads in other tabs are excluded from the Play Books manifest).
 export function isGoogleHost(hostname) {
   const h = String(hostname || "").toLowerCase();
   return h === "google.com" || h.endsWith(".google.com")
