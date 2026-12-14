@@ -50,10 +50,13 @@ export async function listLibrary(opts) {
   if (toggle && n > 0 && n % pageSize === 0) {
     const before = n;
     toggle.click();
+    // the full list can take a while to start arriving: wait the whole window for the
+    // count to move, and only then for it to settle
     const growUntil = Date.now() + (opts.growMs || 120000);
-    let last = before;
+    while (Date.now() < growUntil && cards().length === before) await sleep(stepMs * 2);
+    let last = cards().length;
     let quiet = 0;
-    while (Date.now() < growUntil && quiet < 8) {
+    while (last !== before && Date.now() < growUntil && quiet < 8) {
       await sleep(stepMs * 2);
       const m = cards().length;
       quiet = m === last ? quiet + 1 : 0;
@@ -90,7 +93,10 @@ export async function listLibrary(opts) {
 //   - the item clicked is the one whose label is a known Export label (labels.export);
 //     no such item — a language Leket doesn't know yet — presses nothing;
 //   - in the dialog, only a primary button whose label names PDF or EPUB is pressed (a
-//     delete confirm names neither); anything else is cancelled.
+//     delete confirm names neither); otherwise the dialog is closed with Escape, never
+//     by pressing one of its buttons;
+//   - a menu or dialog already open before the card's own is refused, so a stale one is
+//     never read as this book's.
 // Returns { ok: true } once the action was pressed, else { ok: false, reason }.
 export async function exportUpload(id, opts) {
   opts = opts && typeof opts === "object" ? opts : {};
@@ -108,14 +114,24 @@ export async function exportUpload(id, opts) {
       await sleep(stepMs);
     }
   };
-  const escape = () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true }));
+  // the overlay's keyboard listener sits on the body, so the key starts below it
+  const escape = () => (document.activeElement || document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true }));
   const visible = (el) => !!el && el.getClientRects().length > 0;
+  const overlays = () => [...document.querySelectorAll('[role="menu"], [role="dialog"], mat-dialog-container')].filter(visible);
 
   const marker = document.getElementById(`title-${id}`);
   const card = marker && marker.closest("div.card");
   const trigger = card && (card.querySelector("button.overflow")
     || card.querySelector(`button[aria-describedby="title-${CSS.escape(id)}"]`));
   if (!trigger) return { ok: false, reason: "the book's card isn't on the page" };
+  // a menu or dialog left open (by an earlier book, or by hand) would be read as this
+  // book's: close it once, and press nothing if it stays
+  if (overlays().length) {
+    escape();
+    if (!(await waitFor(() => (overlays().length ? null : true), opts.closeMs || 5000))) {
+      return { ok: false, reason: "a menu or dialog was already open over the library and didn't close" };
+    }
+  }
   trigger.scrollIntoView({ block: "center" });
   trigger.click();
 
@@ -138,8 +154,9 @@ export async function exportUpload(id, opts) {
   if (!shown) return { ok: false, reason: "the Export dialog didn't open" };
   const pick = shown.find((b) => formatOf(b) === "epub") || shown.find((b) => formatOf(b) === "pdf");
   if (!pick) {
-    const cancel = [...document.querySelectorAll(".cdk-overlay-container button[mat-button]")].find(visible);
-    if (cancel) cancel.click(); else escape();
+    // no button is pressed to leave it: which one cancels can't be told without reading
+    // its label, so the dialog gets the Escape key instead
+    escape();
     return { ok: false, reason: "the dialog offered no PDF or EPUB action, so nothing was pressed" };
   }
   pick.click();

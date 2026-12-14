@@ -10,7 +10,7 @@ import { match } from "../registry.js";
 import { listLibrary, exportUpload, pauseInTab } from "./driver.js";
 import { runExport, summary } from "./run.js";
 import { buildManifest, counts, KINDS } from "./manifest.js";
-import { libraryUrl, authuserOf, saveName, formatOfFile, FOLDER } from "./urls.js";
+import { libraryUrl, authuserOf, saveName, bookFormatOf, FOLDER } from "./urls.js";
 import { trackDownload } from "../../lib/download.js";
 import { plural } from "../../lib/plural.js";
 
@@ -41,27 +41,41 @@ async function inject(func, args, ms) {
   }
 }
 
-// the Books tab to a filter page, in front, once it has loaded
+// the Books tab to a filter page, in front, once it has loaded; a load that lands
+// anywhere but the Play Books library (a sign-in page) fails the listing
 async function openFilter(kind, authuser) {
   const url = libraryUrl(kind, authuser);
+  let on;
+  let timer;
+  const unhook = () => { clearTimeout(timer); chrome.tabs.onUpdated.removeListener(on); };
   const loaded = new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { chrome.tabs.onUpdated.removeListener(on); reject(new Error("the library page didn't load within a minute")); }, 60000);
-    function on(id, info) {
+    timer = setTimeout(() => { unhook(); reject(new Error("the library page didn't load within a minute")); }, 60000);
+    on = (id, info, tab) => {
       if (id !== tabId || info.status !== "complete") return;
-      clearTimeout(timer);
-      chrome.tabs.onUpdated.removeListener(on);
-      resolve();
-    }
+      unhook();
+      const at = match(tab && tab.url);
+      if (at && at.id === "playbooks") resolve();
+      else reject(new Error("the Play Books tab left the library (signed out?)"));
+    };
     chrome.tabs.onUpdated.addListener(on);
   });
-  const tab = await chrome.tabs.update(tabId, { url, active: true });
+  let tab;
+  try {
+    tab = await chrome.tabs.update(tabId, { url, active: true });
+  } catch (err) {
+    unhook();
+    throw err;
+  }
   try { await chrome.windows.update(tab.windowId, { focused: true }); } catch { /* the tab update already brought it forward */ }
   await loaded;
 }
 
 // The upload a pressed Export starts is Chrome's next download from Play Books' content
 // host. Armed just before the press, the watcher names it into the Play Books folder and
-// follows it to its end; other downloads pass through untouched.
+// follows it to its end; other downloads pass through untouched. Its size isn't known yet
+// when it is named, so the name takes the type, then the file name, and anything else
+// gets a neutral extension: the run checks the finished file and discards it if it is
+// no book.
 const CONTENT_HOST = "books.googleusercontent.com";
 const fromContentHost = (item) => {
   try { return new URL(item.finalUrl || item.url).hostname === CONTENT_HOST; } catch { return false; }
@@ -73,7 +87,7 @@ function armUploadWatch(book) {
   const naming = (item, suggest) => {
     if (downloadId == null && fromContentHost(item)) {
       downloadId = item.id;
-      const ext = formatOfFile(item.filename) || "pdf";
+      const ext = bookFormatOf({ mime: item.mime, filename: item.filename, fileSize: -1 }) || "download";
       suggest({ filename: saveName(book.title, book.id, ext), conflictAction: "overwrite" });
       resolveCreated(item.id);
       return;
@@ -125,8 +139,15 @@ async function start() {
   }
   const kinds = KINDS.filter((k) => $(`kind-${k}`).checked);
   if (!kinds.length) { say("Tick at least one kind of book.", "warn"); return; }
-  const rawLimit = $("limit").value.trim();
-  const limit = rawLimit === "" ? null : Math.max(1, Math.floor(Number(rawLimit)) || 1);
+  // an empty box means all; anything else must be a whole number of books (a typed "3x"
+  // reads as empty to .value, so the box's own validity is asked too)
+  const box = $("limit");
+  const rawLimit = box.value.trim();
+  const limit = rawLimit === "" ? null : Number(rawLimit);
+  if (box.validity.badInput || (limit !== null && !(Number.isInteger(limit) && limit >= 1))) {
+    say("“Stop after” needs a whole number of books, 1 or more — or leave it empty for all.", "warn");
+    return;
+  }
   const authuser = authuserOf(tab.url);
 
   running = true;
@@ -151,16 +172,34 @@ async function start() {
           timeout: 3 * 60 * 1000,
           onStart: (mid) => { id = mid; },
         });
+        if (ok === null && id != null) {
+          // still running after the timeout: stop it, so a late finish can't land under
+          // this book's name while the next run retries it
+          try { await chrome.downloads.cancel(id); } catch { /* already ended */ }
+          try { await chrome.downloads.erase({ id }); } catch { /* already gone */ }
+          return { ok: false, item: null, noWord: true };
+        }
         const item = id == null ? null : (await chrome.downloads.search({ id }))[0] || null;
         return { ok: ok === true, item, noWord: ok === null };
       },
       discard: async (item) => {
+        if (!item || item.id == null) return;
         try { await chrome.downloads.removeFile(item.id); } catch { /* already gone */ }
         try { await chrome.downloads.erase({ id: item.id }); } catch { /* already gone */ }
       },
       exportUpload: async (book) => {
+        if (watch) { watch.disarm(); watch = null; }
         watch = armUploadWatch(book);
-        const pressed = await inject(exportUpload, [book.id, {}], 60 * 1000);
+        let pressed;
+        try {
+          pressed = await inject(exportUpload, [book.id, {}], 60 * 1000);
+        } catch (err) {
+          // the run ends here (it can't know whether Export was pressed); the watcher
+          // goes with it
+          watch.disarm();
+          watch = null;
+          throw err;
+        }
         if (!pressed || !pressed.ok) { watch.disarm(); watch = null; }
         return pressed || { ok: false, reason: "nothing came back from the Play Books tab" };
       },
@@ -174,8 +213,11 @@ async function start() {
       now: () => new Date().toISOString(),
       say,
     }, { authuser });
-    await saveManifest(result.state, { quiet: true });
-    say(`${summary(result)} The manifest is in Chrome's downloads as ${MANIFEST_NAME}.`, result.ended === "done" || result.ended === "limit" ? "ok" : "warn");
+    const saved = await saveManifest(result.state, { quiet: true }).catch(() => false);
+    const where = saved
+      ? `The manifest is in Chrome's downloads as ${MANIFEST_NAME}.`
+      : "The manifest didn't save — press “Save the manifest” to try again.";
+    say(`${summary(result)} ${where}`, saved && (result.ended === "done" || result.ended === "limit") ? "ok" : "warn");
   } catch (err) {
     if (watch) watch.disarm();
     say(`The export stopped: ${(err && err.message) || err} — keep the Play Books tab open and in front, then start again; saved books are skipped.`, "warn");
@@ -196,6 +238,7 @@ async function saveManifest(state, { quiet = false } = {}) {
     if (!quiet) {
       say(ok ? `Saved ${MANIFEST_NAME}: ${plural(counts(st).total, "book")}.` : `The manifest didn't save — see Chrome's downloads.`, ok ? "ok" : "warn");
     }
+    return ok === true;
   } finally {
     URL.revokeObjectURL(url);
   }
