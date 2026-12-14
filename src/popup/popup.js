@@ -67,12 +67,9 @@ const renderCard = (module, tab) => {
   bar.className = "row";
   const line = document.createElement("p");
   line.setAttribute("role", "status");
-  line.setAttribute("aria-live", "polite");
-  line.hidden = true;
   const show = (text, warn = false) => {
     line.textContent = text;
     line.className = warn ? "warn" : "blurb";
-    line.hidden = false;
   };
   for (const command of module.commands) {
     const button = document.createElement("button");

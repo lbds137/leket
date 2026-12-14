@@ -346,6 +346,7 @@ test("armUploadWatch keeps a download that completed just as finishMs fired", as
 
   const item = await waiting;
   assert.equal(item.state, "complete");
+  assert.equal(item.originalFilename, "ok.pdf");
   assert.equal(d.calls.cancel.length, 0, "already-complete download is not cancelled");
   assert.equal(d.calls.erase.length, 0);
 });
