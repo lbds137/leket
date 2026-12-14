@@ -462,7 +462,7 @@ test("armUploadWatch keeps .pdf/.download for small octet-stream files instead o
   await waitBin;
 });
 
-test("armUploadWatch refuses mismatched books.google.com volume IDs, records unmatched hosts, and supports cancelWait", async () => {
+test("armUploadWatch refuses mismatched books.google.com volume IDs, records only Google unmatched hosts, claims a later matching download, and supports cancelWait", async () => {
   const d = fakeDownloads();
   const watch = armUploadWatch({ id: "wantId", title: "Wanted Book" }, { downloads: d.api, finishMs: 500 });
   let cancel;
@@ -478,19 +478,52 @@ test("armUploadWatch refuses mismatched books.google.com volume IDs, records unm
   });
   assert.equal(wrongBook, undefined, "must not rename a late download belonging to another volume id");
 
-  // A download from an unmatched host is passed through and its host recorded for diagnostics
-  const otherHost = d.emitNaming({
+  // Unrelated non-Google download is ignored and NOT recorded in unmatchedHosts (privacy)
+  const unrelated = d.emitNaming({
     id: 42,
-    finalUrl: "https://cdn.example.com/file.epub?token=secret",
+    finalUrl: "https://private-bank.example.com/statement.pdf",
+    mime: "application/pdf",
+    filename: "statement.pdf",
+  });
+  assert.equal(unrelated, undefined);
+
+  // Unmatched Google-owned host IS recorded for diagnostics
+  const otherGoogleHost = d.emitNaming({
+    id: 43,
+    finalUrl: "https://storage.googleapis.com/file.epub?token=secret",
     mime: "application/epub+zip",
     filename: "file.epub",
   });
-  assert.equal(otherHost, undefined);
+  assert.equal(otherGoogleHost, undefined);
 
   // cancelWait stops wait() promptly before the 5s timeout
   cancel();
   const item = await waiting;
   assert.equal(item, null);
   assert.equal(d.listeners.naming.size, 0, "naming listener disarmed on cancelWait");
-  assert.deepEqual(watch.diagnostics(), { unmatchedHosts: ["cdn.example.com"], mismatchedId: "otherId" });
+  assert.deepEqual(watch.diagnostics(), { unmatchedHosts: ["storage.googleapis.com"], mismatchedId: "otherId" });
+
+  // After refusing a mismatched volume id, a matching download for wantId IS still claimed
+  const d2 = fakeDownloads();
+  const w2 = armUploadWatch({ id: "wantId", title: "Wanted Book" }, { downloads: d2.api, finishMs: 500 });
+  const wait2 = w2.wait(500);
+  assert.equal(d2.emitNaming({
+    id: 51,
+    finalUrl: "https://books.google.com/books/download/other.epub?id=otherId",
+    mime: "application/epub+zip",
+    filename: "other.epub",
+  }), undefined);
+  d2.store[52] = {
+    id: 52,
+    state: "in_progress",
+    finalUrl: "https://books.google.com/books/download/wanted.epub?id=wantId",
+    mime: "application/epub+zip",
+    filename: "wanted.epub",
+  };
+  assert.deepEqual(d2.emitNaming(d2.store[52]), { filename: "Play Books/Wanted Book (wantId).epub", conflictAction: "overwrite" });
+  d2.store[52] = { ...d2.store[52], state: "complete", filename: "/d/Play Books/Wanted Book (wantId).epub", fileSize: 5000 };
+  d2.emitChanged({ id: 52, state: { current: "complete" } });
+  const matched = await wait2;
+  assert.equal(matched.id, 52);
+  assert.equal(matched.state, "complete");
 });

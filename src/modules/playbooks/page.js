@@ -10,7 +10,7 @@ import { match } from "../registry.js";
 import { listLibrary, exportUpload, pauseInTab } from "./driver.js";
 import { runExport, summary, pauseWithFallback, DEFAULT_ACSM_PAUSE_MS, MAX_ACSM_PAUSE_SEC } from "./run.js";
 import { buildManifest, counts, isExpiredAcsm, KINDS } from "./manifest.js";
-import { libraryUrl, authuserOf, FOLDER } from "./urls.js";
+import { libraryUrl, authuserOf, FOLDER, classifyNavigationUrl } from "./urls.js";
 import { armUploadWatch, downloadAcsm } from "./downloads.js";
 import { trackDownload } from "../../lib/download.js";
 import { plural } from "../../lib/plural.js";
@@ -138,7 +138,8 @@ async function start() {
     return inject(listLibrary, [{}], 4 * 60 * 1000);
   };
   const armNavWatch = () => {
-    let navigatedUrl = null;
+    let navigated = false;
+    let navigatedUrl = "";
     let delayTimer = null;
     let resolveNav;
     const left = new Promise((r) => { resolveNav = r; });
@@ -146,29 +147,37 @@ async function start() {
       if (id !== tabId || info.status !== "complete") return;
       const at = match(t && t.url);
       if (!at || at.id !== "playbooks") {
-        navigatedUrl = (t && t.url) || "about:blank";
-        if (!delayTimer) delayTimer = setTimeout(() => resolveNav(navigatedUrl), 500);
+        navigated = true;
+        navigatedUrl = (t && t.url) || "";
+        // Cut quickly on known terminal pages (sign-in, verification, chrome-error), and
+        // allow a 5 s grace window on other/hidden navigations so slow interstitial
+        // downloads still have time to start before the watcher disarms.
+        const navKind = classifyNavigationUrl(navigatedUrl);
+        const fast = navKind === "signed-out" || navKind === "captcha" || navigatedUrl.startsWith("chrome-error:");
+        if (!delayTimer) delayTimer = setTimeout(() => resolveNav(navigatedUrl), fast ? 500 : 5000);
       }
     };
     chrome.tabs.onUpdated.addListener(onUpdated);
     return {
       left,
-      url: () => navigatedUrl,
+      state: () => ({ navigated, url: navigatedUrl }),
       disarm: () => {
         clearTimeout(delayTimer);
         chrome.tabs.onUpdated.removeListener(onUpdated);
       },
     };
   };
-  const currentNavigatedUrl = async (nw) => {
-    const seen = nw ? nw.url() : null;
-    if (seen) return seen;
+  const currentNavState = async (nw) => {
+    const seen = nw ? nw.state() : { navigated: false, url: "" };
+    if (seen.navigated) return { navigated: true, url: seen.url, tabGone: false };
     try {
       const cur = await chrome.tabs.get(tabId);
       const at = match(cur && cur.url);
-      if (!at || at.id !== "playbooks") return (cur && cur.url) || "about:blank";
-    } catch { /* tab gone — caller handles */ }
-    return null;
+      if (!at || at.id !== "playbooks") return { navigated: true, url: (cur && cur.url) || "", tabGone: false };
+      return { navigated: false, url: "", tabGone: false };
+    } catch {
+      return { navigated: false, url: "", tabGone: true };
+    }
   };
   try {
     const result = await runExport({
@@ -194,15 +203,15 @@ async function start() {
         try {
           pressed = await inject(exportUpload, [book.id, {}], 60 * 1000);
         } catch (err) {
-          const navTo = await currentNavigatedUrl(navWatch);
+          const nav = await currentNavState(navWatch);
           disarmExportWatches();
-          if (navTo) return { ok: false, navigatedTo: navTo };
+          if (nav.navigated) return { ok: false, navigatedAway: true, ...(nav.url ? { navigatedTo: nav.url } : {}) };
           throw err;
         }
         if (!pressed || !pressed.ok) {
-          const navTo = !pressed ? await currentNavigatedUrl(navWatch) : null;
+          const nav = await currentNavState(navWatch);
           disarmExportWatches();
-          if (navTo) return { ok: false, navigatedTo: navTo };
+          if (nav.navigated) return { ok: false, navigatedAway: true, ...(nav.url ? { navigatedTo: nav.url } : {}) };
         }
         return pressed || { ok: false, reason: "nothing came back from the Play Books tab" };
       },
@@ -216,27 +225,20 @@ async function start() {
           return null;
         }
         try {
-          // If the tab already navigated away during exportUpload, still let w.wait()
-          // run against nw.left (500 ms grace) so a simultaneous download wins first.
           const item = await w.wait(ms, { cancelWait: nw ? nw.left : null });
           if (item) return item;
-          const diag = w.diagnostics ? w.diagnostics() : { unmatchedHosts: [] };
-          let navigatedTo = nw ? nw.url() : null;
-          if (!navigatedTo) {
-            try {
-              const cur = await chrome.tabs.get(tabId);
-              const at = match(cur && cur.url);
-              if (!at || at.id !== "playbooks") navigatedTo = (cur && cur.url) || "about:blank";
-            } catch {
-              return { noDownload: true, tabCrashed: true };
-            }
+          const diag = w.diagnostics ? w.diagnostics() : { unmatchedHosts: [], mismatchedId: null };
+          const nav = await currentNavState(nw);
+          if (nav.tabGone) return { noDownload: true, tabCrashed: true };
+          if (nav.navigated) {
+            return { noDownload: true, navigatedAway: true, ...(nav.url ? { navigatedTo: nav.url } : {}) };
           }
-          if (navigatedTo) return { noDownload: true, navigatedTo };
           const alive = await inject(() => true, [], 5000).catch(() => false);
           if (!alive) return { noDownload: true, tabCrashed: true };
           return {
             noDownload: true,
             ...(diag.unmatchedHosts.length ? { unmatchedHosts: diag.unmatchedHosts } : {}),
+            ...(diag.mismatchedId ? { mismatchedId: diag.mismatchedId } : {}),
           };
         } finally {
           if (nw) nw.disarm();

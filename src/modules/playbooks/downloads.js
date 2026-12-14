@@ -1,7 +1,7 @@
 // Play Books download helpers, kept free of the DOM and global chrome.* so the node tests
 // can drive them directly with stand-ins for fetch and chrome.downloads.
 import { trackDownload } from "../../lib/download.js";
-import { saveName, isAcsm, isExplicitAcsm, bookFormatOf, fromBookHost, urlVolumeId } from "./urls.js";
+import { saveName, isAcsm, isExplicitAcsm, bookFormatOf, fromBookHost, urlVolumeId, isGoogleHost } from "./urls.js";
 
 export const ACSM_TIMEOUT_MS = 3 * 60 * 1000;
 export const UPLOAD_FINISH_MS = 30 * 60 * 1000;
@@ -158,7 +158,7 @@ export function armUploadWatch(book, { downloads, finishMs = UPLOAD_FINISH_MS, a
       for (const candidate of [item && item.finalUrl, item && item.url]) {
         try {
           const u = new URL(candidate);
-          if (u.protocol === "http:" || u.protocol === "https:") {
+          if ((u.protocol === "http:" || u.protocol === "https:") && isGoogleHost(u.hostname)) {
             unmatchedHosts.add(u.hostname.toLowerCase());
             break;
           }

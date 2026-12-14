@@ -1,7 +1,7 @@
 // src/modules/playbooks/urls.js: the library filters, the ACSM download URL, file names.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { libraryUrl, authuserOf, acsmUrl, saveName, isAcsm, isExplicitAcsm, formatOfFile, describeDownload, bookFormatOf, fromBookHost, urlVolumeId, describePageUrl, classifyNavigationUrl } from "../src/modules/playbooks/urls.js";
+import { libraryUrl, authuserOf, acsmUrl, saveName, isAcsm, isExplicitAcsm, formatOfFile, describeDownload, bookFormatOf, fromBookHost, urlVolumeId, describePageUrl, classifyNavigationUrl, isGoogleHost } from "../src/modules/playbooks/urls.js";
 
 test("libraryUrl names each kind's filter and carries the account index", () => {
   assert.equal(libraryUrl("purchase"), "https://play.google.com/books?source=purchases");
@@ -192,11 +192,15 @@ test("urlVolumeId extracts ?id= only from https books.google.com or play.google.
   assert.equal(urlVolumeId("not a url"), null);
 });
 
-test("describePageUrl strips queries and hashes and classifies sign-in and verification pages", () => {
+test("describePageUrl strips queries/hashes/data payloads, handles withheld URLs, and classifies sign-in and verification pages", () => {
+  assert.equal(describePageUrl(""), "another page (outside Play Books)");
+  assert.equal(describePageUrl(null), "another page (outside Play Books)");
   assert.equal(describePageUrl("https://books.googleusercontent.com/books/content?req=secret#frag"), "books.googleusercontent.com/books/content");
   assert.equal(describePageUrl("https://WWW.GOOGLE.COM/sorry/index?continue=secret"), "www.google.com/sorry/index");
   assert.equal(describePageUrl("chrome-error://chromewebdata/"), "chrome-error://chromewebdata/");
   assert.equal(describePageUrl("about:blank"), "about:blank");
+  assert.equal(describePageUrl("data:text/html,secret-payload"), "data:");
+  assert.equal(describePageUrl("blob:https://play.google.com/123"), "blob:");
   assert.equal(describePageUrl("not a url"), "another page");
 
   assert.equal(classifyNavigationUrl("https://accounts.google.com/ServiceLogin?continue=x"), "signed-out");
@@ -204,4 +208,10 @@ test("describePageUrl strips queries and hashes and classifies sign-in and verif
   assert.equal(classifyNavigationUrl("https://google.com/sorry"), "captcha");
   assert.equal(classifyNavigationUrl("https://books.googleusercontent.com/error"), "other");
   assert.equal(classifyNavigationUrl("chrome-error://chromewebdata/"), "other");
+
+  assert.equal(isGoogleHost("lh3.googleusercontent.com"), true);
+  assert.equal(isGoogleHost("storage.googleapis.com"), true);
+  assert.equal(isGoogleHost("books.google.com"), true);
+  assert.equal(isGoogleHost("notgoogle.com"), false);
+  assert.equal(isGoogleHost("example.com"), false);
 });
