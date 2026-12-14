@@ -839,8 +839,14 @@ async function main() {
   mkdirSync(downloads);
   // chrome.downloads keeps the extension's file names only with a profile download
   // folder; CDP's Browser.setDownloadBehavior renames every file to its own choice
+  // automatic downloads allowed: the answer the playbooks page asks the user to give when
+  // Chrome stops a page's second download (headless has no one to ask); the run's stop
+  // when a download never starts is pinned by test/playbooks-run.test.js
   writeFileSync(join(profile, "Default", "Preferences"),
-    JSON.stringify({ download: { default_directory: downloads, prompt_for_download: false } }));
+    JSON.stringify({
+      download: { default_directory: downloads, prompt_for_download: false },
+      profile: { default_content_setting_values: { automatic_downloads: 1 } },
+    }));
 
   const browser = spawn(bin, [
     "--headless=new", "--no-first-run", "--no-default-browser-check", "--disable-sync",
