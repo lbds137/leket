@@ -459,6 +459,8 @@ const SMOKE_PB_TRAP = "https://play.google.com/smoke/pressed-what-it-must-not";
 const SMOKE_PB_UPLOAD_BASE = "https://books.googleusercontent.com/books/content?req=smoke-";
 // a DRM-free purchase's Export link on books.google.com
 const SMOKE_PB_PLAIN_BASE = "https://books.google.com/books/download/plain-";
+// a purchase whose direct ACSM URLs 404 yet whose Export dialog serves an ADEPT ACSM
+const SMOKE_PB_EXPORT_ACSM_BASE = "https://books.google.com/books/download/export-";
 const pbCard = (id, title) => `<div class="card ebook"><div id="title-${id}"></div><a class="card-link" href="/books/reader?id=${id}"></a>`
   + `<div class="below-cover"><div class="bottompanel"><div class="metadata"><a class="title">${title}</a><div class="author">Smoke Author</div>`
   + `<button class="overflow" aria-label="More options" aria-describedby="title-${id}"><span>more_vert</span></button></div></div></div></div>`;
@@ -487,6 +489,7 @@ const act = (what) => {
   else if (what === "dialog") openDialog(current);
   else if (what === "download") { const a = document.createElement("a"); a.href = ${JSON.stringify(SMOKE_PB_UPLOAD_BASE)} + current; document.body.appendChild(a); a.click(); a.remove(); }
   else if (what === "download-books") { const a = document.createElement("a"); a.href = ${JSON.stringify(SMOKE_PB_PLAIN_BASE)} + current + ".epub"; document.body.appendChild(a); a.click(); a.remove(); }
+  else if (what === "download-acsm") { const a = document.createElement("a"); a.href = ${JSON.stringify(SMOKE_PB_EXPORT_ACSM_BASE)} + current + "-epub.acsm"; document.body.appendChild(a); a.click(); a.remove(); }
 };
 let current = null;
 const openDialog = (id) => {
@@ -536,19 +539,28 @@ document.addEventListener("click", (e) => {
 });
 </script></body></html>`;
 // the purchases page shows its first hundred (all saved by an earlier run, seeded by the
-// scenario) and four more behind "show all": one saves as an EPUB ACSM, one's EPUB
-// answers with a page and its PDF saves, one has neither ACSM nor Export, and one's
-// ACSM URL 404s (DRM-free) and falls back to its Export dialog to save a plain EPUB
+// scenario) and five more behind "show all": one saves as an EPUB ACSM, one's EPUB
+// answers with a page and its PDF saves, one has neither ACSM nor Export, one's ACSM URL
+// 404s (DRM-free) and falls back to its Export dialog to save a plain EPUB, and one's
+// direct ACSM URLs 404 yet its Export dialog serves an ADEPT ACSM
 const PB_FIRST_100 = Array.from({ length: 100 }, (_, i) => [`spd${String(i).padStart(3, "0")}`, `Smoke Done ${i}`]);
-const PB_MORE = [["spA", "Smoke Purchase A"], ["spB", "Smoke Purchase B"], ["spC", "Smoke Purchase C"], ["spD", "Smoke Purchase Plain"]];
+const PB_MORE = [
+  ["spA", "Smoke Purchase A"],
+  ["spB", "Smoke Purchase B"],
+  ["spC", "Smoke Purchase C"],
+  ["spD", "Smoke Purchase Plain"],
+  ["spE", "Smoke Purchase Export ACSM"],
+];
 const pbPurchases = pbLibrary("Smoke library purchases", PB_FIRST_100, {
   more: PB_MORE,
   menus: {
     spC: [["Read", "trap"]],
     spD: [["Read", "trap"], ["Export", "dialog"]],
+    spE: [["Read", "trap"], ["Export", "dialog"]],
   },
   dialogs: {
     spD: [["Export as EPUB", "download-books"], ["Export as PDF", "trap"]],
+    spE: [["Export as EPUB", "download-acsm"], ["Export as PDF", "trap"]],
   },
 });
 // uncapped purchases fixture (no leket-poll-ms) for real wall-clock ACSM pacing + Stop probes
@@ -673,6 +685,9 @@ const WEB = new Map([
   [pbAcsm("spD", "epub", "Smoke Purchase Plain"), { status: 404, type: "text/html", body: html("not found") }],
   [pbAcsm("spD", "pdf", "Smoke Purchase Plain"), { status: 404, type: "text/html", body: html("not found") }],
   [`${SMOKE_PB_PLAIN_BASE}spD.epub`, { type: "application/epub+zip", disposition: 'attachment; filename="Smoke Purchase Plain.epub"', body: "PK smoke plain epub" }],
+  [pbAcsm("spE", "epub", "Smoke Purchase Export ACSM"), { status: 404, type: "text/html", body: html("not found") }],
+  [pbAcsm("spE", "pdf", "Smoke Purchase Export ACSM"), { status: 404, type: "text/html", body: html("not found") }],
+  [`${SMOKE_PB_EXPORT_ACSM_BASE}spE-epub.acsm`, { type: "application/vnd.adobe.adept+xml", disposition: 'attachment; filename="Smoke Purchase Export ACSM-epub.acsm"', body: ACSM_BODY.replace("smoke", "smoke-export-acsm") }],
   [pbAcsm("sf1", "epub", "Smoke Family One"), { type: "application/vnd.adobe.adept+xml", body: ACSM_BODY }],
   [`${SMOKE_PB_UPLOAD_BASE}su1`, { type: "application/pdf", disposition: 'attachment; filename="Smoke Upload One.pdf"', body: "%PDF-1.4 smoke" }],
   [`${SMOKE_PB_UPLOAD_BASE}su4`, { type: "application/epub+zip", disposition: 'attachment; filename="Smoke Upload Four.epub"', body: "PK smoke epub" }],
@@ -2410,13 +2425,17 @@ async function scenarios(cdp, downloads) {
     const folder = join(downloads, "Play Books");
     const files = existsSync(folder) ? readdirSync(folder).filter((f) => !f.endsWith(".crdownload")).sort() : [];
     const want = ["Smoke Family One (sf1).acsm", "Smoke Purchase A (spA).acsm", "Smoke Purchase B (spB).acsm",
-      "Smoke Purchase Plain (spD).epub", "Smoke Upload Four (su4).epub", "Smoke Upload One (su1).pdf", "playbooks-manifest.json"];
+      "Smoke Purchase Export ACSM (spE).acsm", "Smoke Purchase Plain (spD).epub",
+      "Smoke Upload Four (su4).epub", "Smoke Upload One (su1).pdf", "playbooks-manifest.json"];
     check(JSON.stringify(files) === JSON.stringify(want),
       `playbooks: one file per saved book plus the manifest, the pages in place of an ACSM gone (found: ${files.join(", ")})`);
     const spB = join(folder, "Smoke Purchase B (spB).acsm");
     check(existsSync(spB) && readFileSync(spB, "utf8").includes("smoke-pdf"), "playbooks: a book whose EPUB answers with a page saves its PDF ACSM");
     const spD = join(folder, "Smoke Purchase Plain (spD).epub");
     check(existsSync(spD) && readFileSync(spD, "utf8").includes("smoke plain epub"), "playbooks: a DRM-free purchase (404 ACSM) falls back to Export UI and saves a plain EPUB");
+    const spE = join(folder, "Smoke Purchase Export ACSM (spE).acsm");
+    check(existsSync(spE) && readFileSync(spE, "utf8").includes("smoke-export-acsm"),
+      "playbooks: a purchase whose direct ACSM URLs 404 yet Export dialog serves ADEPT XML saves as .acsm");
     check(!requested.includes(SMOKE_PB_TRAP), "playbooks: nothing outside Export was pressed (no Delete, no unknown-language item, no non-PDF action, no plain dialog button)");
     check(requested.includes(pbAcsm("spC", "epub", "Smoke Purchase C")) && requested.includes(pbAcsm("spC", "pdf", "Smoke Purchase C")),
       "playbooks: a book whose EPUB answers with a page is asked for its PDF too");
@@ -2433,19 +2452,19 @@ async function scenarios(cdp, downloads) {
       `playbooks: manifest records extension version and last run settings (v=${m.version}, last_run_settings=${JSON.stringify(m.last_run_settings)})`);
     const row = (id) => m.books.find((b) => b.id === id) || {};
     // a failed row carries its error, so an unexpected failure says why in the log
-    const got = ["spA", "spB", "spC", "spD", "su1", "su2", "su3", "su4", "sf1"].map((id) => `${id}:${row(id).status}/${row(id).format}`).join(" ");
-    const why = ["su1", "su4", "spA", "spB", "spD", "sf1"].filter((id) => row(id).status === "failed").map((id) => `${id}: ${row(id).error}`).join("; ");
-    check(got === "spA:downloaded/acsm-epub spB:downloaded/acsm-pdf spC:failed/null spD:downloaded/epub su1:downloaded/pdf su2:failed/null su3:failed/null su4:downloaded/epub sf1:downloaded/acsm-epub",
+    const got = ["spA", "spB", "spC", "spD", "spE", "su1", "su2", "su3", "su4", "sf1"].map((id) => `${id}:${row(id).status}/${row(id).format}`).join(" ");
+    const why = ["su1", "su4", "spA", "spB", "spD", "spE", "sf1"].filter((id) => row(id).status === "failed").map((id) => `${id}: ${row(id).error}`).join("; ");
+    check(got === "spA:downloaded/acsm-epub spB:downloaded/acsm-pdf spC:failed/null spD:downloaded/epub spE:downloaded/acsm-epub su1:downloaded/pdf su2:failed/null su3:failed/null su4:downloaded/epub sf1:downloaded/acsm-epub",
       `playbooks: the manifest records each book's outcome (${got})${why ? ` — ${why}` : ""}`);
-    check(m.counts.total === 109 && row("spA").title === "Smoke Purchase A" && row("spA").author === "Smoke Author" && row("spD").kind === "plain" && row("su1").kind === "upload" && row("sf1").kind === "family",
+    check(m.counts.total === 110 && row("spA").title === "Smoke Purchase A" && row("spA").author === "Smoke Author" && row("spD").kind === "plain" && row("spE").kind === "purchase" && row("su1").kind === "upload" && row("sf1").kind === "family",
       `playbooks: the manifest has every book with its title, author and kind (${m.counts.total} books)`);
     check(/language Leket knows/.test(row("su2").error || "") && /no PDF or EPUB/.test(row("su3").error || ""),
       `playbooks: the refused uploads say why (${row("su2").error} / ${row("su3").error})`);
     check(/^epub: Play Books answered with no ACSM \(text\/html.*; pdf: Play Books answered with no ACSM \(text\/html/.test(row("spC").error || ""),
       `playbooks: a book with neither ACSM says what came back instead (${row("spC").error})`);
-    check(/Listed 104 purchases, 4 uploads, 1 family-shared book\./.test(end || ""), `playbooks: the end line says how many books each filter listed (${end})`);
-    check(row("spA").expiresAt === ACSM_EXPIRES && row("spB").expiresAt === ACSM_EXPIRES && row("sf1").expiresAt === ACSM_EXPIRES && row("spD").expiresAt === undefined && row("su1").expiresAt === undefined,
-      `playbooks: expiresAt is recorded on acsm-* rows only (spA=${row("spA").expiresAt}, spD=${row("spD").expiresAt})`);
+    check(/Listed 105 purchases, 4 uploads, 1 family-shared book\./.test(end || ""), `playbooks: the end line says how many books each filter listed (${end})`);
+    check(row("spA").expiresAt === ACSM_EXPIRES && row("spB").expiresAt === ACSM_EXPIRES && row("sf1").expiresAt === ACSM_EXPIRES && row("spD").expiresAt === undefined && row("spE").expiresAt === undefined && row("su1").expiresAt === undefined,
+      `playbooks: expiresAt is recorded on direct acsm-* rows only (spA=${row("spA").expiresAt}, spE=${row("spE").expiresAt}, spD=${row("spD").expiresAt})`);
 
     // opt-in re-download of expired ACSMs: mark only spA expired (keep spB, spd* fresh and spD plain)
     const rerunState = Object.fromEntries(m.books.map((b) => [b.id, { ...b }]));
@@ -2466,11 +2485,11 @@ async function scenarios(cdp, downloads) {
       return !p.hidden && /^(Finished|Stopped)/.test(p.textContent) && [p.className, p.textContent].join(" | "); })()`),
     "the playbooks re-download end line", 60000).catch(soft((e) => e.message));
     const rerunReqs = requested.slice(reqMark);
-    check(/^ok \| Finished\. This run: 1 book saved, 103 already done\./.test(end2 || ""),
+    check(/^ok \| Finished\. This run: 1 book saved, 104 already done\./.test(end2 || ""),
       `playbooks: opt-in re-download refreshes only the expired ACSM (it said: ${end2})`);
     check(rerunReqs.includes(pbAcsm("spA", "epub", "Smoke Purchase A"))
-      && !rerunReqs.some((u) => /[?&]id=(spB|spD|spd)/.test(u)),
-      "playbooks: opt-in re-download fetched spA and skipped unexpired/plain books");
+      && !rerunReqs.some((u) => /[?&]id=(spB|spD|spE|spd)/.test(u)),
+      "playbooks: opt-in re-download fetched spA and skipped unexpired/plain/recent-export books");
     const m2 = JSON.parse(readFileSync(mfile, "utf8"));
     const spA2 = m2.books.find((b) => b.id === "spA") || {};
     check(spA2.expiresAt === ACSM_EXPIRES, `playbooks: refreshed manifest carries new expiresAt (${spA2.expiresAt})`);
@@ -2499,6 +2518,42 @@ async function scenarios(cdp, downloads) {
     const gapMs = tA && tB ? tB - tA : -1;
     check(/^ok \| Finished\./.test(endPace || "") && gapMs >= 1800,
       `playbooks: real uncapped ACSM run enforces configured 2s wall-clock gap between consecutive ACSMs (gap=${gapMs}ms, end=${endPace})`);
+
+    // injected-pause fallback probe: force chrome.scripting.executeScript to reject for
+    // pauseInTab and verify page.js falls back to the local wall-clock timer and records
+    // pause_fallbacks >= 1 in playbooks-manifest.json
+    await extEval(`chrome.storage.local.remove("playbooks.books").then(() => true)`);
+    const fbMark = requestedAt.length;
+    const hooked = await evalIn(pp, `(() => {
+      window.__origExec = chrome.scripting.executeScript.bind(chrome.scripting);
+      window.__pauseInjectFails = 0;
+      chrome.scripting.executeScript = (opts) => {
+        if (opts && opts.func && opts.func.name === "pauseInTab") {
+          window.__pauseInjectFails += 1;
+          return Promise.reject(new Error("smoke: simulated pauseInTab inject failure"));
+        }
+        return window.__origExec(opts);
+      };
+      document.getElementById("acsm-pace").value = "2";
+      document.getElementById("status").textContent = "";
+      document.getElementById("run").click();
+      return chrome.scripting.executeScript !== window.__origExec;
+    })()`);
+    const endFb = await waitFor(() => evalIn(pp, `(() => { const p = document.getElementById("status");
+      return !p.hidden && /^(Finished|Stopped)/.test(p.textContent) && [p.className, p.textContent].join(" | "); })()`),
+    "the playbooks fallback-paced run end line", 30000).catch(soft((e) => e.message));
+    const fbFails = await evalIn(pp, `(() => {
+      if (window.__origExec) chrome.scripting.executeScript = window.__origExec;
+      return window.__pauseInjectFails || 0;
+    })()`);
+    const fbReqs = requestedAt.slice(fbMark);
+    const fbA = (fbReqs.find((r) => r.url === pbAcsm("spA", "epub", "Smoke Purchase A")) || {}).at;
+    const fbB = (fbReqs.find((r) => r.url === pbAcsm("spB", "epub", "Smoke Purchase B")) || {}).at;
+    const fbGapMs = fbA && fbB ? fbB - fbA : -1;
+    const mFb = existsSync(mfile) ? JSON.parse(readFileSync(mfile, "utf8")) : {};
+    check(hooked && fbFails >= 1 && /^ok \| Finished\./.test(endFb || "") && fbGapMs >= 1800
+      && mFb.last_run_settings && mFb.last_run_settings.pause_fallbacks >= 1,
+    `playbooks: rejected pauseInTab falls back to local 2s wall-clock timer and records pause_fallbacks (hooked=${hooked}, fails=${fbFails}, gap=${fbGapMs}ms, pause_fallbacks=${mFb.last_run_settings?.pause_fallbacks}, end=${endFb})`);
 
     // Stop interrupts an active 60s ACSM pause instead of waiting out the full pace
     await extEval(`chrome.storage.local.remove("playbooks.books").then(() => true)`);

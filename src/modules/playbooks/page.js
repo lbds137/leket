@@ -112,8 +112,7 @@ async function start() {
   const authuser = authuserOf(tab.url);
   const redownloadExpired = $("redownload-expired").checked;
   const acsmPauseMs = paceSec * 1000;
-  let pauseFallbacks = 0;
-  lastRunSettings = {
+  const runSettings = {
     kinds,
     limit,
     redownload_expired: redownloadExpired,
@@ -146,9 +145,9 @@ async function start() {
         try { await chrome.downloads.removeFile(item.id); } catch { /* already gone */ }
         try { await chrome.downloads.erase({ id: item.id }); } catch { /* already gone */ }
       },
-      exportUpload: async (book) => {
+      exportUpload: async (book, { acceptAcsm = false } = {}) => {
         if (watch) { watch.disarm(); watch = null; }
-        watch = armUploadWatch(book, { downloads: chrome.downloads });
+        watch = armUploadWatch(book, { downloads: chrome.downloads, acceptAcsm });
         let pressed;
         try {
           pressed = await inject(exportUpload, [book.id, {}], 60 * 1000);
@@ -171,22 +170,13 @@ async function start() {
         injectPause: (want) => inject(pauseInTab, [want], want + 30000),
         stopWait,
         stopped: () => stopRequested,
-        onFallback: () => {
-          pauseFallbacks += 1;
-          if (lastRunSettings) lastRunSettings.pause_fallbacks = pauseFallbacks;
-        },
+        onFallback: () => { runSettings.pause_fallbacks += 1; },
       }),
       stopped: () => stopRequested,
       now: () => new Date().toISOString(),
       say,
     }, { authuser });
-    lastRunSettings = {
-      kinds,
-      limit,
-      redownload_expired: redownloadExpired,
-      acsm_pause_ms: acsmPauseMs,
-      pause_fallbacks: pauseFallbacks,
-    };
+    lastRunSettings = runSettings;
     const saved = await saveManifest(result.state, { quiet: true, lastRunSettings }).catch(() => false);
     const where = saved
       ? `The manifest is in Chrome's downloads as ${MANIFEST_NAME}.`
