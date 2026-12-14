@@ -1,27 +1,18 @@
 // The Play Books export's bookkeeping, kept free of chrome.* and the DOM so the node
-// tests can pin it: which format to take from what a book's Export dialog offers, the
-// per-book record the run keeps (by volume id, so a resumed run skips what is done),
-// and the manifest JSON the page saves. Leket never touches the files' DRM: a
-// purchase's export is the .acsm that Play Books itself hands out.
+// tests can pin it: the per-book record the run keeps (by volume id, so a resumed run
+// skips what is done), and the manifest JSON the page saves. Leket never touches the
+// files' DRM: a purchase's export is the .acsm that Play Books itself hands out.
 
 export const KINDS = ["purchase", "upload", "family"];
 
-// What an Export dialog can offer, most wanted first: a purchase's ACSM for EPUB
-// over its ACSM for PDF, and an upload's EPUB over its PDF.
+// The formats a saved book can have: a purchase's ACSM for EPUB or for PDF, an
+// upload's EPUB or PDF.
 export const FORMATS = ["acsm-epub", "acsm-pdf", "epub", "pdf"];
 
-// One book's outcome. "no-export" is a card whose menu or dialog offers no Export at all
-// (a family-shared or publisher-blocked book); like "downloaded" it is final, so a resumed
-// run skips it. "failed" is retried on the next run.
-export const STATUSES = ["downloaded", "failed", "no-export"];
-const FINAL = new Set(["downloaded", "no-export"]);
-
-// the format to export, from the formats the dialog offered; null when it offered none
-// Leket knows
-export function pickFormat(offered) {
-  const have = new Set(Array.isArray(offered) ? offered : []);
-  return FORMATS.find((f) => have.has(f)) || null;
-}
+// One book's outcome. "downloaded" is final: a resumed run skips it. "failed" is
+// retried on the next run (after the books no run has tried yet).
+export const STATUSES = ["downloaded", "failed"];
+const FINAL = new Set(["downloaded"]);
 
 // true when a resumed run should leave this book alone
 export function isDone(entry) {

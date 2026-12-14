@@ -53,24 +53,45 @@ export const FOLDER = "Play Books";
 const UNSAFE = /[\u0000-\u001f\u007f<>:"/\\|?*\u200e\u200f\u202a-\u202e\u2066-\u2069]+/g;
 
 // "Play Books/<title> (<id>).<ext>": the id keeps two books with one title apart, and
-// lets anyone match a file to its manifest row
+// lets anyone match a file to its manifest row. The id comes off the page, so it is made
+// safe the same way as the title.
 export function saveName(title, id, ext) {
   const t = String(title || "").replace(UNSAFE, " ").replace(/\s+/g, " ").trim()
     .replace(/[. ]+$/, "").slice(0, 120).trim() || "book";
-  return `${FOLDER}/${t} (${id}).${ext}`;
+  const safeId = String(id || "").replace(UNSAFE, "_").replace(/^\.+/, "_").slice(0, 64) || "unknown";
+  return `${FOLDER}/${t} (${safeId}).${ext}`;
 }
 
-// whether a finished download is the ACSM the endpoint hands out for a book it will
-// fulfil. Asked for a format it doesn't have (or signed out), the endpoint is not known
-// to fail the download — an error or sign-in page saved under the .acsm name would look
-// complete — so an HTML (or empty) body is refused. The type a real ACSM arrives with is
-// unprobed, so anything else passes rather than refusing every good file.
+const mimeOf = (item) => String((item && item.mime) || "").toLowerCase().split(";")[0].trim();
+const sizeOf = (item) => {
+  const n = Number(item && (item.fileSize ?? item.totalBytes));
+  return Number.isFinite(n) ? n : -1;
+};
+
+// An ACSM is a small XML fulfilment token, a few KB. The endpoint is not known to fail
+// the download when it has no file for a book (or the session lapsed): an error or
+// sign-in page saved under the .acsm name looks complete. A "downloaded" is final, so a
+// download passes only on positive signs: the ACSM type itself, or a small file of known
+// size whose type is XML, generic or unnamed. Anything else is refused and retried.
+export const ACSM_MIME = "application/vnd.adobe.adept+xml";
+const ACSM_MAX_BYTES = 64 * 1024;
 export function isAcsm(item) {
   if (!item) return false;
-  const mime = String(item.mime || "").toLowerCase().split(";")[0].trim();
-  if (mime === "text/html" || mime === "application/xhtml+xml" || mime === "text/plain") return false;
-  const size = Number(item.fileSize ?? item.totalBytes ?? -1);
-  return size !== 0;
+  const mime = mimeOf(item);
+  const size = sizeOf(item);
+  if (size === 0) return false;
+  if (mime === ACSM_MIME) return true;
+  const generic = mime === "" || mime === "application/octet-stream" || mime === "application/xml" || mime === "text/xml";
+  return generic && size > 0 && size <= ACSM_MAX_BYTES;
+}
+
+// what a download that turned out to be no book looked like, for the failure record:
+// its type, its size and the host it ended on (never its query, which can carry a token)
+export function describeDownload(item) {
+  if (!item) return "no download item";
+  let host = "";
+  try { host = new URL(item.finalUrl || item.url).hostname; } catch { /* no URL */ }
+  return `${mimeOf(item) || "no type"}, ${sizeOf(item) < 0 ? "unknown size" : `${sizeOf(item)} bytes`}${host ? `, from ${host}` : ""}`;
 }
 
 // the format an upload's download came back as, from the name Chrome gave it
@@ -78,4 +99,15 @@ export function formatOfFile(filename) {
   const m = /\.([A-Za-z0-9]+)$/.exec(String(filename || ""));
   const ext = m ? m[1].toLowerCase() : "";
   return ext === "epub" || ext === "pdf" ? ext : null;
+}
+
+// the format an upload's download is, from its type first and then its name; null when
+// it is neither (an error page, an empty file): such a download is no book
+export function bookFormatOf(item) {
+  if (!item || sizeOf(item) === 0) return null;
+  const mime = mimeOf(item);
+  if (mime === "application/pdf") return "pdf";
+  if (mime === "application/epub+zip") return "epub";
+  if (mime.startsWith("text/") || mime === "application/xhtml+xml" || mime === "application/json") return null;
+  return formatOfFile(item.filename);
 }

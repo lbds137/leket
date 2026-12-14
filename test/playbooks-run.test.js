@@ -59,29 +59,48 @@ test("an EPUB that comes back as a page is discarded and the PDF is taken instea
   assert.equal(r.state.p1.format, "acsm-pdf");
 });
 
-test("a book with neither ACSM fails with both reasons, and the run goes on", async () => {
+test("a book with neither ACSM fails with both answers described, and the run goes on", async () => {
   const h = harness({
     library: { purchase: [book("p1"), book("p2")] },
-    acsm: (id) => (id === "p1" ? { ok: false, item: null, noWord: true } : { ok: true, item: ACSM }),
+    acsm: (id) => (id === "p1" ? { ok: true, item: { ...HTML, finalUrl: "https://books.google.com/x?token=secret" } } : { ok: true, item: ACSM }),
   });
   const r = await runExport(h.deps);
   assert.equal(r.state.p1.status, "failed");
-  assert.match(r.state.p1.error, /epub: the download never finished; pdf: the download never finished/);
+  assert.equal(r.state.p1.error, "epub: Play Books answered with no ACSM (text/html, 4000 bytes, from books.google.com); pdf: Play Books answered with no ACSM (text/html, 4000 bytes, from books.google.com)");
+  assert.equal(h.log.discarded.length, 2);
   assert.equal(r.state.p2.status, "downloaded");
 });
 
-test("a resumed run skips books already downloaded or without an Export, and retries failures", async () => {
+test("an EPUB download that never finishes or is interrupted fails the book without falling back to the PDF", async () => {
+  for (const answer of [{ ok: false, item: null, noWord: true }, { ok: false, item: null }]) {
+    const h = harness({ library: { purchase: [book("p1")] }, acsm: () => answer });
+    const r = await runExport(h.deps);
+    assert.deepEqual(h.log.downloads.map((d) => new URL(d.url).searchParams.get("format")), ["epub"], "the PDF is never asked for");
+    assert.equal(r.state.p1.status, "failed");
+    assert.match(r.state.p1.error, answer.noWord ? /^epub: the download never finished$/ : /^epub: the download was interrupted$/);
+  }
+});
+
+test("a resumed run skips downloaded books, tries new books first and retries failures last", async () => {
   const stored = {
     p1: { id: "p1", title: "p1", author: "", kind: "purchase", format: "acsm-epub", status: "downloaded" },
-    p2: { id: "p2", title: "p2", author: "", kind: "purchase", format: null, status: "no-export" },
-    p3: { id: "p3", title: "p3", author: "", kind: "purchase", format: null, status: "failed", error: "x" },
+    p2: { id: "p2", title: "p2", author: "", kind: "purchase", format: null, status: "failed", error: "x" },
   };
   const h = harness({ library: { purchase: [book("p1"), book("p2"), book("p3")] }, stored });
   const r = await runExport(h.deps);
-  assert.deepEqual(h.log.downloads.map((d) => new URL(d.url).searchParams.get("id")), ["p3"]);
-  assert.equal(r.thisRun.skipped, 2);
-  assert.equal(r.state.p3.status, "downloaded");
-  assert.equal(r.state.p3.error, undefined);
+  assert.deepEqual(h.log.downloads.map((d) => new URL(d.url).searchParams.get("id")), ["p3", "p2"]);
+  assert.equal(r.thisRun.skipped, 1);
+  assert.equal(r.state.p2.status, "downloaded");
+  assert.equal(r.state.p2.error, undefined);
+});
+
+test("books an earlier run failed don't count toward the failure streak when they fail again", async () => {
+  const ids = Array.from({ length: 8 }, (_, i) => `p${i}`);
+  const stored = Object.fromEntries(ids.map((id) => [id, { id, title: id, author: "", kind: "purchase", format: null, status: "failed", error: "x" }]));
+  const h = harness({ library: { purchase: ids.map((id) => book(id)), family: [book("f1")] }, stored, acsm: (id) => (id === "f1" ? { ok: true, item: ACSM } : { ok: true, item: HTML }) });
+  const r = await runExport(h.deps);
+  assert.equal(r.ended, "done", "eight known failures don't stop the run");
+  assert.equal(r.state.f1.status, "downloaded", "the kinds after them are still reached");
 });
 
 test("the state is saved after every book", async () => {
@@ -95,17 +114,52 @@ test("uploads press their own Export and take the format from the file Chrome sa
     library: { upload: [book("u1"), book("u2"), book("u3"), book("u4")] },
     upload: (id) => ({
       u1: { press: { ok: true }, item: { state: "complete", filename: "/d/Play Books/u1 (u1).epub" } },
-      u2: { press: { ok: false, final: true, reason: "no Export in the menu" }, item: null },
-      u3: { press: { ok: true }, item: null },
-      u4: { press: { ok: true }, item: { state: "interrupted", filename: "u4.pdf" } },
+      u2: { press: { ok: false, reason: "no Export in the menu" }, item: null },
+      u3: { press: { ok: true }, item: { state: "interrupted", filename: "u3.pdf" } },
+      u4: { press: { ok: true }, item: { state: "complete", filename: "/d/u4.pdf", mime: "text/html", fileSize: 900 } },
     })[id],
   });
   const r = await runExport(h.deps);
   assert.equal(h.log.downloads.length, 0, "an upload never goes through the ACSM endpoint");
   assert.deepEqual([r.state.u1.status, r.state.u1.format], ["downloaded", "epub"]);
-  assert.deepEqual([r.state.u2.status, r.state.u2.error], ["no-export", "no Export in the menu"]);
-  assert.match(r.state.u3.error, /no download started/);
-  assert.equal(r.state.u4.status, "failed");
+  assert.deepEqual([r.state.u2.status, r.state.u2.error], ["failed", "no Export in the menu"]);
+  assert.equal(r.state.u3.status, "failed");
+  assert.match(r.state.u4.error, /neither a PDF nor an EPUB \(text\/html, 900 bytes\)/);
+  assert.equal(h.log.discarded.length, 1, "the page saved in place of the upload goes");
+  assert.equal(r.ended, "done");
+});
+
+test("an upload whose press may have happened without a download ends the run there", async () => {
+  for (const u1 of [{ press: { ok: true }, item: null }, { throws: new Error("the Play Books tab stopped answering") }]) {
+    const h = harness({ library: { upload: [book("u1"), book("u2")], family: [book("f1")] }, kinds: ["upload", "family"] });
+    h.deps.exportUpload = async (b) => {
+      h.log.pressed.push(b.id);
+      if (b.id === "u1" && u1.throws) throw u1.throws;
+      return { ok: true };
+    };
+    h.deps.awaitUpload = async () => (h.log.pressed.at(-1) === "u1" ? u1.item ?? null : { state: "complete", filename: "x.pdf" });
+    const r = await runExport(h.deps);
+    assert.equal(r.ended, "upload-unsure");
+    assert.deepEqual(h.log.pressed, ["u1"], "the next upload is never pressed");
+    assert.deepEqual(h.log.listed, ["upload"], "nor is the next kind listed");
+    assert.equal(r.state.u1.status, "failed");
+    assert.match(summary(r), /allow it; then start again/);
+  }
+});
+
+test("the summary lists what each filter showed, and says when show all didn't grow the list", async () => {
+  const h = harness({ library: { purchase: [book("p1")], upload: [] }, kinds: ["purchase", "upload"] });
+  h.deps.listBooks = async (kind) => ({ books: kind === "purchase" ? [book("p1")] : [], note: kind === "purchase" ? "show-all-no-growth" : "" });
+  const r = await runExport(h.deps);
+  assert.match(summary(r), /Listed 1 purchases, 0 uploads\. Play Books showed only the first 1 purchases — if you have more, start again\./);
+});
+
+test("no pause follows a kind's last book", async () => {
+  const h = harness({ library: { purchase: [book("p1"), book("p2")] } });
+  let pauses = 0;
+  h.deps.pause = async () => { pauses += 1; };
+  await runExport(h.deps);
+  assert.equal(pauses, 1);
 });
 
 test("family-shared books go through the ACSM endpoint like purchases", async () => {
