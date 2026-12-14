@@ -2279,10 +2279,25 @@ async function scenarios(cdp, downloads) {
   await scenario("youtube", async () => {
     console.log("smoke: youtube save");
     const video = await open(YOUTUBE_WATCH);
-    await clickPopup("Save transcript and comments");
+    const popup = await clickPopup("Save transcript and comments");
     const overlay = overlayDone(video.sessionId);
     const yp = (await target((s) => s.type === "page" && /\/src\/modules\/youtube\/page\.html\?tab=\d+$/.test(s.url), "the youtube page (with its tab id)")).sessionId;
     await wired(yp, "run", "youtube");
+    // the popup stays open with a clear background-tab notice (auto-start skips windows.update when already active)
+    const ytPopupLine = await waitFor(() => evalIn(popup.sessionId,
+      `(() => { const p = document.querySelector("#card p:last-child"); return p && !p.hidden && p.textContent !== "Working…" && { t: p.textContent, role: p.getAttribute("role"), warn: p.className === "warn" }; })()`),
+    "youtube popup background-tab notice", 10000).catch(soft((e) => ({ t: e.message, warn: true })));
+    check(!ytPopupLine.warn && ytPopupLine.role === "status"
+      && /background tab/i.test(ytPopupLine.t) && /keep this YouTube tab in front/i.test(ytPopupLine.t),
+    `youtube: popup stays open with background-tab notice (${JSON.stringify(ytPopupLine)})`);
+    const ytBgNote = await evalIn(yp, `document.getElementById("bg-tab-note")?.textContent || ""`);
+    check(/opened behind your YouTube tab on purpose/i.test(ytBgNote) && /throttles background tabs/i.test(ytBgNote),
+      `youtube: page header explains background-tab open (${ytBgNote})`);
+    // close the popup before testing keyboard :focus-visible on the video tab
+    await evalIn(popup.sessionId, "window.close()").catch(() => {});
+    await waitFor(async () => !(await cdp.send("Target.getTargets")).targetInfos.some((t) => t.targetId === popup.targetId),
+      "the youtube popup to close", 10000);
+    await cdp.send("Target.activateTarget", { targetId: video.targetId });
     // the mover rode in ahead of the driver: the click-through panel's Move button takes clicks
     const grip = await waitFor(() => evalIn(video.sessionId, `(() => { const g = document.querySelector("#leket-youtube-panel [data-leket-move]");
       return g && [g.getAttribute("aria-label"), getComputedStyle(g).pointerEvents].join(", "); })()`),
@@ -2384,9 +2399,18 @@ async function scenarios(cdp, downloads) {
     const seeded = Object.fromEntries(PB_FIRST_100.map(([id, title]) => [id,
       { id, title, author: "Smoke Author", kind: "purchase", format: "acsm-epub", status: "downloaded", at: "2020-01-01T00:00:00.000Z", expiresAt: "2020-01-01T01:00:00.000Z" }]));
     await extEval(`chrome.storage.local.set({ "playbooks.books": ${JSON.stringify(seeded)} }).then(() => true)`);
-    await clickPopup("Export the library");
+    const pbPopup = await clickPopup("Export the library");
     const pp = (await target((s) => s.type === "page" && /\/src\/modules\/playbooks\/page\.html\?tab=\d+$/.test(s.url), "the playbooks page (with its tab id)")).sessionId;
     await wired(pp, "run", "playbooks");
+    const pbPopupLine = await waitFor(() => evalIn(pbPopup.sessionId,
+      `(() => { const p = document.querySelector("#card p:last-child"); return p && !p.hidden && p.textContent !== "Working…" && { t: p.textContent, role: p.getAttribute("role"), warn: p.className === "warn" }; })()`),
+    "playbooks popup background-tab notice", 10000).catch(soft((e) => ({ t: e.message, warn: true })));
+    check(!pbPopupLine.warn && pbPopupLine.role === "status"
+      && /background tab/i.test(pbPopupLine.t) && /switch to it/i.test(pbPopupLine.t) && /keep this Play Books tab in front/i.test(pbPopupLine.t),
+    `playbooks: popup stays open with background-tab notice (${JSON.stringify(pbPopupLine)})`);
+    const pbBgNote = await evalIn(pp, `document.getElementById("bg-tab-note")?.textContent || ""`);
+    check(/opened behind your Play Books tab on purpose/i.test(pbBgNote) && /throttles background tabs/i.test(pbBgNote),
+      `playbooks: page header explains background-tab open (${pbBgNote})`);
     const pageActive = await evalIn(pp, `chrome.tabs.getCurrent().then((t) => String(t && t.active))`);
     check(pageActive === "false", `playbooks: the page opens in the background, leaving the Books tab in front (active: ${pageActive})`);
     const initial = await waitFor(() => evalIn(pp, `(() => { const p = document.getElementById("status"); return !p.hidden && p.textContent; })()`), "playbooks initial status", 5000).catch(() => "");
@@ -2566,8 +2590,8 @@ async function scenarios(cdp, downloads) {
     const waitingLine = await waitFor(() => evalIn(pp, `(() => { const p = document.getElementById("status");
       return !p.hidden && /waiting 60s before the next book/.test(p.textContent) && p.textContent; })()`),
     "playbooks waiting 60s status", 15000).catch(soft((e) => e.message));
-    check(/waiting 60s before the next book/.test(waitingLine || ""),
-      `playbooks: status line reports active 60s ACSM pause (${waitingLine})`);
+    check(/— saved; 1 saved this run — waiting 60s before the next book/.test(waitingLine || ""),
+      `playbooks: status line reports running tally and active 60s ACSM pause (${waitingLine})`);
     const stopClickedAt = Date.now();
     await evalIn(pp, `document.getElementById("stop").click(), true`);
     const endStop = await waitFor(() => evalIn(pp, `(() => { const p = document.getElementById("status");
@@ -2618,8 +2642,13 @@ async function scenarios(cdp, downloads) {
     await wired(yp1, "run", "youtube-superseded (run 1)");
     await waitFor(() => evalIn(video.sessionId, `(() => { const p = document.getElementById("leket-youtube-panel");
       return !!p && p.textContent.includes("Opening the transcript"); })()`), "run 1's overlay transcript line", 15000);
-    // wait for the first popup to close and keep the watch tab active so a second popup
-    // launch matches the same video tab and starts run 2
+    // the first popup stays open with its background-tab notice; close it so a second
+    // popup launch matches the same video tab and starts run 2
+    const p1Notice = await waitFor(() => evalIn(p1.sessionId,
+      `(() => { const p = document.querySelector("#card p:last-child"); return p && !p.hidden && p.textContent !== "Working…" && p.textContent; })()`),
+    "first youtube popup notice", 10000).catch(soft((e) => e.message));
+    check(/background tab/i.test(p1Notice || ""), `youtube-superseded: first popup stays open with notice (${p1Notice})`);
+    await evalIn(p1.sessionId, "window.close()").catch(() => {});
     await waitFor(async () => !(await cdp.send("Target.getTargets")).targetInfos.some((t) => t.targetId === p1.targetId),
       "the first popup to close", 10000);
     // defensive: open() has already activated the watch tab — no launch requires this.

@@ -157,8 +157,10 @@ async function saveViaExport(deps, book, { acceptAcsm = false } = {}) {
   // sizeKnownBook. Browser-initiated downloads don't expose file bytes here, so expiresAt
   // is omitted and isExpiredAcsm falls back to at + ACSM_FALLBACK_TTL_MS (15 min).
   if (acceptAcsm && isExplicitAcsm(item)) {
-    const acsmFmt = pressed.format === "pdf" || /-pdf\.acsm(?:[?#]|$)/i.test(String(item.finalUrl || item.url || ""))
-      ? "acsm-pdf" : "acsm-epub";
+    const isPdfAcsm = pressed.format === "pdf"
+      || /-pdf\.acsm(?:[?#]|$)/i.test(String(item.finalUrl || item.url || ""))
+      || /-pdf\.acsm$/i.test(String(item.originalFilename || ""));
+    const acsmFmt = isPdfAcsm ? "acsm-pdf" : "acsm-epub";
     return { status: "downloaded", format: acsmFmt };
   }
   // untyped, with a name that says nothing either: it may well be the book, so it stays
@@ -175,6 +177,12 @@ function sizeKnownBook(item) {
   const mime = String((item && item.mime) || "").split(";")[0].trim().toLowerCase();
   const size = Number(item && (item.fileSize ?? item.totalBytes));
   return (mime === "" || mime === "application/octet-stream") && size !== 0;
+}
+
+function runTally(thisRun) {
+  const parts = [`${thisRun.downloaded} saved this run`];
+  if (thisRun.failed) parts.push(`${thisRun.failed} failed`);
+  return parts.join(", ");
 }
 
 export async function runExport(deps, { authuser = "0" } = {}) {
@@ -194,6 +202,7 @@ export async function runExport(deps, { authuser = "0" } = {}) {
     ? deps.acsmPauseMs
     : DEFAULT_ACSM_PAUSE_MS;
   let needAcsmGap = false;
+  let acsmGapAt = NaN;
 
   outer:
   for (const kind of deps.kinds) {
@@ -228,12 +237,18 @@ export async function runExport(deps, { authuser = "0" } = {}) {
     thisRun.skipped += books.length - todo.length;
     if (needAcsmGap && kind !== "upload" && todo.length > 0
       && !deps.stopped() && !(deps.limit != null && handled >= deps.limit)) {
-      const waitMs = Math.max(PAUSE_MS, acsmPauseMs);
-      if (waitMs > PAUSE_MS) {
-        deps.say(`Waiting ${Math.round(waitMs / 1000)}s before ${KIND_WORD[kind]}…`);
+      const nowAfterList = Date.parse(deps.now());
+      const elapsed = Number.isFinite(acsmGapAt) && Number.isFinite(nowAfterList)
+        ? Math.max(0, nowAfterList - acsmGapAt) : 0;
+      const waitMs = Math.max(0, Math.max(PAUSE_MS, acsmPauseMs) - elapsed);
+      if (waitMs > 0) {
+        if (waitMs > PAUSE_MS) {
+          deps.say(`Waiting ${Math.round(waitMs / 1000)}s before ${KIND_WORD[kind]}…`);
+        }
+        await deps.pause(waitMs);
       }
-      await deps.pause(waitMs);
       needAcsmGap = false;
+      acsmGapAt = NaN;
     }
     let noExportInARow = 0;
     for (let i = 0; i < todo.length; i += 1) {
@@ -241,7 +256,8 @@ export async function runExport(deps, { authuser = "0" } = {}) {
       if (deps.limit != null && handled >= deps.limit) { ended = "limit"; break outer; }
       const book = todo[i];
       const isRetry = i >= fresh.length + expired.length;
-      deps.say(`${KIND_WORD[kind]}: ${i + 1} of ${todo.length} — ${book.title || book.id}`);
+      const tally = handled > 0 ? ` (${runTally(thisRun)})` : "";
+      deps.say(`${KIND_WORD[kind]}: ${i + 1} of ${todo.length}${tally} — ${book.title || book.id}`);
       let out;
       try {
         out = kind === "upload"
@@ -256,7 +272,8 @@ export async function runExport(deps, { authuser = "0" } = {}) {
       // downloaded record with status "failed" so the error lands in the manifest and
       // the next run retries it even without the checkbox; unreached expired books keep
       // their prior record.
-      state = record(state, makeEntry({ ...book, kind, ...result, at: deps.now() }));
+      const at = deps.now();
+      state = record(state, makeEntry({ ...book, kind, ...result, at }));
       await deps.save(state);
       handled += 1;
       thisRun[result.status] += 1;
@@ -304,14 +321,16 @@ export async function runExport(deps, { authuser = "0" } = {}) {
       const isAcsmDownload = result.status === "downloaded"
         && (result.format === "acsm-epub" || result.format === "acsm-pdf");
       needAcsmGap = false;
+      acsmGapAt = NaN;
       if (i < todo.length - 1 && !deps.stopped() && !(deps.limit != null && handled >= deps.limit)) {
         const waitMs = isAcsmDownload ? Math.max(PAUSE_MS, acsmPauseMs) : PAUSE_MS;
         if (waitMs > PAUSE_MS) {
-          deps.say(`${KIND_WORD[kind]}: ${i + 1} of ${todo.length} saved — waiting ${Math.round(waitMs / 1000)}s before the next book…`);
+          deps.say(`${KIND_WORD[kind]}: ${i + 1} of ${todo.length} — saved; ${runTally(thisRun)} — waiting ${Math.round(waitMs / 1000)}s before the next book…`);
         }
         await deps.pause(waitMs);
       } else if (isAcsmDownload) {
         needAcsmGap = true;
+        acsmGapAt = Date.parse(at);
       }
     }
   }
@@ -323,13 +342,15 @@ export async function runExport(deps, { authuser = "0" } = {}) {
   return { ended, state, thisRun, listed, notes, counts: counts(state) };
 }
 
+const NEVER = new Promise(() => {});
+
 // Wait `ms` preferring a foreground-tab timer (`injectPause`) so Chrome doesn't throttle
 // background timers; if injection fails or returns early (without the smoke harness's
 // `capped: true` flag), finish the remaining wait locally so an injection failure does not
 // skip the wait. `stopWait` cuts either wait short immediately.
 export async function pauseWithFallback(ms, {
   injectPause,
-  stopWait,
+  stopWait = NEVER,
   stopped = () => false,
   onFallback = () => {},
   now = () => Date.now(),

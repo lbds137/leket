@@ -372,6 +372,7 @@ test("armUploadWatch gives .acsm extension only when acceptAcsm is set and item 
   const item = await waiting;
   assert.equal(item.state, "complete");
   assert.equal(item.mime, "application/vnd.adobe.adept+xml");
+  assert.equal(item.originalFilename, "book-epub.acsm", "preserves server filename from before suggest() rename");
 
   // Filename-only .acsm with generic MIME on Export fallback -> .acsm (even with unknown size at naming time)
   const dName = fakeDownloads();

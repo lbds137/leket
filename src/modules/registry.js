@@ -165,8 +165,9 @@ export const MODULES = [
     // section open, and every thread's replies with it, is a slow run, and a popup
     // dies when it loses focus. The page opens INACTIVE — the YouTube tab must stay in
     // front, because Chrome throttles timers in a background tab and the loading is
-    // scroll-driven — and it injects driveYouTube into the tab the popup matched
-    // (chrome.scripting), so the open carries that tab's id as a query.
+    // scroll-driven — and `stay: true` keeps the popup open to say so. The page injects
+    // driveYouTube into the tab the popup matched (chrome.scripting), so the open
+    // carries that tab's id as a query.
     matches: (url) => {
       try {
         const u = new URL(url);
@@ -180,14 +181,15 @@ export const MODULES = [
     },
     title: "YouTube",
     blurb: "Save this video's transcript and comments, replies included, as Markdown with JSON alongside.",
-    commands: [{ id: "save", label: "Save transcript and comments" }],
+    commands: [{ id: "save", label: "Save transcript and comments", stay: true }],
   },
   {
     id: "playbooks",
     // the signed-in library at play.google.com/books (any filter or query). The store
     // lives under /store/books and is nobody's territory. Like YouTube's, the command
     // opens the module's own page INACTIVE: the run clicks through each book's Export in
-    // the Books tab, which must stay in front (Chrome throttles a background tab's timers).
+    // the Books tab, which must stay in front (Chrome throttles a background tab's timers),
+    // and `stay: true` keeps the popup open so the user sees it opened in the background.
     matches: (url) => {
       try {
         const u = new URL(url);
@@ -200,7 +202,7 @@ export const MODULES = [
     },
     title: "Google Play Books",
     blurb: "Export every book in your library through Play Books' own Export, one download per book, with a manifest of what was saved.",
-    commands: [{ id: "export", label: "Export the library" }],
+    commands: [{ id: "export", label: "Export the library", stay: true }],
   },
 ];
 

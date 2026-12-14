@@ -121,6 +121,7 @@ async function start() {
   };
 
   running = true;
+  lastRunSettings = null;
   stopRequested = false;
   const stopWait = new Promise((r) => { resolveStop = r; });
   $("run").disabled = true;
@@ -167,7 +168,7 @@ async function start() {
         return w ? w.wait(ms) : null;
       },
       pause: (ms) => pauseWithFallback(ms, {
-        injectPause: (want) => inject(pauseInTab, [want], want + 30000),
+        injectPause: (want) => inject(pauseInTab, [want], want + 10000),
         stopWait,
         stopped: () => stopRequested,
         onFallback: () => { runSettings.pause_fallbacks += 1; },

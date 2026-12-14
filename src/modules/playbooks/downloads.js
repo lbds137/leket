@@ -133,11 +133,13 @@ export async function downloadAcsm(req, {
 // the finished file and discards it if it is no book.
 export function armUploadWatch(book, { downloads, finishMs = UPLOAD_FINISH_MS, acceptAcsm = false } = {}) {
   let downloadId = null;
+  let originalFilename = "";
   let resolveCreated;
   const created = new Promise((resolve) => { resolveCreated = resolve; });
   const naming = (item, suggest) => {
     if (downloadId == null && fromBookHost(item)) {
       downloadId = item.id;
+      originalFilename = item.filename || "";
       const fmt = bookFormatOf({ mime: item.mime, filename: item.filename, fileSize: -1 });
       const ext = fmt || (acceptAcsm && isExplicitAcsm(item, { requireSize: false }) ? "acsm" : "download");
       suggest({ filename: saveName(book.title, book.id, ext), conflictAction: "overwrite" });
@@ -146,6 +148,7 @@ export function armUploadWatch(book, { downloads, finishMs = UPLOAD_FINISH_MS, a
     }
     suggest();
   };
+  const withOriginal = (it) => (it && originalFilename ? { ...it, originalFilename } : it);
   downloads.onDeterminingFilename.addListener(naming);
   const disarm = () => downloads.onDeterminingFilename.removeListener(naming);
   // ms to wait for the download to start; then up to finishMs (30 minutes) for it to finish
@@ -176,7 +179,7 @@ export function armUploadWatch(book, { downloads, finishMs = UPLOAD_FINISH_MS, a
     });
     if (timedOut) {
       const [current] = await downloads.search({ id }).catch(() => []);
-      if (current && current.state === "complete") return current;
+      if (current && current.state === "complete") return withOriginal(current);
       // still running after 30 minutes (Play Books uploads cap at 100 MB, so a 30-min
       // hang is stalled): cancel and erase it, matching downloadAcsm, so a late file
       // doesn't land under this book's name after it was recorded failed
@@ -185,7 +188,7 @@ export function armUploadWatch(book, { downloads, finishMs = UPLOAD_FINISH_MS, a
       return { id, state: "interrupted", timedOut: true };
     }
     const [item] = await downloads.search({ id }).catch(() => []);
-    return item || null;
+    return withOriginal(item || null);
   };
   return { wait, disarm };
 }
