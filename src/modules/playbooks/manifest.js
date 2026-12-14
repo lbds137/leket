@@ -27,12 +27,14 @@ const text = (s) => (s == null ? "" : String(s)).replace(/\s+/g, " ").trim();
 
 // one book's record, normalized; throws on an entry the run should never have built, so a
 // bad record is a red test, not a silent row
-export function makeEntry({ id, title, author, kind, format = null, status, error = "", at }) {
+export function makeEntry({ id, title, author, kind, source = null, format = null, status, error = "", at }) {
   if (!id || typeof id !== "string") throw new Error("a book entry needs its volume id");
   if (!ENTRY_KINDS.includes(kind)) throw new Error(`unknown kind: ${kind}`);
+  if (source != null && !KINDS.includes(source)) throw new Error(`unknown source: ${source}`);
   if (!STATUSES.includes(status)) throw new Error(`unknown status: ${status}`);
   if (format != null && !FORMATS.includes(format)) throw new Error(`unknown format: ${format}`);
   const entry = { id, title: text(title), author: text(author), kind, format, status };
+  if (source != null) entry.source = source;
   if (error) entry.error = text(error);
   if (at) entry.at = at;
   return entry;

@@ -10,7 +10,8 @@ import { match } from "../registry.js";
 import { listLibrary, exportUpload, pauseInTab } from "./driver.js";
 import { runExport, summary } from "./run.js";
 import { buildManifest, counts, KINDS } from "./manifest.js";
-import { libraryUrl, authuserOf, saveName, isAcsm, bookFormatOf, fromBookHost, FOLDER } from "./urls.js";
+import { libraryUrl, authuserOf, FOLDER } from "./urls.js";
+import { armUploadWatch, downloadAcsm } from "./downloads.js";
 import { trackDownload } from "../../lib/download.js";
 import { plural } from "../../lib/plural.js";
 
@@ -70,54 +71,6 @@ async function openFilter(kind, authuser) {
   await loaded;
 }
 
-// The download a pressed Export starts is Chrome's next download from Play Books' own
-// hosts (uploads from books.googleusercontent.com, DRM-free purchases from
-// books.google.com or redirected from it). Armed just before the press, the watcher
-// names it into the Play Books folder and follows it to its end; other downloads pass
-// through untouched. Its size isn't known yet when it is named, so the name takes the
-// type, then the file name, and anything else gets a neutral extension: the run checks
-// the finished file and discards it if it is no book.
-function armUploadWatch(book) {
-  let downloadId = null;
-  let resolveCreated;
-  const created = new Promise((resolve) => { resolveCreated = resolve; });
-  const naming = (item, suggest) => {
-    if (downloadId == null && fromBookHost(item)) {
-      downloadId = item.id;
-      const ext = bookFormatOf({ mime: item.mime, filename: item.filename, fileSize: -1 }) || "download";
-      suggest({ filename: saveName(book.title, book.id, ext), conflictAction: "overwrite" });
-      resolveCreated(item.id);
-      return;
-    }
-    suggest();
-  };
-  chrome.downloads.onDeterminingFilename.addListener(naming);
-  const disarm = () => chrome.downloads.onDeterminingFilename.removeListener(naming);
-  // ms to wait for the download to start; then up to 30 minutes for it to finish
-  const wait = async (ms) => {
-    let timer;
-    const id = await Promise.race([created, new Promise((resolve) => { timer = setTimeout(() => resolve(null), ms); })]);
-    clearTimeout(timer);
-    disarm();
-    if (id == null) return null;
-    await new Promise((resolve) => {
-      const done = setTimeout(finish, 30 * 60 * 1000);
-      function finish() { clearTimeout(done); chrome.downloads.onChanged.removeListener(on); resolve(); }
-      function on(delta) {
-        const s = delta.id === id && delta.state && delta.state.current;
-        if (s === "complete" || s === "interrupted") finish();
-      }
-      chrome.downloads.onChanged.addListener(on);
-      chrome.downloads.search({ id }).then(([it]) => {
-        if (it && (it.state === "complete" || it.state === "interrupted")) finish();
-      }, () => {});
-    });
-    const [item] = await chrome.downloads.search({ id });
-    return item || null;
-  };
-  return { wait, disarm };
-}
-
 let stopRequested = false;
 let running = false;
 
@@ -163,66 +116,7 @@ async function start() {
         await openFilter(kind, authuser);
         return inject(listLibrary, [{}], 4 * 60 * 1000);
       },
-      downloadUrl: async (req) => {
-        // Fetch the ACSM response before touching chrome.downloads: DRM-free purchases
-        // return 404 text/html here, which would otherwise fail in Chrome's downloads
-        // tray as "file wasn't available on site" before falling back to the Export UI.
-        const ctrl = new AbortController();
-        const timer = setTimeout(() => ctrl.abort(), 3 * 60 * 1000);
-        let res;
-        try {
-          res = await fetch(req.url, { credentials: "include", signal: ctrl.signal });
-        } catch (err) {
-          clearTimeout(timer);
-          if (err && err.name === "AbortError") return { ok: false, item: null, noWord: true };
-          throw err;
-        }
-        const mime = String(res.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
-        const finalUrl = res.url || req.url;
-        let onBooksHost = false;
-        try { onBooksHost = new URL(finalUrl).hostname.toLowerCase() === "books.google.com"; } catch { /* malformed */ }
-        if (res.status === 404) {
-          clearTimeout(timer);
-          res.body?.cancel?.().catch(() => {});
-          return { ok: false, noAcsm: onBooksHost, item: { mime, fileSize: -1, finalUrl, status: 404 } };
-        }
-        if (!res.ok) {
-          clearTimeout(timer);
-          res.body?.cancel?.().catch(() => {});
-          return { ok: false, item: { mime, fileSize: -1, finalUrl, status: res.status }, noWord: false };
-        }
-        let blob;
-        try {
-          blob = await res.blob();
-        } catch (err) {
-          clearTimeout(timer);
-          if (err && err.name === "AbortError") return { ok: false, item: null, noWord: true };
-          throw err;
-        }
-        clearTimeout(timer);
-        const item = { mime, fileSize: blob.size, finalUrl, status: res.status };
-        if (!isAcsm(item)) {
-          return { ok: false, noAcsm: onBooksHost, item };
-        }
-        const blobUrl = URL.createObjectURL(blob);
-        try {
-          let id = null;
-          const ok = await trackDownload(chrome.downloads, { url: blobUrl, filename: req.filename, conflictAction: "overwrite" }, {
-            timeout: 3 * 60 * 1000,
-            onStart: (mid) => { id = mid; },
-          });
-          if (ok === null && id != null) {
-            // still running after the timeout: stop it, so a late finish can't land under
-            // this book's name while the next run retries it
-            try { await chrome.downloads.cancel(id); } catch { /* already ended */ }
-            try { await chrome.downloads.erase({ id }); } catch { /* already gone */ }
-            return { ok: false, item: null, noWord: true };
-          }
-          return { ok: ok === true, item, noWord: ok === null };
-        } finally {
-          URL.revokeObjectURL(blobUrl);
-        }
-      },
+      downloadUrl: (req) => downloadAcsm(req, { downloads: chrome.downloads }),
       discard: async (item) => {
         if (!item || item.id == null) return;
         try { await chrome.downloads.removeFile(item.id); } catch { /* already gone */ }
@@ -230,7 +124,7 @@ async function start() {
       },
       exportUpload: async (book) => {
         if (watch) { watch.disarm(); watch = null; }
-        watch = armUploadWatch(book);
+        watch = armUploadWatch(book, { downloads: chrome.downloads });
         let pressed;
         try {
           pressed = await inject(exportUpload, [book.id, {}], 60 * 1000);

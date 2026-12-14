@@ -1,0 +1,279 @@
+// src/modules/playbooks/downloads.js: ACSM response mapping, ACSM download timeout/refusal
+// handling, and armUploadWatch against a stand-in chrome.downloads.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { classifyAcsmResponse, downloadAcsm, armUploadWatch } from "../src/modules/playbooks/downloads.js";
+
+function fakeDownloads({ onDownload, items = {} } = {}) {
+  const naming = new Set();
+  const changed = new Set();
+  const calls = { download: [], cancel: [], erase: [] };
+  const store = { ...items };
+  return {
+    calls,
+    store,
+    listeners: { naming, changed },
+    api: {
+      onDeterminingFilename: {
+        addListener: (fn) => naming.add(fn),
+        removeListener: (fn) => naming.delete(fn),
+      },
+      onChanged: {
+        addListener: (fn) => changed.add(fn),
+        removeListener: (fn) => changed.delete(fn),
+      },
+      download: (req) => {
+        calls.download.push(req);
+        return onDownload(req, store);
+      },
+      search: async ({ id }) => (store[id] ? [store[id]] : []),
+      cancel: async (id) => { calls.cancel.push(id); },
+      erase: async (q) => { calls.erase.push(q); },
+    },
+    emitNaming(item) {
+      let suggested;
+      for (const fn of [...naming]) fn(item, (s) => { suggested = s; });
+      return suggested;
+    },
+    emitChanged(delta) {
+      for (const fn of [...changed]) fn(delta);
+    },
+  };
+}
+
+function fakeResponse({ status = 200, ok = status >= 200 && status < 300, contentType = "", url = "", body = "xml" } = {}) {
+  let canceled = false;
+  return {
+    status,
+    ok,
+    url,
+    headers: { get: (k) => (k.toLowerCase() === "content-type" ? contentType : null) },
+    body: { cancel: async () => { canceled = true; } },
+    blob: async () => new Blob([body], { type: contentType }),
+    wasCanceled: () => canceled,
+  };
+}
+
+test("classifyAcsmResponse separates on-host no-ACSM, off-host non-ACSM, HTTP errors and valid ACSM", () => {
+  const on404 = classifyAcsmResponse({
+    status: 404, ok: false, mime: "text/html; charset=utf-8", finalUrl: "https://books.google.com/books/download/x.acsm",
+  });
+  assert.equal(on404.ok, false);
+  assert.equal(on404.noAcsm, true);
+  assert.equal(on404.item.status, 404);
+  assert.equal(on404.item.mime, "text/html");
+
+  const off404 = classifyAcsmResponse({
+    status: 404, ok: false, mime: "text/html", finalUrl: "https://accounts.google.com/missing",
+  });
+  assert.equal(off404.ok, false);
+  assert.equal(off404.noAcsm, false);
+  assert.equal(off404.item.status, 404);
+
+  const err500 = classifyAcsmResponse({
+    status: 500, ok: false, mime: "text/plain", finalUrl: "https://books.google.com/books/download/x.acsm",
+  });
+  assert.equal(err500.ok, false);
+  assert.equal(err500.noAcsm, undefined);
+  assert.equal(err500.item.status, 500);
+
+  const onHtml = classifyAcsmResponse({
+    status: 200, ok: true, mime: "text/html", size: 2400, finalUrl: "https://books.google.com/books/download/x.acsm",
+  });
+  assert.equal(onHtml.ok, false);
+  assert.equal(onHtml.noAcsm, true);
+  assert.equal(onHtml.notAcsm, true);
+
+  const offHtml = classifyAcsmResponse({
+    status: 200, ok: true, mime: "text/html", size: 5000, finalUrl: "https://accounts.google.com/ServiceLogin",
+  });
+  assert.equal(offHtml.ok, false);
+  assert.equal(offHtml.noAcsm, false);
+  assert.equal(offHtml.notAcsm, true);
+
+  const valid = classifyAcsmResponse({
+    status: 200, ok: true, mime: "application/vnd.adobe.adept+xml", size: 900, finalUrl: "https://books.google.com/books/download/x.acsm",
+  });
+  assert.equal(valid.ok, true);
+  assert.equal(valid.item.mime, "application/vnd.adobe.adept+xml");
+  assert.equal(valid.item.fileSize, 900);
+});
+
+test("downloadAcsm saves a valid ACSM with credentialed fetch and revokes its blob URL", async () => {
+  const d = fakeDownloads({
+    onDownload: async (_req, store) => {
+      store[7] = { id: 7, state: "complete" };
+      return 7;
+    },
+  });
+  const fetchCalls = [];
+  const revoked = [];
+  const r = await downloadAcsm(
+    { url: "https://books.google.com/books/download/a-epub.acsm?id=v1", filename: "Play Books/A (v1).acsm" },
+    {
+      downloads: d.api,
+      fetchImpl: async (url, init) => {
+        fetchCalls.push({ url, credentials: init.credentials });
+        return fakeResponse({ status: 200, contentType: "application/vnd.adobe.adept+xml", url, body: "<acsm/>" });
+      },
+      createObjectURL: () => "blob:test-acsm",
+      revokeObjectURL: (u) => revoked.push(u),
+    },
+  );
+  assert.equal(r.ok, true);
+  assert.equal(r.noWord, false);
+  assert.equal(fetchCalls[0].credentials, "include");
+  assert.deepEqual(d.calls.download, [{ url: "blob:test-acsm", filename: "Play Books/A (v1).acsm", conflictAction: "overwrite" }]);
+  assert.deepEqual(revoked, ["blob:test-acsm"]);
+});
+
+test("downloadAcsm cancels and erases a download that times out after starting", async () => {
+  const d = fakeDownloads({
+    onDownload: async (_req, store) => {
+      store[42] = { id: 42, state: "in_progress" };
+      return 42;
+    },
+  });
+  const revoked = [];
+  const r = await downloadAcsm(
+    { url: "https://books.google.com/books/download/a-epub.acsm?id=v1", filename: "Play Books/A (v1).acsm" },
+    {
+      downloads: d.api,
+      fetchImpl: async (url) => fakeResponse({ status: 200, contentType: "application/vnd.adobe.adept+xml", url, body: "<acsm/>" }),
+      createObjectURL: () => "blob:hang",
+      revokeObjectURL: (u) => revoked.push(u),
+      timeoutMs: 15,
+    },
+  );
+  assert.deepEqual(r, { ok: false, item: null, noWord: true });
+  assert.deepEqual(d.calls.cancel, [42]);
+  assert.deepEqual(d.calls.erase, [{ id: 42 }]);
+  assert.deepEqual(revoked, ["blob:hang"]);
+  assert.equal(d.listeners.changed.size, 0, "onChanged listener is removed after timeout");
+});
+
+test("downloadAcsm marks a rejected downloads.download() as refused, distinct from interrupted", async () => {
+  const refusedD = fakeDownloads({
+    onDownload: () => Promise.reject(new Error("Download blocked")),
+  });
+  const rRefused = await downloadAcsm(
+    { url: "https://books.google.com/books/download/a-epub.acsm?id=v1", filename: "Play Books/A (v1).acsm" },
+    {
+      downloads: refusedD.api,
+      fetchImpl: async (url) => fakeResponse({ status: 200, contentType: "application/vnd.adobe.adept+xml", url, body: "<acsm/>" }),
+      createObjectURL: () => "blob:refused",
+      revokeObjectURL: () => {},
+    },
+  );
+  assert.equal(rRefused.ok, false);
+  assert.equal(rRefused.refused, true);
+  assert.equal(rRefused.noWord, false);
+
+  const interruptedD = fakeDownloads({
+    onDownload: async (_req, store) => {
+      store[9] = { id: 9, state: "interrupted" };
+      return 9;
+    },
+  });
+  const rInterrupted = await downloadAcsm(
+    { url: "https://books.google.com/books/download/a-epub.acsm?id=v1", filename: "Play Books/A (v1).acsm" },
+    {
+      downloads: interruptedD.api,
+      fetchImpl: async (url) => fakeResponse({ status: 200, contentType: "application/vnd.adobe.adept+xml", url, body: "<acsm/>" }),
+      createObjectURL: () => "blob:interrupted",
+      revokeObjectURL: () => {},
+    },
+  );
+  assert.equal(rInterrupted.ok, false);
+  assert.equal(rInterrupted.refused, undefined);
+  assert.equal(rInterrupted.noWord, false);
+});
+
+test("downloadAcsm does not touch chrome.downloads on 404 or off-host HTML, and cancels the 404 body", async () => {
+  const d = fakeDownloads({ onDownload: () => { throw new Error("must not start download"); } });
+  const res404 = fakeResponse({ status: 404, contentType: "text/html", url: "https://books.google.com/books/download/a.acsm" });
+  const r404 = await downloadAcsm(
+    { url: "https://books.google.com/books/download/a.acsm", filename: "Play Books/A (v1).acsm" },
+    { downloads: d.api, fetchImpl: async () => res404 },
+  );
+  assert.equal(r404.ok, false);
+  assert.equal(r404.noAcsm, true);
+  assert.equal(res404.wasCanceled(), true);
+
+  const rOff = await downloadAcsm(
+    { url: "https://books.google.com/books/download/a.acsm", filename: "Play Books/A (v1).acsm" },
+    {
+      downloads: d.api,
+      fetchImpl: async () => fakeResponse({ status: 200, contentType: "text/html", url: "https://accounts.google.com/signin", body: "<html>sign in</html>" }),
+    },
+  );
+  assert.equal(rOff.ok, false);
+  assert.equal(rOff.noAcsm, false);
+  assert.equal(rOff.notAcsm, true);
+  assert.equal(d.calls.download.length, 0);
+});
+
+test("armUploadWatch ignores unrelated hosts, renames a Play Books download, and resolves on completion", async () => {
+  const d = fakeDownloads();
+  const watch = armUploadWatch({ id: "u1", title: "My Upload" }, { downloads: d.api, finishMs: 500 });
+  const waiting = watch.wait(500);
+
+  // unrelated download passes through untouched
+  const other = d.emitNaming({ id: 1, finalUrl: "https://example.com/file.pdf", mime: "application/pdf", filename: "file.pdf" });
+  assert.equal(other, undefined);
+
+  // Play Books download is claimed and named into Play Books/
+  d.store[2] = { id: 2, state: "in_progress", finalUrl: "https://books.googleusercontent.com/books/content?req=1", mime: "application/epub+zip", filename: "raw.epub" };
+  const suggested = d.emitNaming(d.store[2]);
+  assert.deepEqual(suggested, { filename: "Play Books/My Upload (u1).epub", conflictAction: "overwrite" });
+
+  // complete the claimed download
+  d.store[2] = { ...d.store[2], state: "complete", filename: "/d/Play Books/My Upload (u1).epub", fileSize: 12345 };
+  d.emitChanged({ id: 2, state: { current: "complete" } });
+
+  const item = await waiting;
+  assert.equal(item.id, 2);
+  assert.equal(item.state, "complete");
+  assert.equal(d.listeners.naming.size, 0, "naming listener is disarmed");
+  assert.equal(d.listeners.changed.size, 0, "onChanged listener is removed");
+});
+
+test("armUploadWatch returns null and disarms when no download starts in time", async () => {
+  const d = fakeDownloads();
+  const watch = armUploadWatch({ id: "u2", title: "Slow" }, { downloads: d.api, finishMs: 100 });
+  const item = await watch.wait(15);
+  assert.equal(item, null);
+  assert.equal(d.listeners.naming.size, 0);
+  assert.equal(d.calls.cancel.length, 0);
+});
+
+test("armUploadWatch cancels and erases a stalled download when finishMs expires", async () => {
+  const d = fakeDownloads();
+  const watch = armUploadWatch({ id: "u3", title: "Stalled" }, { downloads: d.api, finishMs: 20 });
+  const waiting = watch.wait(500);
+
+  d.store[11] = { id: 11, state: "in_progress", finalUrl: "https://books.googleusercontent.com/books/content?req=3", mime: "application/pdf", filename: "big.pdf" };
+  d.emitNaming(d.store[11]);
+
+  const item = await waiting;
+  assert.deepEqual(item, { id: 11, state: "interrupted", timedOut: true });
+  assert.deepEqual(d.calls.cancel, [11]);
+  assert.deepEqual(d.calls.erase, [{ id: 11 }]);
+  assert.equal(d.listeners.changed.size, 0);
+});
+
+test("armUploadWatch keeps a download that completed just as finishMs fired", async () => {
+  const d = fakeDownloads();
+  const watch = armUploadWatch({ id: "u4", title: "JustInTime" }, { downloads: d.api, finishMs: 20 });
+  const waiting = watch.wait(500);
+
+  d.store[12] = { id: 12, state: "in_progress", finalUrl: "https://books.googleusercontent.com/books/content?req=4", mime: "application/pdf", filename: "ok.pdf" };
+  d.emitNaming(d.store[12]);
+  // finishes silently in store without emitting onChanged before timeout
+  d.store[12] = { ...d.store[12], state: "complete", filename: "/d/Play Books/JustInTime (u4).pdf", fileSize: 500 };
+
+  const item = await waiting;
+  assert.equal(item.state, "complete");
+  assert.equal(d.calls.cancel.length, 0, "already-complete download is not cancelled");
+  assert.equal(d.calls.erase.length, 0);
+});

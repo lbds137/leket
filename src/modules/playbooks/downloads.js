@@ -1,0 +1,167 @@
+// Play Books download helpers, kept free of the DOM and global chrome.* so the node tests
+// can drive them directly with stand-ins for fetch and chrome.downloads.
+import { trackDownload } from "../../lib/download.js";
+import { saveName, isAcsm, bookFormatOf, fromBookHost } from "./urls.js";
+
+export const ACSM_TIMEOUT_MS = 3 * 60 * 1000;
+export const UPLOAD_FINISH_MS = 30 * 60 * 1000;
+
+function isOnBooksHost(url) {
+  try {
+    return new URL(url).hostname.toLowerCase() === "books.google.com";
+  } catch {
+    return false;
+  }
+}
+
+// Map a credentialed ACSM fetch response (either its headers on a non-2xx status, or its
+// headers + blob size on a 2xx status) into the outcome shape saveAcsm consumes.
+// - 404 or non-ACSM 2xx on books.google.com -> noAcsm: true (try PDF / Export UI fallback,
+//   exempt from the five-failure stop).
+// - non-ACSM 2xx off books.google.com (e.g. redirect to accounts.google.com) -> notAcsm: true,
+//   noAcsm: false (described as "no ACSM", stops the book, counts toward the streak).
+// - other HTTP errors -> ok: false with status (described as HTTP <status>, counts).
+export function classifyAcsmResponse({ status, ok, mime = "", size = -1, finalUrl = "" }) {
+  const cleanMime = String(mime || "").split(";")[0].trim().toLowerCase();
+  const onBooksHost = isOnBooksHost(finalUrl);
+  if (status === 404) {
+    return { ok: false, noAcsm: onBooksHost, item: { mime: cleanMime, fileSize: -1, finalUrl, status: 404 } };
+  }
+  if (!ok) {
+    return { ok: false, item: { mime: cleanMime, fileSize: -1, finalUrl, status }, noWord: false };
+  }
+  const item = { mime: cleanMime, fileSize: size, finalUrl, status };
+  if (!isAcsm(item)) {
+    return { ok: false, noAcsm: onBooksHost, notAcsm: true, item };
+  }
+  return { ok: true, item };
+}
+
+// Fetch the ACSM response before touching chrome.downloads: DRM-free purchases return 404
+// text/html here, which would otherwise fail in Chrome's downloads tray as "file wasn't
+// available on site" before falling back to the Export UI.
+export async function downloadAcsm(req, {
+  downloads,
+  fetchImpl = fetch,
+  createObjectURL = URL.createObjectURL,
+  revokeObjectURL = URL.revokeObjectURL,
+  timeoutMs = ACSM_TIMEOUT_MS,
+} = {}) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  let res;
+  try {
+    res = await fetchImpl(req.url, { credentials: "include", signal: ctrl.signal });
+  } catch (err) {
+    clearTimeout(timer);
+    if (err && err.name === "AbortError") return { ok: false, item: null, noWord: true };
+    throw err;
+  }
+  const mime = res.headers.get("content-type") || "";
+  const finalUrl = res.url || req.url;
+  if (!res.ok) {
+    clearTimeout(timer);
+    res.body?.cancel?.().catch(() => {});
+    return classifyAcsmResponse({ status: res.status, ok: false, mime, finalUrl });
+  }
+  let blob;
+  try {
+    blob = await res.blob();
+  } catch (err) {
+    clearTimeout(timer);
+    if (err && err.name === "AbortError") return { ok: false, item: null, noWord: true };
+    throw err;
+  }
+  clearTimeout(timer);
+  const checked = classifyAcsmResponse({ status: res.status, ok: true, mime, size: blob.size, finalUrl });
+  if (!checked.ok) return checked;
+
+  const blobUrl = createObjectURL(blob);
+  try {
+    let id = null;
+    const ok = await trackDownload(downloads, { url: blobUrl, filename: req.filename, conflictAction: "overwrite" }, {
+      timeout: timeoutMs,
+      onStart: (mid) => { id = mid; },
+    });
+    if (ok === null) {
+      if (id != null) {
+        // still running after the timeout: stop it, so a late finish can't land under
+        // this book's name while the next run retries it
+        try { await downloads.cancel(id); } catch { /* already ended */ }
+        try { await downloads.erase({ id }); } catch { /* already gone */ }
+      }
+      return { ok: false, item: null, noWord: true };
+    }
+    if (ok === true) return { ok: true, item: checked.item, noWord: false };
+    // trackDownload resolves false without calling onStart when downloads.download() rejects
+    if (id == null) return { ok: false, item: null, noWord: false, refused: true };
+    return { ok: false, item: checked.item, noWord: false };
+  } finally {
+    revokeObjectURL(blobUrl);
+  }
+}
+
+// The download a pressed Export starts is Chrome's next download from Play Books' own
+// hosts (uploads from books.googleusercontent.com, DRM-free purchases from
+// books.google.com or redirected from it). Armed just before the press, the watcher
+// names it into the Play Books folder and follows it to its end; other downloads pass
+// through untouched. Its size isn't known yet when it is named, so the name takes the
+// type, then the file name, and anything else gets a neutral extension: the run checks
+// the finished file and discards it if it is no book.
+export function armUploadWatch(book, { downloads, finishMs = UPLOAD_FINISH_MS } = {}) {
+  let downloadId = null;
+  let resolveCreated;
+  const created = new Promise((resolve) => { resolveCreated = resolve; });
+  const naming = (item, suggest) => {
+    if (downloadId == null && fromBookHost(item)) {
+      downloadId = item.id;
+      const ext = bookFormatOf({ mime: item.mime, filename: item.filename, fileSize: -1 }) || "download";
+      suggest({ filename: saveName(book.title, book.id, ext), conflictAction: "overwrite" });
+      resolveCreated(item.id);
+      return;
+    }
+    suggest();
+  };
+  downloads.onDeterminingFilename.addListener(naming);
+  const disarm = () => downloads.onDeterminingFilename.removeListener(naming);
+  // ms to wait for the download to start; then up to finishMs (30 minutes) for it to finish
+  const wait = async (ms) => {
+    let timer;
+    const id = await Promise.race([created, new Promise((resolve) => { timer = setTimeout(() => resolve(null), ms); })]);
+    clearTimeout(timer);
+    disarm();
+    if (id == null) return null;
+    const timedOut = await new Promise((resolve) => {
+      let settled = false;
+      const done = setTimeout(() => finish(true), finishMs);
+      function finish(wasTimeout) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(done);
+        downloads.onChanged.removeListener(on);
+        resolve(wasTimeout);
+      }
+      function on(delta) {
+        const s = delta.id === id && delta.state && delta.state.current;
+        if (s === "complete" || s === "interrupted") finish(false);
+      }
+      downloads.onChanged.addListener(on);
+      downloads.search({ id }).then(([it]) => {
+        if (it && (it.state === "complete" || it.state === "interrupted")) finish(false);
+      }, () => {});
+    });
+    if (timedOut) {
+      const [current] = await downloads.search({ id }).catch(() => []);
+      if (current && current.state === "complete") return current;
+      // still running after 30 minutes (Play Books uploads cap at 100 MB, so a 30-min
+      // hang is stalled): cancel and erase it, matching downloadAcsm, so a late file
+      // doesn't land under this book's name after it was recorded failed
+      try { await downloads.cancel(id); } catch { /* already ended */ }
+      try { await downloads.erase({ id }); } catch { /* already gone */ }
+      return { id, state: "interrupted", timedOut: true };
+    }
+    const [item] = await downloads.search({ id }).catch(() => []);
+    return item || null;
+  };
+  return { wait, disarm };
+}

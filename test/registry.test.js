@@ -448,7 +448,8 @@ test("the replika save command without a tab opens the bare page and says so", a
 
 test("CLAUDE.md lists the exact modules in the registry", () => {
   const claude = readFileSync(new URL("../CLAUDE.md", import.meta.url), "utf8");
-  const m = claude.match(/\(`src\/modules\/registry\.js`\):\s*([\s\S]*?)\./);
+  // stop at a sentence-ending period (whitespace or EOL) so dotted names like claude.ai don't truncate it
+  const m = claude.match(/\(`src\/modules\/registry\.js`\):\s*([\s\S]*?)\.(?=\s|$)/);
   assert.ok(m, "CLAUDE.md module list line not found");
   const listed = m[1].replace(/\s+/g, " ").trim().split(/,\s*|\s+and\s+/);
   assert.deepEqual(listed, MODULES.map((mod) => mod.title));
