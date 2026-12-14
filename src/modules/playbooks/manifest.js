@@ -86,7 +86,7 @@ export function counts(state) {
 
 // the manifest file: a header, then every book in a stable order (kind, then title, then
 // id), so two saves of the same state are byte-identical
-export function buildManifest(state, { exportedAt, version = null, settings = null } = {}) {
+export function buildManifest(state, { exportedAt, version = null, lastRunSettings = null } = {}) {
   const books = Object.values(state || {}).slice().sort((a, b) =>
     ENTRY_KINDS.indexOf(a.kind) - ENTRY_KINDS.indexOf(b.kind)
     || a.title.localeCompare(b.title, "en")
@@ -97,7 +97,7 @@ export function buildManifest(state, { exportedAt, version = null, settings = nu
     exported_at: exportedAt || null,
   };
   if (version != null) out.version = version;
-  if (settings != null) out.settings = settings;
+  if (lastRunSettings != null) out.last_run_settings = lastRunSettings;
   out.counts = counts(state);
   out.books = books;
   return out;

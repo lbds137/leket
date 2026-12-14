@@ -2429,8 +2429,8 @@ async function scenarios(cdp, downloads) {
     }
     const m = JSON.parse(readFileSync(mfile, "utf8"));
     const extVer = JSON.parse(readFileSync(join(ROOT, "manifest.json"), "utf8")).version;
-    check(m.version === extVer && m.settings && m.settings.acsmPauseMs === 12000 && m.settings.redownloadExpired === false && m.settings.pauseFallbacks === 0,
-      `playbooks: manifest records extension version and effective settings (v=${m.version}, settings=${JSON.stringify(m.settings)})`);
+    check(m.version === extVer && m.last_run_settings && m.last_run_settings.acsm_pause_ms === 12000 && m.last_run_settings.redownload_expired === false && m.last_run_settings.pause_fallbacks === 0,
+      `playbooks: manifest records extension version and last run settings (v=${m.version}, last_run_settings=${JSON.stringify(m.last_run_settings)})`);
     const row = (id) => m.books.find((b) => b.id === id) || {};
     // a failed row carries its error, so an unexpected failure says why in the log
     const got = ["spA", "spB", "spC", "spD", "su1", "su2", "su3", "su4", "sf1"].map((id) => `${id}:${row(id).status}/${row(id).format}`).join(" ");
@@ -2474,8 +2474,8 @@ async function scenarios(cdp, downloads) {
     const m2 = JSON.parse(readFileSync(mfile, "utf8"));
     const spA2 = m2.books.find((b) => b.id === "spA") || {};
     check(spA2.expiresAt === ACSM_EXPIRES, `playbooks: refreshed manifest carries new expiresAt (${spA2.expiresAt})`);
-    check(m2.version === extVer && m2.settings && m2.settings.redownloadExpired === true,
-      `playbooks: rerun manifest records redownloadExpired=true (${JSON.stringify(m2.settings)})`);
+    check(m2.version === extVer && m2.last_run_settings && m2.last_run_settings.redownload_expired === true,
+      `playbooks: rerun manifest records redownload_expired=true (${JSON.stringify(m2.last_run_settings)})`);
 
     // real wall-clock ACSM pacing probe (no leket-poll-ms cap): 2 s pace between spA and spB
     pbUncapped = true;

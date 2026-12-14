@@ -6,7 +6,7 @@ title: >-
 status: Done
 assignee: []
 created_date: '2026-12-14T03:52:30Z'
-updated_date: '2026-12-14T03:55:29Z'
+updated_date: '2026-12-14T04:06:27Z'
 labels:
   - playbooks
 dependencies: []
@@ -24,4 +24,6 @@ Live v0.21.5 run (Deck 2026-12-13 22:43-22:50) showed two bugs and one observabi
 
 <!-- SECTION:NOTES:BEGIN -->
 Implemented in 0.21.6: (1) made pauseInTab async returning { waited, capped } and updated page.js pause() to enforce a wall-clock deadline with local setTimeout fallback whenever injection fails or returns early (tracking pauseFallbacks); (2) updated armUploadWatch to suggest .acsm when Export fallback serves an ACSM and updated saveViaExport/saveAcsm to accept Export-button ACSMs as acsm-epub/acsm-pdf with ACSM pacing; (3) added extension version and effective run settings (kinds, limit, redownloadExpired, acsmPauseMs, pauseFallbacks) to playbooks-manifest.json; (4) folded all 5 #356 r1 lows (cross-kind ACSM pacing gap, Stop-cuts-pause smoke check, softened pacing/rate wording in page.html/README, aligned validation warning quote); (5) added real uncapped wall-clock ACSM pacing probe (2 s gap) and Stop-during-60s-pause probe to test/smoke/smoke.mjs.
+
+Round-2 review fixes (PR #357): armUploadWatch checks bookFormatOf before explicit ACSM MIME/.acsm so small octet-stream PDFs/EPUBs keep their real extension; saveViaExport accepts only explicit ACSM MIME/.acsm so small untyped error bodies still fall through to sizeKnownBook; Export-button ACSM PDF detection checks item.finalUrl/url instead of the already-renamed filename; Export-button ACSMs omit expiresAt (browser download bytes are unavailable to the extension) and fall back to at + ACSM_FALLBACK_TTL_MS (15 min); manifest records last_run_settings in snake_case (kinds, limit, redownload_expired, acsm_pause_ms, pause_fallbacks); extracted and unit-tested pauseWithFallback.
 <!-- SECTION:NOTES:END -->

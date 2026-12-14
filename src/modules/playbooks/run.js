@@ -30,7 +30,7 @@
 //   now()            an ISO time for the record
 //   say(text, cls)   the status line
 import { makeEntry, record, isDone, counts } from "./manifest.js";
-import { acsmUrl, saveName, isAcsm, describeDownload, bookFormatOf } from "./urls.js";
+import { acsmUrl, saveName, isAcsm, ACSM_MIME, describeDownload, bookFormatOf } from "./urls.js";
 import { plural } from "../../lib/plural.js";
 
 // this many failures in a row, among books no earlier run failed, means something is
@@ -152,9 +152,14 @@ async function saveViaExport(deps, book, { acceptAcsm = false } = {}) {
   const format = bookFormatOf(item);
   if (format) return { status: "downloaded", format };
   // Some DRM purchases 404 on the guessed ACSM URL yet return a valid ACSM when their
-  // own Export dialog button is pressed: accept it as an acsm-* download.
-  if (acceptAcsm && isAcsm(item)) {
-    const acsmFmt = pressed.format === "pdf" || /-pdf\.acsm$/i.test(String(item.filename || ""))
+  // own Export dialog button is pressed: accept explicit ACSM downloads (ADEPT MIME, or
+  // .acsm name that passes isAcsm) so small untyped error bodies still fall through to
+  // sizeKnownBook. Browser-initiated downloads don't expose file bytes here, so expiresAt
+  // is omitted and isExpiredAcsm falls back to at + ACSM_FALLBACK_TTL_MS (15 min).
+  const itemMime = String(item.mime || "").split(";")[0].trim().toLowerCase();
+  const explicitExportAcsm = isAcsm(item) && (itemMime === ACSM_MIME || /\.acsm$/i.test(String(item.filename || "")));
+  if (acceptAcsm && explicitExportAcsm) {
+    const acsmFmt = pressed.format === "pdf" || /-pdf\.acsm(?:[?#]|$)/i.test(String(item.finalUrl || item.url || ""))
       ? "acsm-pdf" : "acsm-epub";
     return { status: "downloaded", format: acsmFmt };
   }
@@ -318,6 +323,41 @@ export async function runExport(deps, { authuser = "0" } = {}) {
     else if (uploadsCut) ended = "upload-unsure";
   }
   return { ended, state, thisRun, listed, notes, counts: counts(state) };
+}
+
+// Wait `ms` preferring a foreground-tab timer (`injectPause`) so Chrome doesn't throttle
+// background timers; if injection fails or returns early (without the smoke harness's
+// `capped: true` flag), finish the remaining wait locally so an injection failure does not
+// skip the wait. `stopWait` cuts either wait short immediately.
+export async function pauseWithFallback(ms, {
+  injectPause,
+  stopWait,
+  stopped = () => false,
+  onFallback = () => {},
+  now = () => Date.now(),
+  sleep = (waitMs, race) => {
+    let timer;
+    return Promise.race([
+      new Promise((r) => { timer = setTimeout(r, waitMs); }),
+      race,
+    ]).finally(() => clearTimeout(timer));
+  },
+} = {}) {
+  const want = Math.max(0, Number(ms) || 0);
+  if (stopped() || want <= 0) return;
+  const deadline = now() + want;
+  const res = await Promise.race([
+    Promise.resolve().then(() => injectPause(want)).catch(() => null),
+    stopWait.then(() => ({ stopped: true })),
+  ]);
+  if (stopped() || (res && (res.stopped || res.capped))) return;
+  const left = deadline - now();
+  if (!res || left > 50) onFallback();
+  while (!stopped()) {
+    const remaining = deadline - now();
+    if (remaining <= 0) return;
+    await sleep(remaining, stopWait);
+  }
 }
 
 // the status line for a finished run

@@ -8,7 +8,7 @@
 // own Export button holds, so for uploads the driver presses it.
 import { match } from "../registry.js";
 import { listLibrary, exportUpload, pauseInTab } from "./driver.js";
-import { runExport, summary, DEFAULT_ACSM_PAUSE_MS, MAX_ACSM_PAUSE_SEC } from "./run.js";
+import { runExport, summary, pauseWithFallback, DEFAULT_ACSM_PAUSE_MS, MAX_ACSM_PAUSE_SEC } from "./run.js";
 import { buildManifest, counts, isExpiredAcsm, KINDS } from "./manifest.js";
 import { libraryUrl, authuserOf, FOLDER } from "./urls.js";
 import { armUploadWatch, downloadAcsm } from "./downloads.js";
@@ -113,7 +113,13 @@ async function start() {
   const redownloadExpired = $("redownload-expired").checked;
   const acsmPauseMs = paceSec * 1000;
   let pauseFallbacks = 0;
-  lastRunSettings = { kinds, limit, redownloadExpired, acsmPauseMs, pauseFallbacks: 0 };
+  lastRunSettings = {
+    kinds,
+    limit,
+    redownload_expired: redownloadExpired,
+    acsm_pause_ms: acsmPauseMs,
+    pause_fallbacks: 0,
+  };
 
   running = true;
   stopRequested = false;
@@ -161,41 +167,27 @@ async function start() {
         watch = null;
         return w ? w.wait(ms) : null;
       },
-      pause: async (ms) => {
-        const want = Math.max(0, Number(ms) || 0);
-        if (stopRequested || want <= 0) return;
-        const deadline = Date.now() + want;
-        // Prefer running the timer in the foreground Books tab so Chrome doesn't throttle
-        // a background extension page's timer; if injection fails or returns early
-        // (without the smoke harness's leket-poll-ms cap), finish the remaining wait
-        // locally so pacing can never collapse to 0 ms.
-        const res = await Promise.race([
-          inject(pauseInTab, [want], want + 30000).catch(() => null),
-          stopWait.then(() => ({ stopped: true })),
-        ]);
-        if (stopRequested || (res && (res.stopped || res.capped))) return;
-        const left = deadline - Date.now();
-        if (!res || left > 50) {
+      pause: (ms) => pauseWithFallback(ms, {
+        injectPause: (want) => inject(pauseInTab, [want], want + 30000),
+        stopWait,
+        stopped: () => stopRequested,
+        onFallback: () => {
           pauseFallbacks += 1;
-          if (lastRunSettings) lastRunSettings.pauseFallbacks = pauseFallbacks;
-        }
-        while (!stopRequested) {
-          const remaining = deadline - Date.now();
-          if (remaining <= 0) return;
-          let timer;
-          await Promise.race([
-            new Promise((r) => { timer = setTimeout(r, remaining); }),
-            stopWait,
-          ]);
-          clearTimeout(timer);
-        }
-      },
+          if (lastRunSettings) lastRunSettings.pause_fallbacks = pauseFallbacks;
+        },
+      }),
       stopped: () => stopRequested,
       now: () => new Date().toISOString(),
       say,
     }, { authuser });
-    lastRunSettings = { kinds, limit, redownloadExpired, acsmPauseMs, pauseFallbacks };
-    const saved = await saveManifest(result.state, { quiet: true, settings: lastRunSettings }).catch(() => false);
+    lastRunSettings = {
+      kinds,
+      limit,
+      redownload_expired: redownloadExpired,
+      acsm_pause_ms: acsmPauseMs,
+      pause_fallbacks: pauseFallbacks,
+    };
+    const saved = await saveManifest(result.state, { quiet: true, lastRunSettings }).catch(() => false);
     const where = saved
       ? `The manifest is in Chrome's downloads as ${MANIFEST_NAME}.`
       : "The manifest didn't save — press “Save the manifest” to try again.";
@@ -212,12 +204,12 @@ async function start() {
   }
 }
 
-async function saveManifest(state, { quiet = false, settings = lastRunSettings } = {}) {
+async function saveManifest(state, { quiet = false, lastRunSettings: settings = lastRunSettings } = {}) {
   const st = state || await load();
   const payload = buildManifest(st, {
     exportedAt: new Date().toISOString(),
     version: extVersion(),
-    ...(settings ? { settings } : {}),
+    ...(settings ? { lastRunSettings: settings } : {}),
   });
   const blob = new Blob([`${JSON.stringify(payload, null, 2)}\n`], { type: "application/json" });
   const url = URL.createObjectURL(blob);

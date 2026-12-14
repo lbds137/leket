@@ -1,7 +1,7 @@
 // Play Books download helpers, kept free of the DOM and global chrome.* so the node tests
 // can drive them directly with stand-ins for fetch and chrome.downloads.
 import { trackDownload } from "../../lib/download.js";
-import { saveName, isAcsm, bookFormatOf, fromBookHost } from "./urls.js";
+import { saveName, isAcsm, ACSM_MIME, bookFormatOf, fromBookHost } from "./urls.js";
 
 export const ACSM_TIMEOUT_MS = 3 * 60 * 1000;
 export const UPLOAD_FINISH_MS = 30 * 60 * 1000;
@@ -138,10 +138,10 @@ export function armUploadWatch(book, { downloads, finishMs = UPLOAD_FINISH_MS } 
   const naming = (item, suggest) => {
     if (downloadId == null && fromBookHost(item)) {
       downloadId = item.id;
-      const isAcsmItem = isAcsm(item) || /\.acsm$/i.test(String(item.filename || ""));
-      const ext = isAcsmItem
-        ? "acsm"
-        : (bookFormatOf({ mime: item.mime, filename: item.filename, fileSize: -1 }) || "download");
+      const fmt = bookFormatOf({ mime: item.mime, filename: item.filename, fileSize: -1 });
+      const cleanMime = String(item.mime || "").split(";")[0].trim().toLowerCase();
+      const isExplicitAcsm = cleanMime === ACSM_MIME || /\.acsm$/i.test(String(item.filename || ""));
+      const ext = fmt || (isExplicitAcsm ? "acsm" : "download");
       suggest({ filename: saveName(book.title, book.id, ext), conflictAction: "overwrite" });
       resolveCreated(item.id);
       return;
