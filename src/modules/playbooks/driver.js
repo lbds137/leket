@@ -156,7 +156,7 @@ export async function exportUpload(id, opts) {
   if (!pick) {
     // no button is pressed to leave it: which one cancels can't be told without reading
     // its label, so the dialog gets the Escape key instead
-    escape();
+    const cancel = [...document.querySelectorAll(".cdk-overlay-container button[mat-button]")].find(visible); if (cancel) cancel.click(); else escape();
     return { ok: false, reason: "the dialog offered no PDF or EPUB action, so nothing was pressed" };
   }
   pick.click();
