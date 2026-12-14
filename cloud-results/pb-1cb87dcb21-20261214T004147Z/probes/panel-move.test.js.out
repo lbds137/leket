@@ -1,0 +1,66 @@
+✔ the corner arithmetic: nearest by the panel's centre, next clockwise, arrows keep the other axis (8.993192ms)
+✔ a panel already on the page gets one Move button, first, statically named, at least 24px (2.709653ms)
+✔ a click on Move goes to the next corner clockwise and stores it for that panel (1.652846ms)
+✔ a move slides from where the panel was; the first placement doesn't, nor any move under reduced motion (2.34291ms)
+✔ arrow keys on Move pick the corner that way, without scrolling the page (1.584598ms)
+✔ the stored corner is where the panel opens; a bad stored value falls back to top right (5.579936ms)
+✔ each panel keeps its own corner (1.203033ms)
+✔ a press during a slide lets it run; a drag taking over picks the panel up where it is drawn (1.662916ms)
+✔ drag cancel and Escape slide back to the corner, and missing panel.animate falls back to a jump (#282 lows) (2.271315ms)
+✔ a drag by the heading settles on the nearest corner; a drag on Move is not also a click (1.604553ms)
+✔ a press that barely moves is a click, and Escape mid-drag puts the panel back (1.164111ms)
+✔ a drag on Move that is cancelled leaves no suppressed click behind, and a keyboard press is never suppressed (2.711553ms)
+✔ a panel that loses its pointer capture mid-drag goes back to its corner (1.105606ms)
+✔ a stored corner that arrives mid-drag doesn't move the panel under the pointer (1.32313ms)
+✔ a panel whose only <div> is a live region (YouTube's) has no heading handle, and no chrome.storage is no error (1.134482ms)
+✔ Messenger's not-a-conversation panel keeps its instruction text selectable and moves by Move alone (TASK-65) (1.236662ms)
+✔ the grabbing cursor shows on the handle being dragged, and goes back to grab after (1.469207ms)
+✔ a panel detached mid-drag cleans up document listeners via lostpointercapture without settling (drag.on false and true) (3.397957ms)
+✔ a thrown setPointerCapture ends cleanly via document pointerup and does not wedge drag (1.372428ms)
+✔ modified Arrow keys on Move pass through to the browser without moving the panel (1.209778ms)
+✔ user-initiated moves announce via a visually hidden polite live <span> without role=status (4.122796ms)
+✔ a drag released in the corner quarter it started in snaps back without saving or announcing (1.210102ms)
+✔ a stored corner arriving after a same-corner put-down still applies (a put-down is not a move) (2.382062ms)
+✔ a panel attach() met before insertion still gets its corner (forced settle) (1.023982ms)
+✔ a panel detached at attach() takes its stored corner while still detached, without sliding or announcing (2.110169ms)
+✔ a panel detached at attach() and inserted before storage resolves applies the stored corner unless the user moved it first (2.179458ms)
+✔ a panel connected at attach() and removed before storage resolves skips the stored corner (1.603604ms)
+✔ a captured drag's pointerup delivered at document, then again at the handle, ends the drag once (2.002133ms)
+✔ the Move button's name is static; moves announce through the live region alone (1.178834ms)
+✖ the manifest asks for storage exactly when src/ uses chrome.storage (7.44831ms)
+ℹ tests 30
+ℹ suites 0
+ℹ pass 29
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 137.310117
+
+✖ failing tests:
+
+test at test/panel-move.test.js:753:1
+✖ the manifest asks for storage exactly when src/ uses chrome.storage (7.44831ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    [
+      'lib/panel-move.js',
+  +   'modules/playbooks/page.js'
+    ]
+  
+      at TestContext.<anonymous> (file:///home/user/leket/test/panel-move.test.js:765:10)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [ 'lib/panel-move.js', 'modules/playbooks/page.js' ],
+    expected: [ 'lib/panel-move.js' ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+rc=1

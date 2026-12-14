@@ -1,0 +1,57 @@
+✔ the pattern finds what it looks for (a positive control) (1.453785ms)
+✖ src/, bin/ and test/ hold no invisible or control characters as themselves (32.767754ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 1
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 101.341284
+
+✖ failing tests:
+
+test at test/source-characters.test.js:34:1
+✖ src/, bin/ and test/ hold no invisible or control characters as themselves (32.767754ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+  + [
+  +   'src/modules/playbooks/driver.js:26: U+202A',
+  +   'src/modules/playbooks/driver.js:26: U+202E',
+  +   'src/modules/playbooks/driver.js:26: U+200E',
+  +   'src/modules/playbooks/driver.js:26: U+200F',
+  +   'src/modules/playbooks/driver.js:26: U+2066',
+  +   'src/modules/playbooks/driver.js:26: U+2069',
+  +   'src/modules/playbooks/driver.js:100: U+202A',
+  +   'src/modules/playbooks/driver.js:100: U+202E',
+  +   'src/modules/playbooks/driver.js:100: U+200E',
+  +   'src/modules/playbooks/driver.js:100: U+200F',
+  +   'src/modules/playbooks/driver.js:100: U+2066',
+  +   'src/modules/playbooks/driver.js:100: U+2069',
+  +   'src/modules/playbooks/urls.js:53: U+200E',
+  +   'src/modules/playbooks/urls.js:53: U+200F',
+  +   'src/modules/playbooks/urls.js:53: U+202A',
+  +   'src/modules/playbooks/urls.js:53: U+202E',
+  +   'src/modules/playbooks/urls.js:53: U+2066',
+  +   'src/modules/playbooks/urls.js:53: U+2069',
+  +   'test/playbooks-urls.test.js:43: U+200F',
+  +   'test/playbooks-urls.test.js:43: U+200F'
+  + ]
+  - []
+  
+      at TestContext.<anonymous> (file:///home/user/leket/test/source-characters.test.js:44:10)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [ 'src/modules/playbooks/driver.js:26: U+202A', 'src/modules/playbooks/driver.js:26: U+202E', 'src/modules/playbooks/driver.js:26: U+200E', 'src/modules/playbooks/driver.js:26: U+200F', 'src/modules/playbooks/driver.js:26: U+2066', 'src/modules/playbooks/driver.js:26: U+2069', 'src/modules/playbooks/driver.js:100: U+202A', 'src/modules/playbooks/driver.js:100: U+202E', 'src/modules/playbooks/driver.js:100: U+200E', 'src/modules/playbooks/driver.js:100: U+200F', 'src/modules/playbooks/driver.js:100: U+2066', 'src/modules/playbooks/driver.js:100: U+2069', 'src/modules/playbooks/urls.js:53: U+200E', 'src/modules/playbooks/urls.js:53: U+200F', 'src/modules/playbooks/urls.js:53: U+202A', 'src/modules/playbooks/urls.js:53: U+202E', 'src/modules/playbooks/urls.js:53: U+2066', 'src/modules/playbooks/urls.js:53: U+2069', 'test/playbooks-urls.test.js:43: U+200F', 'test/playbooks-urls.test.js:43: U+200F' ],
+    expected: [],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+rc=1
