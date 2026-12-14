@@ -8,7 +8,7 @@
 // own Export button holds, so for uploads the driver presses it.
 import { match } from "../registry.js";
 import { listLibrary, exportUpload, pauseInTab } from "./driver.js";
-import { runExport, summary } from "./run.js";
+import { runExport, summary, DEFAULT_ACSM_PAUSE_MS, MAX_ACSM_PAUSE_SEC } from "./run.js";
 import { buildManifest, counts, isExpiredAcsm, KINDS } from "./manifest.js";
 import { libraryUrl, authuserOf, FOLDER } from "./urls.js";
 import { armUploadWatch, downloadAcsm } from "./downloads.js";
@@ -72,6 +72,7 @@ async function openFilter(kind, authuser) {
 }
 
 let stopRequested = false;
+let resolveStop = null;
 let running = false;
 
 async function start() {
@@ -98,11 +99,19 @@ async function start() {
     say("“Stop after” needs a whole number of books, 1 or more — or leave it empty for all.", "warn");
     return;
   }
+  const paceBox = $("acsm-pace");
+  const rawPace = paceBox.value.trim();
+  const paceSec = rawPace === "" ? DEFAULT_ACSM_PAUSE_MS / 1000 : Number(rawPace);
+  if (paceBox.validity.badInput || !(Number.isInteger(paceSec) && paceSec >= 0 && paceSec <= MAX_ACSM_PAUSE_SEC)) {
+    say(`“Pause after each .acsm download” needs a whole number of seconds from 0 to ${MAX_ACSM_PAUSE_SEC} (default ${DEFAULT_ACSM_PAUSE_MS / 1000}).`, "warn");
+    return;
+  }
   const authuser = authuserOf(tab.url);
   const redownloadExpired = $("redownload-expired").checked;
 
   running = true;
   stopRequested = false;
+  const stopWait = new Promise((r) => { resolveStop = r; });
   $("run").disabled = true;
   $("stop").disabled = false;
   $("forget").disabled = true;
@@ -112,6 +121,7 @@ async function start() {
       kinds,
       limit,
       redownloadExpired,
+      acsmPauseMs: paceSec * 1000,
       load,
       save,
       listBooks: async (kind) => {
@@ -145,7 +155,13 @@ async function start() {
         watch = null;
         return w ? w.wait(ms) : null;
       },
-      pause: (ms) => inject(pauseInTab, [ms], ms + 30000).catch(() => {}),
+      pause: (ms) => {
+        if (stopRequested || ms <= 0) return Promise.resolve();
+        return Promise.race([
+          inject(pauseInTab, [ms], ms + 30000).catch(() => {}),
+          stopWait,
+        ]);
+      },
       stopped: () => stopRequested,
       now: () => new Date().toISOString(),
       say,
@@ -160,6 +176,7 @@ async function start() {
     say(`The export stopped: ${(err && err.message) || err} — keep the Play Books tab open and in front, then start again; saved books are skipped.`, "warn");
   } finally {
     running = false;
+    resolveStop = null;
     $("run").disabled = false;
     $("stop").disabled = true;
     $("forget").disabled = false;
@@ -200,6 +217,7 @@ async function forget() {
 $("run").addEventListener("click", () => { forgetArmed = false; $("forget").textContent = "Forget past runs"; start(); });
 $("stop").addEventListener("click", () => {
   stopRequested = true;
+  if (resolveStop) resolveStop();
   $("stop").disabled = true;
   say("Stopping after the current book…");
 });

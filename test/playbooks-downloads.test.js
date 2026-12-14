@@ -63,6 +63,10 @@ test("parseAcsmExpiration extracts and normalizes <expiration> from ACSM XML", (
     parseAcsmExpiration('<fulfillmentToken><!-- <expiration>2000-01-01T00:00:00Z</expiration> --><adept:expiration> 2026-12-14T05:45:12+02:00 </adept:expiration></fulfillmentToken>'),
     "2026-12-14T03:45:12.000Z",
   );
+  assert.equal(
+    parseAcsmExpiration("<fulfillmentToken><expiration>2026-12-14T05:45:12+0200</expiration></fulfillmentToken>"),
+    "2026-12-14T03:45:12.000Z",
+  );
   assert.equal(parseAcsmExpiration("<fulfillmentToken><resourceItemInfo/></fulfillmentToken>"), null);
   assert.equal(parseAcsmExpiration("<fulfillmentToken><expiration>2026-12-14T03:45:12</expiration></fulfillmentToken>"), null);
   assert.equal(parseAcsmExpiration("<fulfillmentToken><expiration>not-a-date</expiration></fulfillmentToken>"), null);
