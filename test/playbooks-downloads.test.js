@@ -2,7 +2,7 @@
 // handling, and armUploadWatch against a stand-in chrome.downloads.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { classifyAcsmResponse, downloadAcsm, armUploadWatch } from "../src/modules/playbooks/downloads.js";
+import { parseAcsmExpiration, classifyAcsmResponse, downloadAcsm, armUploadWatch } from "../src/modules/playbooks/downloads.js";
 
 function fakeDownloads({ onDownload, items = {} } = {}) {
   const naming = new Set();
@@ -54,12 +54,29 @@ function fakeResponse({ status = 200, ok = status >= 200 && status < 300, conten
   };
 }
 
+test("parseAcsmExpiration extracts and normalizes <expiration> from ACSM XML", () => {
+  assert.equal(
+    parseAcsmExpiration('<?xml version="1.0"?><fulfillmentToken xmlns="http://ns.adobe.com/adept"><expiration>2026-12-14T03:45:12-00:00</expiration></fulfillmentToken>'),
+    "2026-12-14T03:45:12.000Z",
+  );
+  assert.equal(
+    parseAcsmExpiration('<fulfillmentToken><!-- <expiration>2000-01-01T00:00:00Z</expiration> --><adept:expiration> 2026-12-14T05:45:12+02:00 </adept:expiration></fulfillmentToken>'),
+    "2026-12-14T03:45:12.000Z",
+  );
+  assert.equal(parseAcsmExpiration("<fulfillmentToken><resourceItemInfo/></fulfillmentToken>"), null);
+  assert.equal(parseAcsmExpiration("<fulfillmentToken><expiration>2026-12-14T03:45:12</expiration></fulfillmentToken>"), null);
+  assert.equal(parseAcsmExpiration("<fulfillmentToken><expiration>not-a-date</expiration></fulfillmentToken>"), null);
+  assert.equal(parseAcsmExpiration(""), null);
+  assert.equal(parseAcsmExpiration(null), null);
+});
+
 test("classifyAcsmResponse separates on-host no-ACSM, off-host non-ACSM, HTTP errors and valid ACSM", () => {
   const on404 = classifyAcsmResponse({
     status: 404, ok: false, mime: "text/html; charset=utf-8", finalUrl: "https://books.google.com/books/download/x.acsm",
   });
   assert.equal(on404.ok, false);
   assert.equal(on404.noAcsm, true);
+  assert.equal(on404.noWord, undefined);
   assert.equal(on404.item.status, 404);
   assert.equal(on404.item.mime, "text/html");
 
@@ -68,6 +85,7 @@ test("classifyAcsmResponse separates on-host no-ACSM, off-host non-ACSM, HTTP er
   });
   assert.equal(off404.ok, false);
   assert.equal(off404.noAcsm, false);
+  assert.equal(off404.noWord, undefined);
   assert.equal(off404.item.status, 404);
 
   const err500 = classifyAcsmResponse({
@@ -75,6 +93,7 @@ test("classifyAcsmResponse separates on-host no-ACSM, off-host non-ACSM, HTTP er
   });
   assert.equal(err500.ok, false);
   assert.equal(err500.noAcsm, undefined);
+  assert.equal(err500.noWord, undefined);
   assert.equal(err500.item.status, 500);
 
   const onHtml = classifyAcsmResponse({
@@ -83,6 +102,7 @@ test("classifyAcsmResponse separates on-host no-ACSM, off-host non-ACSM, HTTP er
   assert.equal(onHtml.ok, false);
   assert.equal(onHtml.noAcsm, true);
   assert.equal(onHtml.notAcsm, true);
+  assert.equal(onHtml.noWord, undefined);
 
   const offHtml = classifyAcsmResponse({
     status: 200, ok: true, mime: "text/html", size: 5000, finalUrl: "https://accounts.google.com/ServiceLogin",
@@ -90,11 +110,13 @@ test("classifyAcsmResponse separates on-host no-ACSM, off-host non-ACSM, HTTP er
   assert.equal(offHtml.ok, false);
   assert.equal(offHtml.noAcsm, false);
   assert.equal(offHtml.notAcsm, true);
+  assert.equal(offHtml.noWord, undefined);
 
   const valid = classifyAcsmResponse({
     status: 200, ok: true, mime: "application/vnd.adobe.adept+xml", size: 900, finalUrl: "https://books.google.com/books/download/x.acsm",
   });
   assert.equal(valid.ok, true);
+  assert.equal(valid.noWord, undefined);
   assert.equal(valid.item.mime, "application/vnd.adobe.adept+xml");
   assert.equal(valid.item.fileSize, 900);
 });
@@ -114,7 +136,12 @@ test("downloadAcsm saves a valid ACSM with credentialed fetch and revokes its bl
       downloads: d.api,
       fetchImpl: async (url, init) => {
         fetchCalls.push({ url, credentials: init.credentials });
-        return fakeResponse({ status: 200, contentType: "application/vnd.adobe.adept+xml", url, body: "<acsm/>" });
+        return fakeResponse({
+          status: 200,
+          contentType: "application/vnd.adobe.adept+xml",
+          url,
+          body: "<fulfillmentToken><expiration>2026-12-14T04:00:00-00:00</expiration></fulfillmentToken>",
+        });
       },
       createObjectURL: () => "blob:test-acsm",
       revokeObjectURL: (u) => revoked.push(u),
@@ -122,6 +149,7 @@ test("downloadAcsm saves a valid ACSM with credentialed fetch and revokes its bl
   );
   assert.equal(r.ok, true);
   assert.equal(r.noWord, false);
+  assert.equal(r.expiresAt, "2026-12-14T04:00:00.000Z");
   assert.equal(fetchCalls[0].credentials, "include");
   assert.deepEqual(d.calls.download, [{ url: "blob:test-acsm", filename: "Play Books/A (v1).acsm", conflictAction: "overwrite" }]);
   assert.deepEqual(revoked, ["blob:test-acsm"]);
@@ -167,6 +195,7 @@ test("downloadAcsm marks a rejected downloads.download() as refused, distinct fr
   );
   assert.equal(rRefused.ok, false);
   assert.equal(rRefused.refused, true);
+  assert.equal(rRefused.item, null);
   assert.equal(rRefused.noWord, false);
 
   const interruptedD = fakeDownloads({
@@ -187,6 +216,45 @@ test("downloadAcsm marks a rejected downloads.download() as refused, distinct fr
   assert.equal(rInterrupted.ok, false);
   assert.equal(rInterrupted.refused, undefined);
   assert.equal(rInterrupted.noWord, false);
+  assert.deepEqual(rInterrupted.item, {
+    mime: "application/vnd.adobe.adept+xml",
+    fileSize: 7,
+    finalUrl: "https://books.google.com/books/download/a-epub.acsm?id=v1",
+    status: 200,
+  });
+});
+
+test("downloadAcsm returns noWord on fetch or res.blob() AbortError and cancels body on non-404 HTTP errors", async () => {
+  const d = fakeDownloads({ onDownload: () => { throw new Error("must not start download"); } });
+  const abortErr = Object.assign(new Error("aborted"), { name: "AbortError" });
+
+  const rFetchAbort = await downloadAcsm(
+    { url: "https://books.google.com/books/download/a.acsm", filename: "Play Books/A (v1).acsm" },
+    { downloads: d.api, fetchImpl: async () => { throw abortErr; } },
+  );
+  assert.deepEqual(rFetchAbort, { ok: false, item: null, noWord: true });
+
+  const rBlobAbort = await downloadAcsm(
+    { url: "https://books.google.com/books/download/a.acsm", filename: "Play Books/A (v1).acsm" },
+    {
+      downloads: d.api,
+      fetchImpl: async (url) => ({
+        ...fakeResponse({ status: 200, contentType: "application/vnd.adobe.adept+xml", url }),
+        blob: async () => { throw abortErr; },
+      }),
+    },
+  );
+  assert.deepEqual(rBlobAbort, { ok: false, item: null, noWord: true });
+
+  const res500 = fakeResponse({ status: 500, contentType: "text/plain", url: "https://books.google.com/books/download/a.acsm" });
+  const r500 = await downloadAcsm(
+    { url: "https://books.google.com/books/download/a.acsm", filename: "Play Books/A (v1).acsm" },
+    { downloads: d.api, fetchImpl: async () => res500 },
+  );
+  assert.equal(r500.ok, false);
+  assert.equal(r500.item.status, 500);
+  assert.equal(res500.wasCanceled(), true);
+  assert.equal(d.calls.download.length, 0);
 });
 
 test("downloadAcsm does not touch chrome.downloads on 404 or off-host HTML, and cancels the 404 body", async () => {

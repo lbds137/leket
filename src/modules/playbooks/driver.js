@@ -142,12 +142,12 @@ export async function exportUpload(id, opts) {
   if (!item) {
     escape();
     const lang = clean(document.documentElement && document.documentElement.lang);
-    const knownLang = /^(en|he|iw)(?:-|$)/i.test(lang);
+    const unknownLang = !!lang && !/^(en|he|iw)(?:-|$)/i.test(lang);
     return {
       ok: false,
       noExportLabel: true,
       ...(lang ? { lang } : {}),
-      ...(!knownLang ? { unknownLang: true } : {}),
+      ...(unknownLang ? { unknownLang: true } : {}),
       reason: `no menu item reads as Export in a language Leket knows (the last reads "${clean(items.length ? items[items.length - 1].textContent : "")}")`,
     };
   }

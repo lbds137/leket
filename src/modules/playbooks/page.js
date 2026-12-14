@@ -9,7 +9,7 @@
 import { match } from "../registry.js";
 import { listLibrary, exportUpload, pauseInTab } from "./driver.js";
 import { runExport, summary } from "./run.js";
-import { buildManifest, counts, KINDS } from "./manifest.js";
+import { buildManifest, counts, isExpiredAcsm, KINDS } from "./manifest.js";
 import { libraryUrl, authuserOf, FOLDER } from "./urls.js";
 import { armUploadWatch, downloadAcsm } from "./downloads.js";
 import { trackDownload } from "../../lib/download.js";
@@ -99,6 +99,7 @@ async function start() {
     return;
   }
   const authuser = authuserOf(tab.url);
+  const redownloadExpired = $("redownload-expired").checked;
 
   running = true;
   stopRequested = false;
@@ -110,6 +111,7 @@ async function start() {
     const result = await runExport({
       kinds,
       limit,
+      redownloadExpired,
       load,
       save,
       listBooks: async (kind) => {
@@ -207,5 +209,9 @@ $("forget").addEventListener("click", () => forget().catch((err) => say(`Couldn'
 if (tabId == null) say(NO_TAB, "warn");
 else load().then((s) => {
   const c = counts(s);
-  if (c.total) say(`Past runs: ${c.status.downloaded} of ${plural(c.total, "book")} saved. Start export to continue where they stopped.`);
+  if (c.total) {
+    const expired = Object.values(s).filter((e) => isExpiredAcsm(e, Date.now())).length;
+    const expNote = expired ? ` (${plural(expired, "expired ACSM")})` : "";
+    say(`Past runs: ${c.status.downloaded} of ${plural(c.total, "book")} saved${expNote}. Start export to continue where they stopped.`);
+  }
 }, () => {});

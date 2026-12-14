@@ -25,12 +25,14 @@ input[type=number]{width:6em}
 <section id="playbooks">
 <h2>Export the library</h2>
 <p class="advice">Goes through your library in the Play Books tab this page was opened from and presses each book's own Export, one book at a time: a purchase saves as an .acsm file (for EPUB when the book offers it, otherwise for PDF), an upload as its PDF or EPUB. The files land in Chrome's download folder. Keep both tabs open and the Play Books tab in front while it runs. Chrome may ask once whether this site may download several files: allow it.</p>
-<p class="advice">A run picks up where the last one stopped: books already saved are skipped. Leket does nothing to the files themselves.</p>
+<p class="advice">A run picks up where the last one stopped: books already saved are skipped. Tick “Re-download expired ACSMs” if saved .acsm tokens expired before you fulfilled them (leave it off once they're fulfilled). Leket does nothing to the files themselves.</p>
 <fieldset>
 <legend>Which books</legend>
 <label><input type="checkbox" id="kind-purchase" checked> Purchases</label>
 <label><input type="checkbox" id="kind-upload" checked> Uploads</label>
 <label><input type="checkbox" id="kind-family" checked> Shared with you by family</label>
+<br>
+<label><input type="checkbox" id="redownload-expired"> Re-download expired ACSMs</label>
 <br>
 <label>Stop after <input type="number" id="limit" min="1" step="1" placeholder="all"> books (leave empty for all; try 3 first)</label>
 </fieldset>
