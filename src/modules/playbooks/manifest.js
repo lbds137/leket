@@ -3,7 +3,11 @@
 // skips what is done), and the manifest JSON the page saves. Leket never touches the
 // files' DRM: a purchase's export is the .acsm that Play Books itself hands out.
 
+// The library filters the run visits (and the checkboxes in page.html).
 export const KINDS = ["purchase", "upload", "family"];
+// The kinds a manifest entry can carry: "plain" is a DRM-free purchase (or family book)
+// whose ACSM URL 404ed and was saved as a plain EPUB/PDF through its Export dialog.
+export const ENTRY_KINDS = ["purchase", "plain", "upload", "family"];
 
 // The formats a saved book can have: a purchase's ACSM for EPUB or for PDF, an
 // upload's EPUB or PDF.
@@ -25,7 +29,7 @@ const text = (s) => (s == null ? "" : String(s)).replace(/\s+/g, " ").trim();
 // bad record is a red test, not a silent row
 export function makeEntry({ id, title, author, kind, format = null, status, error = "", at }) {
   if (!id || typeof id !== "string") throw new Error("a book entry needs its volume id");
-  if (!KINDS.includes(kind)) throw new Error(`unknown kind: ${kind}`);
+  if (!ENTRY_KINDS.includes(kind)) throw new Error(`unknown kind: ${kind}`);
   if (!STATUSES.includes(status)) throw new Error(`unknown status: ${status}`);
   if (format != null && !FORMATS.includes(format)) throw new Error(`unknown format: ${format}`);
   const entry = { id, title: text(title), author: text(author), kind, format, status };
@@ -44,7 +48,7 @@ export function record(state, entry) {
 export function counts(state) {
   const out = { total: 0, status: {}, kind: {} };
   for (const s of STATUSES) out.status[s] = 0;
-  for (const k of KINDS) out.kind[k] = 0;
+  for (const k of ENTRY_KINDS) out.kind[k] = 0;
   for (const e of Object.values(state || {})) {
     out.total += 1;
     out.status[e.status] = (out.status[e.status] || 0) + 1;
@@ -57,7 +61,7 @@ export function counts(state) {
 // id), so two saves of the same state are byte-identical
 export function buildManifest(state, { exportedAt } = {}) {
   const books = Object.values(state || {}).slice().sort((a, b) =>
-    KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind)
+    ENTRY_KINDS.indexOf(a.kind) - ENTRY_KINDS.indexOf(b.kind)
     || a.title.localeCompare(b.title, "en")
     || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return {

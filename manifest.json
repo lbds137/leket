@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Leket",
-  "version": "0.21.1",
+  "version": "0.21.2",
   "minimum_chrome_version": "109",
   "description": "Save Discord and Messenger conversations with their attachments, Etsy conversations, Reddit posts, claude.ai sessions, Replika chats, YouTube transcripts and comments, and your Google Play Books library (through its own Export) as files you keep.",
   "action": {
@@ -28,6 +28,7 @@
     "https://etsy.com/*",
     "https://www.youtube.com/*",
     "https://play.google.com/*",
+    "https://books.google.com/*",
     "https://my.replika.com/*",
     "https://my.replika.ai/*",
     "wss://ws.replika.com/*",

@@ -59,16 +59,70 @@ test("an EPUB that comes back as a page is discarded and the PDF is taken instea
   assert.equal(r.state.p1.format, "acsm-pdf");
 });
 
-test("a book with neither ACSM fails with both answers described, and the run goes on", async () => {
+test("a book with neither ACSM and no Export option fails with both answers described, and the run goes on", async () => {
   const h = harness({
     library: { purchase: [book("p1"), book("p2")] },
     acsm: (id) => (id === "p1" ? { ok: true, item: { ...HTML, finalUrl: "https://books.google.com/x?token=secret" } } : { ok: true, item: ACSM }),
+    upload: () => ({ press: { ok: false, reason: "no Export in the menu" }, item: null }),
   });
   const r = await runExport(h.deps);
   assert.equal(r.state.p1.status, "failed");
-  assert.equal(r.state.p1.error, "epub: Play Books answered with no ACSM (text/html, 4000 bytes, from books.google.com); pdf: Play Books answered with no ACSM (text/html, 4000 bytes, from books.google.com)");
+  assert.equal(r.state.p1.error, "epub: Play Books answered with no ACSM (text/html, 4000 bytes, from books.google.com); pdf: Play Books answered with no ACSM (text/html, 4000 bytes, from books.google.com); Export fallback: no Export in the menu");
   assert.equal(h.log.discarded.length, 2);
   assert.equal(r.state.p2.status, "downloaded");
+});
+
+test("a DRM-free purchase (404/HTML ACSM for epub and pdf) falls back to Export UI and records kind plain", async () => {
+  const NOT_FOUND = { ok: false, noAcsm: true, item: { mime: "text/html", fileSize: -1, finalUrl: "https://books.google.com/books/download/p1-epub.acsm", status: 404 } };
+  const h = harness({
+    library: { purchase: [book("p1"), book("p2")] },
+    acsm: (id, format) => (id === "p1" ? NOT_FOUND : format === "epub" ? NOT_FOUND : { ok: true, item: ACSM }),
+    upload: () => ({ press: { ok: true }, item: { state: "complete", filename: "/d/Play Books/p1 (p1).epub", mime: "application/epub+zip", fileSize: 50000 } }),
+  });
+  const r = await runExport(h.deps);
+  assert.equal(r.ended, "done");
+  assert.deepEqual(h.log.pressed, ["p1"], "only the book with 404 on both formats uses Export UI");
+  assert.deepEqual([r.state.p1.status, r.state.p1.kind, r.state.p1.format], ["downloaded", "plain", "epub"]);
+  assert.deepEqual([r.state.p2.status, r.state.p2.kind, r.state.p2.format], ["downloaded", "purchase", "acsm-pdf"]);
+  assert.equal(h.log.discarded.length, 0, "404 pre-check saves nothing to discard");
+});
+
+test("404/HTML responses never trigger the five-failure sign-in stop, while HTTP 500/401 still do", async () => {
+  const NOT_FOUND = { ok: false, noAcsm: true, item: { mime: "text/html", fileSize: -1, finalUrl: "https://books.google.com/books/download/x", status: 404 } };
+  const ids = Array.from({ length: 8 }, (_, i) => book(`p${i}`));
+  const h404 = harness({
+    library: { purchase: ids, family: [book("f1")] },
+    acsm: (id) => (id === "f1" ? { ok: true, item: ACSM } : NOT_FOUND),
+    upload: () => ({ press: { ok: false, reason: "no Export" }, item: null }),
+  });
+  const r404 = await runExport(h404.deps);
+  assert.equal(r404.ended, "done", "eight 404/HTML answers must not trip the signed-out safety stop");
+  assert.equal(r404.state.f1.status, "downloaded", "later kinds still run");
+
+  const h500 = harness({
+    library: { purchase: ids, family: [book("f1")] },
+    acsm: () => ({ ok: false, item: { mime: "text/html", fileSize: -1, finalUrl: "https://books.google.com/books/download/x", status: 500 } }),
+  });
+  const r500 = await runExport(h500.deps);
+  assert.equal(r500.ended, "fails", "real HTTP 500 errors still trigger the safety stop");
+  assert.equal(Object.keys(r500.state).length, MAX_FAILS_IN_A_ROW);
+  assert.deepEqual(h500.log.pressed, [], "HTTP 500 does not fall back to Export UI");
+});
+
+test("an unsure Export fallback on a DRM-free purchase cuts further Export presses while ACSM purchases still run", async () => {
+  const NOT_FOUND = { ok: false, noAcsm: true, item: { mime: "text/html", fileSize: -1, finalUrl: "https://books.google.com/books/download/x", status: 404 } };
+  const h = harness({
+    library: { purchase: [book("p1"), book("p2"), book("p3")], upload: [book("u1")], family: [book("f1")] },
+    acsm: (id) => (id === "p1" || id === "p2" ? NOT_FOUND : { ok: true, item: ACSM }),
+    upload: () => ({ press: { ok: true }, item: null }),
+  });
+  const r = await runExport(h.deps);
+  assert.equal(r.ended, "upload-unsure");
+  assert.deepEqual(h.log.pressed, ["p1"], "neither p2 nor u1 is pressed after p1 went unsure");
+  assert.equal(r.state.p1.status, "failed");
+  assert.match(r.state.p2.error, /skipped after an earlier unsure download/);
+  assert.equal(r.state.p3.status, "downloaded", "normal ACSM purchase still runs");
+  assert.equal(r.state.f1.status, "downloaded", "family ACSM still runs");
 });
 
 test("an EPUB download that never finishes or is interrupted fails the book without falling back to the PDF", async () => {

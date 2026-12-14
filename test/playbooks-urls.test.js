@@ -1,7 +1,7 @@
 // src/modules/playbooks/urls.js: the library filters, the ACSM download URL, file names.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { libraryUrl, authuserOf, acsmUrl, saveName, isAcsm, formatOfFile, describeDownload, bookFormatOf } from "../src/modules/playbooks/urls.js";
+import { libraryUrl, authuserOf, acsmUrl, saveName, isAcsm, formatOfFile, describeDownload, bookFormatOf, fromBookHost } from "../src/modules/playbooks/urls.js";
 
 test("libraryUrl names each kind's filter and carries the account index", () => {
   assert.equal(libraryUrl("purchase"), "https://play.google.com/books?source=purchases");
@@ -125,4 +125,28 @@ test("formatOfFile reads epub or pdf from a file name", () => {
   assert.equal(formatOfFile("t.epub"), "epub");
   assert.equal(formatOfFile("t.acsm"), null);
   assert.equal(formatOfFile(""), null);
+});
+
+test("fromBookHost matches Play Books download hosts (including redirects) and refuses others", () => {
+  for (const item of [
+    { finalUrl: "https://books.googleusercontent.com/books/content?req=1" },
+    { finalUrl: "https://books.google.com/books/download/book.epub?id=abc" },
+    { finalUrl: "https://play.google.com/books/download?id=abc" },
+    { finalUrl: "https://s1.books.googleusercontent.com/books/content?req=1" },
+    { finalUrl: "https://doc-0k-4c-books.googleusercontent.com/books/content?req=1" },
+    { url: "https://books.google.com/books/download/x", finalUrl: "https://cdn.googleusercontent.com/blob" },
+  ]) {
+    assert.equal(fromBookHost(item), true, `expected true for ${JSON.stringify(item)}`);
+  }
+  for (const item of [
+    null,
+    {},
+    { finalUrl: "http://books.google.com/books/download/x" },
+    { finalUrl: "https://accounts.google.com/ServiceLogin" },
+    { finalUrl: "https://evil-books.google.com/x" },
+    { finalUrl: "https://books.google.com.evil.example/x" },
+    { finalUrl: "blob:chrome-extension://abc/123" },
+  ]) {
+    assert.equal(fromBookHost(item), false, `expected false for ${JSON.stringify(item)}`);
+  }
 });

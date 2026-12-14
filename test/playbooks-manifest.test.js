@@ -24,10 +24,11 @@ test("a later record for the same id replaces the earlier one, and counts follow
   s = record(s, makeEntry({ id: "v1", title: "T", author: "", kind: "purchase", status: "failed", error: "timeout" }));
   s = record(s, makeEntry({ id: "v2", title: "U", author: "", kind: "family", status: "downloaded", format: "acsm-pdf" }));
   s = record(s, makeEntry({ id: "v1", title: "T", author: "", kind: "purchase", status: "downloaded", format: "acsm-epub" }));
+  s = record(s, makeEntry({ id: "v3", title: "P", author: "", kind: "plain", status: "downloaded", format: "epub" }));
   const c = counts(s);
-  assert.equal(c.total, 2);
-  assert.deepEqual(c.status, { downloaded: 2, failed: 0 });
-  assert.deepEqual(c.kind, { purchase: 1, upload: 0, family: 1 });
+  assert.equal(c.total, 3);
+  assert.deepEqual(c.status, { downloaded: 3, failed: 0 });
+  assert.deepEqual(c.kind, { purchase: 1, plain: 1, upload: 0, family: 1 });
   assert.equal(s.v1.error, undefined);
 });
 
@@ -36,12 +37,13 @@ test("buildManifest orders books by kind, title, id and is stable across saves",
   for (const e of [
     { id: "b", title: "Zed", kind: "upload", status: "downloaded", format: "pdf" },
     { id: "a", title: "Alpha", kind: "family", status: "failed", error: "y" },
+    { id: "p", title: "Plain", kind: "plain", status: "downloaded", format: "epub" },
     { id: "d", title: "Mid", kind: "purchase", status: "downloaded", format: "acsm-pdf" },
     { id: "c", title: "Mid", kind: "purchase", status: "failed", error: "x" },
   ]) s = record(s, makeEntry({ author: "", ...e }));
   const m = buildManifest(s, { exportedAt: "2026-01-01T00:00:00Z" });
   assert.equal(m.source, "leket-extension");
   assert.equal(m.exported_at, "2026-01-01T00:00:00Z");
-  assert.deepEqual(m.books.map((b) => b.id), ["c", "d", "b", "a"]);
+  assert.deepEqual(m.books.map((b) => b.id), ["c", "d", "p", "b", "a"]);
   assert.equal(JSON.stringify(buildManifest(s, { exportedAt: "x" })), JSON.stringify(buildManifest({ ...s }, { exportedAt: "x" })));
 });
