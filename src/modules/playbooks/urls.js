@@ -104,14 +104,30 @@ const sizeOf = (item) => {
 // size whose type is XML, generic or unnamed. Anything else is refused and retried.
 export const ACSM_MIME = "application/vnd.adobe.adept+xml";
 const ACSM_MAX_BYTES = 64 * 1024;
+const GENERIC_ACSM_MIMES = new Set(["", "application/octet-stream", "application/xml", "text/xml"]);
 export function isAcsm(item) {
   if (!item) return false;
   const mime = mimeOf(item);
   const size = sizeOf(item);
   if (size === 0) return false;
   if (mime === ACSM_MIME) return true;
-  const generic = mime === "" || mime === "application/octet-stream" || mime === "application/xml" || mime === "text/xml";
-  return generic && size > 0 && size <= ACSM_MAX_BYTES;
+  return GENERIC_ACSM_MIMES.has(mime) && size > 0 && size <= ACSM_MAX_BYTES;
+}
+
+// Explicit ACSM check shared by armUploadWatch and saveViaExport: passes on the ADEPT MIME
+// type, or an .acsm filename with an XML/generic MIME (never HTML/JSON/etc.). During
+// onDeterminingFilename (`requireSize: false`) totalBytes may still be -1, while a known
+// size of 0 or > 64 KB is still refused; after completion (`requireSize: true`, default)
+// full isAcsm(item) applies.
+export function isExplicitAcsm(item, { requireSize = true } = {}) {
+  if (!item) return false;
+  const mime = mimeOf(item);
+  const size = sizeOf(item);
+  if (size === 0) return false;
+  if (mime === ACSM_MIME) return true;
+  if (!/\.acsm$/i.test(String(item.filename || ""))) return false;
+  if (!GENERIC_ACSM_MIMES.has(mime)) return false;
+  return requireSize ? (size > 0 && size <= ACSM_MAX_BYTES) : (size < 0 || size <= ACSM_MAX_BYTES);
 }
 
 // what a download that turned out to be no book looked like, for the failure record:

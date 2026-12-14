@@ -1,7 +1,7 @@
 // src/modules/playbooks/urls.js: the library filters, the ACSM download URL, file names.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { libraryUrl, authuserOf, acsmUrl, saveName, isAcsm, formatOfFile, describeDownload, bookFormatOf, fromBookHost } from "../src/modules/playbooks/urls.js";
+import { libraryUrl, authuserOf, acsmUrl, saveName, isAcsm, isExplicitAcsm, formatOfFile, describeDownload, bookFormatOf, fromBookHost } from "../src/modules/playbooks/urls.js";
 
 test("libraryUrl names each kind's filter and carries the account index", () => {
   assert.equal(libraryUrl("purchase"), "https://play.google.com/books?source=purchases");
@@ -117,6 +117,21 @@ test("isAcsm passes the ACSM type, or a small XML or untyped file, and nothing e
   assert.equal(isAcsm({ mime: "application/octet-stream" }), false);
   assert.equal(isAcsm({ mime: "application/octet-stream", fileSize: 2 * 1024 * 1024 }), false);
   assert.equal(isAcsm(undefined), false);
+});
+
+test("isExplicitAcsm requires ADEPT MIME or .acsm filename with XML/generic MIME", () => {
+  assert.equal(isExplicitAcsm({ mime: "application/vnd.adobe.adept+xml", filename: "raw.bin", fileSize: 953 }), true);
+  assert.equal(isExplicitAcsm({ mime: "application/vnd.adobe.adept+xml", filename: "raw.bin", fileSize: -1 }), true);
+  assert.equal(isExplicitAcsm({ mime: "application/octet-stream", filename: "book-epub.acsm", fileSize: 953 }), true);
+  assert.equal(isExplicitAcsm({ mime: "", filename: "book.ACSM", fileSize: 953 }), true);
+  assert.equal(isExplicitAcsm({ mime: "application/octet-stream", filename: "book.acsm", fileSize: -1 }), false);
+  assert.equal(isExplicitAcsm({ mime: "application/octet-stream", filename: "book.acsm", fileSize: -1 }, { requireSize: false }), true);
+  // refused: HTML under .acsm, non-.acsm generic, empty, or oversized
+  assert.equal(isExplicitAcsm({ mime: "text/html", filename: "book-epub.acsm", fileSize: 953 }), false);
+  assert.equal(isExplicitAcsm({ mime: "text/html", filename: "book-epub.acsm", fileSize: -1 }, { requireSize: false }), false);
+  assert.equal(isExplicitAcsm({ mime: "application/octet-stream", filename: "book.download", fileSize: 953 }), false);
+  assert.equal(isExplicitAcsm({ mime: "application/octet-stream", filename: "book.acsm", fileSize: 0 }, { requireSize: false }), false);
+  assert.equal(isExplicitAcsm({ mime: "application/octet-stream", filename: "book.acsm", fileSize: 200_000 }, { requireSize: false }), false);
 });
 
 test("describeDownload names the type, size and host, never the query", () => {

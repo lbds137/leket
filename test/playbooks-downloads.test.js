@@ -350,9 +350,10 @@ test("armUploadWatch keeps a download that completed just as finishMs fired", as
   assert.equal(d.calls.erase.length, 0);
 });
 
-test("armUploadWatch gives .acsm extension when Export fallback serves an ACSM file", async () => {
+test("armUploadWatch gives .acsm extension only when acceptAcsm is set and item is an explicit ACSM", async () => {
+  // ADEPT MIME on Export fallback -> .acsm
   const d = fakeDownloads();
-  const watch = armUploadWatch({ id: "p9", title: "DRM via Export" }, { downloads: d.api, finishMs: 500 });
+  const watch = armUploadWatch({ id: "p9", title: "DRM via Export" }, { downloads: d.api, finishMs: 500, acceptAcsm: true });
   const waiting = watch.wait(500);
 
   d.store[21] = {
@@ -371,12 +372,62 @@ test("armUploadWatch gives .acsm extension when Export fallback serves an ACSM f
   const item = await waiting;
   assert.equal(item.state, "complete");
   assert.equal(item.mime, "application/vnd.adobe.adept+xml");
+
+  // Filename-only .acsm with generic MIME on Export fallback -> .acsm (even with unknown size at naming time)
+  const dName = fakeDownloads();
+  const wName = armUploadWatch({ id: "p10", title: "Generic ACSM" }, { downloads: dName.api, finishMs: 500, acceptAcsm: true });
+  const waitName = wName.wait(500);
+  dName.store[22] = {
+    id: 22,
+    state: "in_progress",
+    finalUrl: "https://books.google.com/books/download/book-pdf.acsm?id=p10",
+    mime: "application/octet-stream",
+    filename: "book-pdf.acsm",
+    fileSize: -1,
+  };
+  assert.deepEqual(dName.emitNaming(dName.store[22]), { filename: "Play Books/Generic ACSM (p10).acsm", conflictAction: "overwrite" });
+  dName.store[22] = { ...dName.store[22], state: "complete", fileSize: 953 };
+  dName.emitChanged({ id: 22, state: { current: "complete" } });
+  await waitName;
+
+  // HTML error page served under a .acsm name -> .download (never .acsm)
+  const dHtml = fakeDownloads();
+  const wHtml = armUploadWatch({ id: "p11", title: "HTML Error" }, { downloads: dHtml.api, finishMs: 500, acceptAcsm: true });
+  const waitHtml = wHtml.wait(500);
+  dHtml.store[23] = {
+    id: 23,
+    state: "in_progress",
+    finalUrl: "https://books.google.com/books/download/book-epub.acsm?id=p11",
+    mime: "text/html",
+    filename: "book-epub.acsm",
+  };
+  assert.deepEqual(dHtml.emitNaming(dHtml.store[23]), { filename: "Play Books/HTML Error (p11).download", conflictAction: "overwrite" });
+  dHtml.store[23] = { ...dHtml.store[23], state: "complete", fileSize: 953 };
+  dHtml.emitChanged({ id: 23, state: { current: "complete" } });
+  await waitHtml;
+
+  // Upload (acceptAcsm: false) with a .acsm name and generic MIME -> .download (never .acsm)
+  const dUp = fakeDownloads();
+  const wUp = armUploadWatch({ id: "u7", title: "Upload Not ACSM" }, { downloads: dUp.api, finishMs: 500, acceptAcsm: false });
+  const waitUp = wUp.wait(500);
+  dUp.store[24] = {
+    id: 24,
+    state: "in_progress",
+    finalUrl: "https://books.googleusercontent.com/books/content?req=7",
+    mime: "application/octet-stream",
+    filename: "weird.acsm",
+    fileSize: 953,
+  };
+  assert.deepEqual(dUp.emitNaming(dUp.store[24]), { filename: "Play Books/Upload Not ACSM (u7).download", conflictAction: "overwrite" });
+  dUp.store[24] = { ...dUp.store[24], state: "complete" };
+  dUp.emitChanged({ id: 24, state: { current: "complete" } });
+  await waitUp;
 });
 
 test("armUploadWatch keeps .pdf/.download for small octet-stream files instead of mistaking them for .acsm", async () => {
   // Small application/octet-stream PDF must stay .pdf (not .acsm)
   const dPdf = fakeDownloads();
-  const wPdf = armUploadWatch({ id: "u5", title: "Tiny PDF" }, { downloads: dPdf.api, finishMs: 500 });
+  const wPdf = armUploadWatch({ id: "u5", title: "Tiny PDF" }, { downloads: dPdf.api, finishMs: 500, acceptAcsm: true });
   const waitPdf = wPdf.wait(500);
   dPdf.store[31] = {
     id: 31,
@@ -393,7 +444,7 @@ test("armUploadWatch keeps .pdf/.download for small octet-stream files instead o
 
   // Small application/octet-stream with unknown extension gets .download (not .acsm)
   const dBin = fakeDownloads();
-  const wBin = armUploadWatch({ id: "u6", title: "Unknown Bin" }, { downloads: dBin.api, finishMs: 500 });
+  const wBin = armUploadWatch({ id: "u6", title: "Unknown Bin" }, { downloads: dBin.api, finishMs: 500, acceptAcsm: true });
   const waitBin = wBin.wait(500);
   dBin.store[32] = {
     id: 32,

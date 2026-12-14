@@ -30,7 +30,7 @@
 //   now()            an ISO time for the record
 //   say(text, cls)   the status line
 import { makeEntry, record, isDone, counts } from "./manifest.js";
-import { acsmUrl, saveName, isAcsm, ACSM_MIME, describeDownload, bookFormatOf } from "./urls.js";
+import { acsmUrl, saveName, isAcsm, isExplicitAcsm, describeDownload, bookFormatOf } from "./urls.js";
 import { plural } from "../../lib/plural.js";
 
 // this many failures in a row, among books no earlier run failed, means something is
@@ -133,7 +133,7 @@ async function saveAcsm(deps, book, authuser, { kind = "purchase", uiCut = "" } 
 async function saveViaExport(deps, book, { acceptAcsm = false } = {}) {
   let pressed;
   try {
-    pressed = await deps.exportUpload(book);
+    pressed = await deps.exportUpload(book, { acceptAcsm });
   } catch (err) {
     return { status: "failed", unsure: true, error: `the Play Books tab stopped answering while Export was being pressed (${(err && err.message) || err})` };
   }
@@ -156,9 +156,7 @@ async function saveViaExport(deps, book, { acceptAcsm = false } = {}) {
   // .acsm name that passes isAcsm) so small untyped error bodies still fall through to
   // sizeKnownBook. Browser-initiated downloads don't expose file bytes here, so expiresAt
   // is omitted and isExpiredAcsm falls back to at + ACSM_FALLBACK_TTL_MS (15 min).
-  const itemMime = String(item.mime || "").split(";")[0].trim().toLowerCase();
-  const explicitExportAcsm = isAcsm(item) && (itemMime === ACSM_MIME || /\.acsm$/i.test(String(item.filename || "")));
-  if (acceptAcsm && explicitExportAcsm) {
+  if (acceptAcsm && isExplicitAcsm(item)) {
     const acsmFmt = pressed.format === "pdf" || /-pdf\.acsm(?:[?#]|$)/i.test(String(item.finalUrl || item.url || ""))
       ? "acsm-pdf" : "acsm-epub";
     return { status: "downloaded", format: acsmFmt };

@@ -403,19 +403,25 @@ test("ACSM downloads use acsmPauseMs (default 12s); plain exports, uploads, fail
 
 test("a purchase whose direct ACSM URLs 404 but Export button returns an ACSM saves as acsm-* and gets ACSM pacing", async () => {
   const NOT_FOUND = { ok: false, noAcsm: true, item: { mime: "text/html", fileSize: -1, finalUrl: "https://books.google.com/books/download/x", status: 404 } };
+  const acceptFlags = [];
   const h = harness({
-    library: { purchase: [book("p1"), book("p2"), book("p3")] },
-    kinds: ["purchase"],
+    library: { purchase: [book("p1"), book("p2"), book("p3")], upload: [book("u1")] },
+    kinds: ["purchase", "upload"],
     acsm: (id) => (id === "p3" ? { ok: true, item: ACSM } : NOT_FOUND),
-    upload: (id) => (id === "p1"
-      ? { press: { ok: true, format: "epub" }, item: { state: "complete", filename: "/d/Play Books/p1 (p1).acsm", mime: "application/vnd.adobe.adept+xml", fileSize: 953 } }
-      : { press: { ok: true }, item: { state: "complete", filename: "/d/Play Books/p2 (p2).acsm", finalUrl: "https://books.google.com/books/download/book-pdf.acsm?id=p2", mime: "application/vnd.adobe.adept+xml", fileSize: 953 } }),
+    upload: (id) => ({
+      p1: { press: { ok: true, format: "epub" }, item: { state: "complete", filename: "/d/Play Books/p1 (p1).acsm", mime: "application/vnd.adobe.adept+xml", fileSize: 953 } },
+      p2: { press: { ok: true }, item: { state: "complete", filename: "/d/Play Books/p2 (p2).acsm", finalUrl: "https://books.google.com/books/download/book-pdf.acsm?id=p2", mime: "application/octet-stream", fileSize: 953 } },
+      u1: { press: { ok: true }, item: { state: "complete", filename: "/d/Play Books/u1 (u1).pdf", mime: "application/pdf", fileSize: 5000 } },
+    })[id],
   });
+  const origExport = h.deps.exportUpload;
+  h.deps.exportUpload = (b, opts) => { acceptFlags.push([b.id, opts && opts.acceptAcsm]); return origExport(b, opts); };
   const r = await runExport(h.deps);
   assert.equal(r.ended, "done");
   assert.equal(h.log.discarded.length, 0, "Export-button ACSM is kept, not discarded");
   assert.deepEqual([r.state.p1.status, r.state.p1.kind, r.state.p1.format], ["downloaded", "purchase", "acsm-epub"]);
   assert.deepEqual([r.state.p2.status, r.state.p2.kind, r.state.p2.format], ["downloaded", "purchase", "acsm-pdf"]);
+  assert.deepEqual(acceptFlags, [["p1", true], ["p2", true], ["u1", false]]);
   assert.deepEqual(h.log.pauses, [DEFAULT_ACSM_PAUSE_MS, DEFAULT_ACSM_PAUSE_MS], "Export-button ACSMs get ACSM pacing");
 });
 
