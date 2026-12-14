@@ -17,8 +17,9 @@ export const FORMATS = ["acsm-epub", "acsm-pdf", "epub", "pdf"];
 // retried on the next run (after the books no run has tried yet).
 export const STATUSES = ["downloaded", "failed"];
 const FINAL = new Set(["downloaded"]);
-// Fallback lifetime for older acsm-* entries saved before expiresAt was parsed from XML.
-export const ACSM_FALLBACK_TTL_MS = 60 * 60 * 1000;
+// Fallback lifetime for older acsm-* entries saved before expiresAt was parsed from XML
+// (Play Books ACSM fulfillment tokens expire 15 minutes after issue).
+export const ACSM_FALLBACK_TTL_MS = 15 * 60 * 1000;
 
 // true when a downloaded acsm-* entry's fulfillment token is expired at nowMs
 export function isExpiredAcsm(entry, nowMs) {

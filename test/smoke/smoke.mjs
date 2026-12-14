@@ -2371,7 +2371,33 @@ async function scenarios(cdp, downloads) {
     check(pageActive === "false", `playbooks: the page opens in the background, leaving the Books tab in front (active: ${pageActive})`);
     const initial = await waitFor(() => evalIn(pp, `(() => { const p = document.getElementById("status"); return !p.hidden && p.textContent; })()`), "playbooks initial status", 5000).catch(() => "");
     check(/100 expired ACSMs/.test(initial || ""), `playbooks: startup status counts expired ACSMs (${initial})`);
-    await evalIn(pp, `document.getElementById("run").click(), true`);
+    const preRunUi = await evalIn(pp, `(() => {
+      const c = document.getElementById("multi-download-callout");
+      const pace = document.getElementById("acsm-pace");
+      return {
+        callout: c && c.getClientRects().length > 0 ? c.textContent : "",
+        paceDefault: pace ? pace.value : null,
+      };
+    })()`);
+    check(/Automatic downloads/.test(preRunUi.callout) && /multiple downloads/i.test(preRunUi.callout),
+      `playbooks: upfront multi-download callout is visible (${preRunUi.callout.slice(0, 80)})`);
+    check(preRunUi.paceDefault === "12", `playbooks: ACSM pace defaults to 12s (${preRunUi.paceDefault})`);
+    await evalIn(pp, `(() => {
+      document.getElementById("acsm-pace").value = "-1";
+      document.getElementById("run").click();
+      return true;
+    })()`);
+    const badPaceStatus = await waitFor(() => evalIn(pp, `(() => { const p = document.getElementById("status");
+      return !p.hidden && p.className === "warn" && /Pause after each \.acsm download/.test(p.textContent) && [p.className, p.textContent].join(" | "); })()`),
+    "playbooks invalid pace warning", 5000).catch(soft((e) => e.message));
+    check(/^warn \| .*Pause after each \.acsm download/.test(badPaceStatus || ""),
+      `playbooks: invalid ACSM pace warns instead of starting (${badPaceStatus})`);
+    await evalIn(pp, `(() => {
+      document.getElementById("acsm-pace").value = "12";
+      document.getElementById("status").textContent = "";
+      document.getElementById("run").click();
+      return true;
+    })()`);
     const end = await waitFor(() => evalIn(pp, `(() => { const p = document.getElementById("status");
       return !p.hidden && /^(Finished|Stopped)/.test(p.textContent) && [p.className, p.textContent].join(" | "); })()`),
     "the playbooks page's end line", 90000).catch(soft((e) => e.message));

@@ -8,6 +8,8 @@
 //   kinds              the kinds to export, in order (subset of KINDS)
 //   limit              stop after this many books saved or failed this run (null: all)
 //   redownloadExpired  when true, re-download acsm-* books whose token has expired
+//   acsmPauseMs        pause after each downloaded .acsm token (default DEFAULT_ACSM_PAUSE_MS;
+//                      plain EPUB/PDF exports, uploads, and failures always use PAUSE_MS)
 //   load() / save(s)   the stored state (an object keyed by volume id)
 //   listBooks(kind)    → { books: [{ id, title, author }], note? } from that kind's filter page
 //   exportUpload(b)    → { ok: true } once the upload's own Export action was pressed, or
@@ -37,6 +39,8 @@ import { plural } from "../../lib/plural.js";
 export const MAX_FAILS_IN_A_ROW = 5;
 export const MAX_NO_EXPORT_IN_A_ROW = 5;
 export const PAUSE_MS = 1500;
+export const DEFAULT_ACSM_PAUSE_MS = 12 * 1000;
+export const MAX_ACSM_PAUSE_SEC = 300;
 export const UPLOAD_START_MS = 30 * 1000;
 
 const KIND_WORD = { purchase: "purchases", upload: "uploads", family: "family-shared books" };
@@ -97,7 +101,7 @@ async function saveAcsm(deps, book, authuser, { kind = "purchase", uiCut = "" } 
     }
     const plain = await saveViaExport(deps, book);
     if (plain.status === "downloaded") {
-      return { status: "downloaded", kind: "plain", source: kind, format: plain.format };
+      return { status: "downloaded", kind: "plain", source: kind, format: plain.format, triedExport: true };
     }
     // Only exempt per-book missing-Export and ui-cutting states from the streak; real
     // Export-fallback errors (interrupted downloads, broken dialogs, HTML error pages)
@@ -105,6 +109,7 @@ async function saveAcsm(deps, book, authuser, { kind = "purchase", uiCut = "" } 
     const exempt = !!(plain.noExportLabel || plain.unknownLang || plain.unsure);
     return {
       status: "failed",
+      triedExport: true,
       ...(plain.unsure ? { unsure: true } : {}),
       ...(plain.noExportLabel ? { noExportLabel: true } : {}),
       ...(plain.unknownLang ? { unknownLang: true, ...(plain.lang ? { lang: plain.lang } : {}) } : {}),
@@ -172,6 +177,9 @@ export async function runExport(deps, { authuser = "0" } = {}) {
   let uiCut = "";
   let plainNoExportNoted = false;
   const redownloadExpired = Boolean(deps.redownloadExpired);
+  const acsmPauseMs = Number.isFinite(deps.acsmPauseMs) && deps.acsmPauseMs >= 0
+    ? deps.acsmPauseMs
+    : DEFAULT_ACSM_PAUSE_MS;
 
   outer:
   for (const kind of deps.kinds) {
@@ -219,8 +227,12 @@ export async function runExport(deps, { authuser = "0" } = {}) {
       } catch (err) {
         out = { status: "failed", error: (err && err.message) || String(err) };
       }
-      const { unsure, unknownLang, lang, noExportLabel, noCount, skippedUi, ...result } = out;
+      const { unsure, unknownLang, lang, noExportLabel, noCount, skippedUi, triedExport, ...result } = out;
       if (skippedUi) plainCut = true;
+      // A failed opted-in expired-ACSM re-download intentionally replaces the prior
+      // downloaded record with status "failed" so the error lands in the manifest and
+      // the next run retries it even without the checkbox; unreached expired books keep
+      // their prior record.
       state = record(state, makeEntry({ ...book, kind, ...result, at: deps.now() }));
       await deps.save(state);
       handled += 1;
@@ -254,10 +266,10 @@ export async function runExport(deps, { authuser = "0" } = {}) {
           }
           if (!plainNoExportNoted) {
             plainNoExportNoted = true;
-            notes.push(`${MAX_NO_EXPORT_IN_A_ROW} books in a row had no Export menu item — if Play Books is in another language or renamed Export, switch Play Books to English or Hebrew and start again`);
+            notes.push(`${MAX_NO_EXPORT_IN_A_ROW} Export-button books in a row had no Export menu item — if Play Books is in another language or renamed Export, switch Play Books to English or Hebrew and start again`);
           }
         }
-      } else if (kind === "upload" || result.kind === "plain") {
+      } else if (kind === "upload" || triedExport) {
         noExportInARow = 0;
       }
       // a book an earlier run failed failing again, a 404/HTML non-ACSM answer, a missing
@@ -266,7 +278,15 @@ export async function runExport(deps, { authuser = "0" } = {}) {
       if (result.status === "downloaded") failsInARow = 0;
       else if (!isRetry && !noCount && !unknownLang && !noExportLabel) failsInARow += 1;
       if (failsInARow >= MAX_FAILS_IN_A_ROW) { ended = "fails"; break outer; }
-      if (i < todo.length - 1) await deps.pause(PAUSE_MS);
+      if (i < todo.length - 1 && !deps.stopped() && !(deps.limit != null && handled >= deps.limit)) {
+        const isAcsmDownload = result.status === "downloaded"
+          && (result.format === "acsm-epub" || result.format === "acsm-pdf");
+        const waitMs = isAcsmDownload ? Math.max(PAUSE_MS, acsmPauseMs) : PAUSE_MS;
+        if (waitMs > PAUSE_MS) {
+          deps.say(`${KIND_WORD[kind]}: ${i + 1} of ${todo.length} saved — waiting ${Math.round(waitMs / 1000)}s before the next book…`);
+        }
+        await deps.pause(waitMs);
+      }
     }
   }
   if (ended === "done") {

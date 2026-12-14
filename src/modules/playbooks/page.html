@@ -11,6 +11,8 @@ main{max-width:720px;margin:0 auto;padding:24px 16px}
 section{border-top:1px solid var(--line);margin-top:24px;padding-top:16px}
 h1,h2{font-size:20px;margin:0 0 8px}
 .advice{color:var(--muted)}
+.callout{background:var(--surface);border:1px solid var(--line);border-left:4px solid var(--warn);border-radius:var(--radius);padding:10px 12px;margin:12px 0}
+.callout strong{color:var(--warn)}
 button{font:inherit;margin:4px 12px 4px 0}
 fieldset{border:1px solid var(--line);border-radius:var(--radius);margin:12px 0;padding:8px 12px}
 label{display:inline-flex;align-items:center;gap:6px;margin:4px 16px 4px 0;min-height:24px}
@@ -24,8 +26,11 @@ input[type=number]{width:6em}
 
 <section id="playbooks">
 <h2>Export the library</h2>
-<p class="advice">Goes through your library in the Play Books tab this page was opened from and presses each book's own Export, one book at a time: a purchase saves as an .acsm file (for EPUB when the book offers it, otherwise for PDF), an upload as its PDF or EPUB. The files land in Chrome's download folder. Keep both tabs open and the Play Books tab in front while it runs. Chrome may ask once whether this site may download several files: allow it.</p>
-<p class="advice">A run picks up where the last one stopped: books already saved are skipped. Tick “Re-download expired ACSMs” if saved .acsm tokens expired before you fulfilled them (leave it off once they're fulfilled). Leket does nothing to the files themselves.</p>
+<p class="advice">Goes through your library in the Play Books tab this page was opened from and saves one book at a time: a DRM purchase saves as an .acsm file (for EPUB when the book offers it, otherwise for PDF); a DRM-free purchase or upload saves as its EPUB or PDF through its own Export button. Files land in Chrome's download folder. Keep both tabs open and the Play Books tab in front while it runs.</p>
+<aside id="multi-download-callout" class="callout" aria-label="Before you start">
+<strong>Before you start — allow multiple downloads for Play Books:</strong> Uploads and DRM-free purchases save through Play Books' own Export button. Chrome lets the first one through and blocks the second until you allow multiple downloads. Before clicking Start, open <b>Site settings</b> on the Play Books tab (click the icon next to <code>play.google.com</code> in Chrome's address bar) and set <b>Automatic downloads</b> to <b>Allow</b> — or watch the Play Books tab on the second upload/DRM-free book and click <b>Allow</b> when Chrome asks.
+</aside>
+<p class="advice">A run picks up where the last one stopped: books already saved are skipped. Play Books .acsm tokens expire after 15 minutes — tick “Re-download expired ACSMs” if saved tokens expired before you fulfilled them (leave it off once they're fulfilled). Leket does nothing to the files themselves.</p>
 <fieldset>
 <legend>Which books</legend>
 <label><input type="checkbox" id="kind-purchase" checked> Purchases</label>
@@ -33,6 +38,8 @@ input[type=number]{width:6em}
 <label><input type="checkbox" id="kind-family" checked> Shared with you by family</label>
 <br>
 <label><input type="checkbox" id="redownload-expired"> Re-download expired ACSMs</label>
+<br>
+<label>Pause <input type="number" id="acsm-pace" min="0" max="300" step="1" value="12" placeholder="12"> seconds after each .acsm download (default 12 s ≈ 5/min so 15-min tokens don't expire before import; plain books and uploads aren't paced)</label>
 <br>
 <label>Stop after <input type="number" id="limit" min="1" step="1" placeholder="all"> books (leave empty for all; try 3 first)</label>
 </fieldset>

@@ -15,11 +15,12 @@ test("downloaded is final; failed is retried; expired ACSMs only re-run when opt
   assert.equal(isExpiredAcsm(acsm, before), false);
   assert.equal(isExpiredAcsm(acsm, atExp), true);
 
-  // explicit expiresAt overrides at + 1h even when at is > 1h old
+  // explicit expiresAt overrides at + 15m even when at is > 15m old
   const longToken = makeEntry({ ...base, status: "downloaded", format: "acsm-pdf", at: "2026-12-13T00:00:00.000Z", expiresAt: "2026-12-15T00:00:00.000Z" });
   assert.equal(isExpiredAcsm(longToken, atExp), false);
 
-  // older acsm-* entries lacking expiresAt fall back to at + 1h
+  // older acsm-* entries lacking expiresAt fall back to at + 15m
+  assert.equal(ACSM_FALLBACK_TTL_MS, 15 * 60 * 1000);
   const legacy = makeEntry({ ...base, status: "downloaded", format: "acsm-epub", at: "2026-12-14T01:00:00.000Z" });
   assert.equal(isExpiredAcsm(legacy, Date.parse("2026-12-14T01:00:00.000Z") + ACSM_FALLBACK_TTL_MS - 1), false);
   assert.equal(isExpiredAcsm(legacy, Date.parse("2026-12-14T01:00:00.000Z") + ACSM_FALLBACK_TTL_MS), true);
