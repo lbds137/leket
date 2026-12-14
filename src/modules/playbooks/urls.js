@@ -50,7 +50,7 @@ export const FOLDER = "Play Books";
 
 // characters Windows, macOS or Chrome refuse in a file name, control characters, and a
 // trailing dot or space
-const UNSAFE = /[\u0000-\u001f\u007f<>:"/\\|?*‎‏‪-‮⁦-⁩]+/g;
+const UNSAFE = /[\u0000-\u001f\u007f<>:"/\\|?*\u200e\u200f\u202a-\u202e\u2066-\u2069]+/g;
 
 // "Play Books/<title> (<id>).<ext>": the id keeps two books with one title apart, and
 // lets anyone match a file to its manifest row

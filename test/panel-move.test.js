@@ -762,6 +762,6 @@ test("the manifest asks for storage exactly when src/ uses chrome.storage", () =
     }
   };
   walk(root);
-  assert.deepEqual(users, ["lib/panel-move.js"]);
+  assert.deepEqual(users, ["lib/panel-move.js", "modules/playbooks/page.js"]);
   assert.ok(manifest.permissions.includes("storage"), manifest.permissions.join(", "));
 });

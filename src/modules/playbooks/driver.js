@@ -23,7 +23,7 @@ export async function listLibrary(opts) {
     || Math.min(Number(document.querySelector('meta[name="leket-poll-ms"]')?.content) || Infinity, 250);
   const pageSize = opts.pageSize || 100;
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const bidi = /[‪-‮‎‏⁦-⁩]/g;
+  const bidi = /[\u202a-\u202e\u200e\u200f\u2066-\u2069]/g;
   const clean = (s) => (s == null ? "" : String(s)).replace(bidi, "").replace(/\s+/g, " ").trim();
   const cards = () => document.querySelectorAll('div.card [id^="title-"]');
 
@@ -97,7 +97,7 @@ export async function exportUpload(id, opts) {
   const stepMs = opts.stepMs || 150;
   const exportLabels = new Set(opts.exportLabels || ["Export", "ייצוא"]);
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const bidi = /[‪-‮‎‏⁦-⁩]/g;
+  const bidi = /[\u202a-\u202e\u200e\u200f\u2066-\u2069]/g;
   const clean = (s) => (s == null ? "" : String(s)).replace(bidi, "").replace(/\s+/g, " ").trim();
   const waitFor = async (find, ms) => {
     const until = Date.now() + ms;
