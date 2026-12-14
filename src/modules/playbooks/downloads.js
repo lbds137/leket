@@ -1,7 +1,7 @@
 // Play Books download helpers, kept free of the DOM and global chrome.* so the node tests
 // can drive them directly with stand-ins for fetch and chrome.downloads.
 import { trackDownload } from "../../lib/download.js";
-import { saveName, isAcsm, isExplicitAcsm, bookFormatOf, fromBookHost } from "./urls.js";
+import { saveName, isAcsm, isExplicitAcsm, bookFormatOf, fromBookHost, urlVolumeId } from "./urls.js";
 
 export const ACSM_TIMEOUT_MS = 3 * 60 * 1000;
 export const UPLOAD_FINISH_MS = 30 * 60 * 1000;
@@ -134,27 +134,49 @@ export async function downloadAcsm(req, {
 export function armUploadWatch(book, { downloads, finishMs = UPLOAD_FINISH_MS, acceptAcsm = false } = {}) {
   let downloadId = null;
   let originalFilename = "";
+  const unmatchedHosts = new Set();
+  let mismatchedId = null;
   let resolveCreated;
   const created = new Promise((resolve) => { resolveCreated = resolve; });
   const naming = (item, suggest) => {
-    if (downloadId == null && fromBookHost(item)) {
-      downloadId = item.id;
-      originalFilename = item.filename || "";
-      const fmt = bookFormatOf({ mime: item.mime, filename: item.filename, fileSize: -1 });
-      const ext = fmt || (acceptAcsm && isExplicitAcsm(item, { requireSize: false }) ? "acsm" : "download");
-      suggest({ filename: saveName(book.title, book.id, ext), conflictAction: "overwrite" });
-      resolveCreated(item.id);
-      return;
+    if (downloadId == null) {
+      if (fromBookHost(item)) {
+        const gotId = urlVolumeId(item.finalUrl) || urlVolumeId(item.url);
+        if (gotId && book && book.id && gotId !== book.id) {
+          mismatchedId = gotId;
+          suggest();
+          return;
+        }
+        downloadId = item.id;
+        originalFilename = item.filename || "";
+        const fmt = bookFormatOf({ mime: item.mime, filename: item.filename, fileSize: -1 });
+        const ext = fmt || (acceptAcsm && isExplicitAcsm(item, { requireSize: false }) ? "acsm" : "download");
+        suggest({ filename: saveName(book.title, book.id, ext), conflictAction: "overwrite" });
+        resolveCreated(item.id);
+        return;
+      }
+      for (const candidate of [item && item.finalUrl, item && item.url]) {
+        try {
+          const u = new URL(candidate);
+          if (u.protocol === "http:" || u.protocol === "https:") {
+            unmatchedHosts.add(u.hostname.toLowerCase());
+            break;
+          }
+        } catch { /* ignore */ }
+      }
     }
     suggest();
   };
   const withOriginal = (it) => (it && originalFilename ? { ...it, originalFilename } : it);
   downloads.onDeterminingFilename.addListener(naming);
   const disarm = () => downloads.onDeterminingFilename.removeListener(naming);
+  const diagnostics = () => ({ unmatchedHosts: [...unmatchedHosts], mismatchedId });
   // ms to wait for the download to start; then up to finishMs (30 minutes) for it to finish
-  const wait = async (ms) => {
+  const wait = async (ms, { cancelWait = null } = {}) => {
     let timer;
-    const id = await Promise.race([created, new Promise((resolve) => { timer = setTimeout(() => resolve(null), ms); })]);
+    const racers = [created, new Promise((resolve) => { timer = setTimeout(() => resolve(null), ms); })];
+    if (cancelWait) racers.push(cancelWait.then(() => null, () => null));
+    const id = await Promise.race(racers);
     clearTimeout(timer);
     disarm();
     if (id == null) return null;
@@ -190,5 +212,5 @@ export function armUploadWatch(book, { downloads, finishMs = UPLOAD_FINISH_MS, a
     const [item] = await downloads.search({ id }).catch(() => []);
     return withOriginal(item || null);
   };
-  return { wait, disarm };
+  return { wait, disarm, diagnostics };
 }

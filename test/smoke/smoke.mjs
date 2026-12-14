@@ -490,6 +490,7 @@ const act = (what) => {
   else if (what === "download") { const a = document.createElement("a"); a.href = ${JSON.stringify(SMOKE_PB_UPLOAD_BASE)} + current; document.body.appendChild(a); a.click(); a.remove(); }
   else if (what === "download-books") { const a = document.createElement("a"); a.href = ${JSON.stringify(SMOKE_PB_PLAIN_BASE)} + current + ".epub"; document.body.appendChild(a); a.click(); a.remove(); }
   else if (what === "download-acsm") { const a = document.createElement("a"); a.href = ${JSON.stringify(SMOKE_PB_EXPORT_ACSM_BASE)} + current + "-epub.acsm"; document.body.appendChild(a); a.click(); a.remove(); }
+  else if (what === "navigate") { location.href = "https://books.googleusercontent.com/smoke-nav-page?secret=1"; }
 };
 let current = null;
 const openDialog = (id) => {
@@ -548,6 +549,7 @@ const PB_MORE = [
   ["spA", "Smoke Purchase A"],
   ["spB", "Smoke Purchase B"],
   ["spC", "Smoke Purchase C"],
+  ["spF", "Smoke Purchase Nav"],
   ["spD", "Smoke Purchase Plain"],
   ["spE", "Smoke Purchase Export ACSM"],
 ];
@@ -555,10 +557,12 @@ const pbPurchases = pbLibrary("Smoke library purchases", PB_FIRST_100, {
   more: PB_MORE,
   menus: {
     spC: [["Read", "trap"]],
+    spF: [["Read", "trap"], ["Export", "dialog"]],
     spD: [["Read", "trap"], ["Export", "dialog"]],
     spE: [["Read", "trap"], ["Export", "dialog"]],
   },
   dialogs: {
+    spF: [["Export as EPUB", "navigate"], ["Export as PDF", "trap"]],
     spD: [["Export as EPUB", "download-books"], ["Export as PDF", "trap"]],
     spE: [["Export as EPUB", "download-acsm"], ["Export as PDF", "trap"]],
   },
@@ -583,7 +587,8 @@ const pbUploads = pbLibrary("Smoke library uploads", [["su1", "Smoke Upload One"
     su4: [["ייצוא כקובץ EPUB", "download"]],
   },
 });
-const pbFamily = pbLibrary("Smoke library family", [["sf1", "Smoke Family One"]]);
+// family includes spA (already in purchases) to exercise same-run deduplication & kind preservation
+const pbFamily = pbLibrary("Smoke library family", [["spA", "Smoke Purchase A"], ["sf1", "Smoke Family One"]]);
 const ACSM_EXPIRES = "2099-01-01T00:00:00.000Z";
 const ACSM_BODY = `<?xml version="1.0"?><fulfillmentToken xmlns="http://ns.adobe.com/adept"><expiration>${ACSM_EXPIRES}</expiration>smoke</fulfillmentToken>`;
 const pbAcsm = (id, format, title) => acsmUrl(id, format, title, "0");
@@ -682,6 +687,9 @@ const WEB = new Map([
   [pbAcsm("spB", "pdf", "Smoke Purchase B"), { type: "application/vnd.adobe.adept+xml", body: ACSM_BODY.replace("smoke", "smoke-pdf") }],
   [pbAcsm("spC", "epub", "Smoke Purchase C"), { type: "text/html", body: html("no EPUB for this book") }],
   [pbAcsm("spC", "pdf", "Smoke Purchase C"), { type: "text/html", body: html("no PDF for this book") }],
+  [pbAcsm("spF", "epub", "Smoke Purchase Nav"), { status: 404, type: "text/html", body: html("not found") }],
+  [pbAcsm("spF", "pdf", "Smoke Purchase Nav"), { status: 404, type: "text/html", body: html("not found") }],
+  ["https://books.googleusercontent.com/smoke-nav-page?secret=1", { type: "text/html", body: html("not a download") }],
   [pbAcsm("spD", "epub", "Smoke Purchase Plain"), { status: 404, type: "text/html", body: html("not found") }],
   [pbAcsm("spD", "pdf", "Smoke Purchase Plain"), { status: 404, type: "text/html", body: html("not found") }],
   [`${SMOKE_PB_PLAIN_BASE}spD.epub`, { type: "application/epub+zip", disposition: 'attachment; filename="Smoke Purchase Plain.epub"', body: "PK smoke plain epub" }],
@@ -2490,17 +2498,21 @@ async function scenarios(cdp, downloads) {
       `playbooks: manifest records extension version and last run settings (v=${m.version}, last_run_settings=${JSON.stringify(m.last_run_settings)})`);
     const row = (id) => m.books.find((b) => b.id === id) || {};
     // a failed row carries its error, so an unexpected failure says why in the log
-    const got = ["spA", "spB", "spC", "spD", "spE", "su1", "su2", "su3", "su4", "sf1"].map((id) => `${id}:${row(id).status}/${row(id).format}`).join(" ");
+    const got = ["spA", "spB", "spC", "spF", "spD", "spE", "su1", "su2", "su3", "su4", "sf1"].map((id) => `${id}:${row(id).status}/${row(id).format}`).join(" ");
     const why = ["su1", "su4", "spA", "spB", "spD", "spE", "sf1"].filter((id) => row(id).status === "failed").map((id) => `${id}: ${row(id).error}`).join("; ");
-    check(got === "spA:downloaded/acsm-epub spB:downloaded/acsm-pdf spC:failed/null spD:downloaded/epub spE:downloaded/acsm-epub su1:downloaded/pdf su2:failed/null su3:failed/null su4:downloaded/epub sf1:downloaded/acsm-epub",
+    check(got === "spA:downloaded/acsm-epub spB:downloaded/acsm-pdf spC:failed/null spF:failed/null spD:downloaded/epub spE:downloaded/acsm-epub su1:downloaded/pdf su2:failed/null su3:failed/null su4:downloaded/epub sf1:downloaded/acsm-epub",
       `playbooks: the manifest records each book's outcome (${got})${why ? ` — ${why}` : ""}`);
-    check(m.counts.total === 110 && row("spA").title === "Smoke Purchase A" && row("spA").author === "Smoke Author" && row("spD").kind === "plain" && row("spE").kind === "purchase" && row("su1").kind === "upload" && row("sf1").kind === "family",
-      `playbooks: the manifest has every book with its title, author and kind (${m.counts.total} books)`);
+    check(m.counts.total === 111 && row("spA").title === "Smoke Purchase A" && row("spA").author === "Smoke Author" && row("spA").kind === "purchase" && row("spD").kind === "plain" && row("spE").kind === "purchase" && row("su1").kind === "upload" && row("sf1").kind === "family",
+      `playbooks: the manifest has every book with its title, author and kind (${m.counts.total} books, spA.kind=${row("spA").kind})`);
+    check(/Export opened a page \(books\.googleusercontent\.com\/smoke-nav-page\) instead of starting a download/.test(row("spF").error || "") && !/secret/.test(row("spF").error || ""),
+      `playbooks: Export tab navigation is reported without query and recovered so spD/spE/uploads succeed (${row("spF").error})`);
+    check(requested.filter((u) => u === pbAcsm("spA", "epub", "Smoke Purchase A")).length === 1,
+      "playbooks: shared purchase spA listed under family is deduplicated and not re-downloaded");
     check(/language Leket knows/.test(row("su2").error || "") && /no PDF or EPUB/.test(row("su3").error || ""),
       `playbooks: the refused uploads say why (${row("su2").error} / ${row("su3").error})`);
     check(/^epub: Play Books answered with no ACSM \(text\/html.*; pdf: Play Books answered with no ACSM \(text\/html/.test(row("spC").error || ""),
       `playbooks: a book with neither ACSM says what came back instead (${row("spC").error})`);
-    check(/Listed 105 purchases, 4 uploads, 1 family-shared book\./.test(end || ""), `playbooks: the end line says how many books each filter listed (${end})`);
+    check(/Listed 106 purchases, 4 uploads, 2 family-shared books \(1 also in an earlier filter\)\./.test(end || ""), `playbooks: the end line says how many books each filter listed and notes overlap (${end})`);
     check(row("spA").expiresAt === ACSM_EXPIRES && row("spB").expiresAt === ACSM_EXPIRES && row("sf1").expiresAt === ACSM_EXPIRES && row("spD").expiresAt === undefined && row("spE").expiresAt === undefined && row("su1").expiresAt === undefined,
       `playbooks: expiresAt is recorded on direct acsm-* rows only (spA=${row("spA").expiresAt}, spE=${row("spE").expiresAt}, spD=${row("spD").expiresAt})`);
 
@@ -2509,6 +2521,7 @@ async function scenarios(cdp, downloads) {
     for (const [id] of PB_FIRST_100) rerunState[id].expiresAt = ACSM_EXPIRES;
     rerunState.spA.expiresAt = "2020-01-01T00:00:00.000Z";
     rerunState.spC = { id: "spC", title: "Smoke Purchase C", author: "Smoke Author", kind: "plain", source: "purchase", format: "epub", status: "downloaded", at: "2020-01-01T00:00:00.000Z" };
+    rerunState.spF = { id: "spF", title: "Smoke Purchase Nav", author: "Smoke Author", kind: "plain", source: "purchase", format: "epub", status: "downloaded", at: "2020-01-01T00:00:00.000Z" };
     await extEval(`chrome.storage.local.set({ "playbooks.books": ${JSON.stringify(rerunState)} }).then(() => true)`);
     const reqMark = requested.length;
     await evalIn(pp, `(() => {
@@ -2523,7 +2536,7 @@ async function scenarios(cdp, downloads) {
       return !p.hidden && /^(Finished|Stopped)/.test(p.textContent) && [p.className, p.textContent].join(" | "); })()`),
     "the playbooks re-download end line", 60000).catch(soft((e) => e.message));
     const rerunReqs = requested.slice(reqMark);
-    check(/^ok \| Finished\. This run: 1 book saved, 104 already done\./.test(end2 || ""),
+    check(/^ok \| Finished\. This run: 1 book saved, 105 already done\./.test(end2 || ""),
       `playbooks: opt-in re-download refreshes only the expired ACSM (it said: ${end2})`);
     check(rerunReqs.includes(pbAcsm("spA", "epub", "Smoke Purchase A"))
       && !rerunReqs.some((u) => /[?&]id=(spB|spD|spE|spd)/.test(u)),

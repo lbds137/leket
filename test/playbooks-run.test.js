@@ -2,15 +2,15 @@
 // the Books tab.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { runExport, summary, pauseWithFallback, MAX_FAILS_IN_A_ROW, MAX_NO_EXPORT_IN_A_ROW, PAUSE_MS, DEFAULT_ACSM_PAUSE_MS } from "../src/modules/playbooks/run.js";
+import { runExport, summary, pauseWithFallback, MAX_FAILS_IN_A_ROW, MAX_NO_EXPORT_IN_A_ROW, MAX_EXPORT_UNSURE_IN_A_ROW, PAUSE_MS, DEFAULT_ACSM_PAUSE_MS } from "../src/modules/playbooks/run.js";
 
 const ACSM = { mime: "application/vnd.adobe.adept+xml", fileSize: 900 };
 const HTML = { mime: "text/html", fileSize: 4000 };
 
 // a run's deps: `library` maps kind → books; `acsm(id, format)` → what the URL download
 // gives; `upload(id)` → { press, item }
-function harness({ library = {}, acsm = () => ({ ok: true, item: ACSM }), upload = () => ({ press: { ok: true }, item: { state: "complete", filename: "x.pdf" } }), stored = {}, kinds = ["purchase", "upload", "family"], limit = null, redownloadExpired = false, acsmPauseMs, now = () => "T", stopAfter = Infinity } = {}) {
-  const log = { downloads: [], discarded: [], saves: 0, listed: [], pressed: [], pauses: [], said: [] };
+function harness({ library = {}, acsm = () => ({ ok: true, item: ACSM }), upload = () => ({ press: { ok: true }, item: { state: "complete", filename: "x.pdf" } }), recoverTab, stored = {}, kinds = ["purchase", "upload", "family"], limit = null, redownloadExpired = false, acsmPauseMs, now = () => "T", stopAfter = Infinity } = {}) {
+  const log = { downloads: [], discarded: [], saves: 0, listed: [], recovered: [], pressed: [], pauses: [], said: [] };
   let state = stored;
   let pending = null;
   const deps = {
@@ -21,6 +21,7 @@ function harness({ library = {}, acsm = () => ({ ok: true, item: ACSM }), upload
     load: async () => state,
     save: async (s) => { state = s; log.saves += 1; },
     listBooks: async (kind) => { log.listed.push(kind); return { books: library[kind] || [] }; },
+    recoverTab: async (kind) => { log.recovered.push(kind); if (recoverTab) return recoverTab(kind); return { books: library[kind] || [] }; },
     downloadUrl: async (req) => {
       log.downloads.push(req);
       const u = new URL(req.url);
@@ -122,32 +123,184 @@ test("404/HTML with no Export option never triggers the five-failure stop, while
   assert.deepEqual(h500.log.pressed, [], "HTTP 500 does not fall back to Export UI");
 });
 
-test("an unsure Export fallback on a DRM-free purchase cuts further Export presses while ACSM purchases still run", async () => {
+test("isolated unsure Export timeouts continue past the book; MAX_EXPORT_UNSURE_IN_A_ROW in a row cuts only that kind while uploads and later kinds still run", async () => {
   const NOT_FOUND = { ok: false, noAcsm: true, item: { mime: "text/html", fileSize: -1, finalUrl: "https://books.google.com/books/download/x", status: 404 } };
-  const h = harness({
-    library: { purchase: [book("p1"), book("p2"), book("p3")], upload: [book("u1")], family: [book("f1")] },
-    acsm: (id) => (id === "p1" || id === "p2" ? NOT_FOUND : { ok: true, item: ACSM }),
-    upload: () => ({ press: { ok: true }, item: null }),
-  });
-  const r = await runExport(h.deps);
-  assert.equal(r.ended, "export-and-upload-unsure");
-  assert.deepEqual(h.log.pressed, ["p1"], "neither p2 nor u1 is pressed after p1 went unsure");
-  assert.equal(r.state.p1.status, "failed");
-  assert.match(r.state.p2.error, /skipped after an earlier unsure download/);
-  assert.equal(r.state.p3.status, "downloaded", "normal ACSM purchase still runs");
-  assert.equal(r.state.f1.status, "downloaded", "family ACSM still runs");
-  assert.match(summary(r), /^Finished, except the uploads and some Export-button books\./);
 
-  // purchases-only run with an unsure Export fallback names only Export-button books
-  const hOnly = harness({
+  // 1 unsure followed by a successful Export resets the streak and saves everything else
+  const hOne = harness({
+    library: { purchase: [book("p1"), book("p2"), book("p3")], upload: [book("u1")] },
+    kinds: ["purchase", "upload"],
+    acsm: (id) => (id === "p3" ? { ok: true, item: ACSM } : NOT_FOUND),
+    upload: (id) => (id === "p1"
+      ? { press: { ok: true }, item: null }
+      : { press: { ok: true }, item: { state: "complete", filename: `/d/Play Books/${id}.epub`, mime: "application/epub+zip", fileSize: 5000 } }),
+  });
+  const rOne = await runExport(hOne.deps);
+  assert.equal(rOne.ended, "done");
+  assert.deepEqual(hOne.log.pressed, ["p1", "p2", "u1"]);
+  assert.equal(rOne.state.p1.status, "failed");
+  assert.equal(rOne.state.p2.status, "downloaded");
+  assert.equal(rOne.state.p3.status, "downloaded");
+  assert.equal(rOne.state.u1.status, "downloaded");
+
+  // MAX_EXPORT_UNSURE_IN_A_ROW (3) in a row cuts remaining purchase Exports, yet uploads & family still try their own Exports
+  const hStreak = harness({
+    library: {
+      purchase: [book("p1"), book("p2"), book("p3"), book("p4"), book("p5")],
+      upload: [book("u1")],
+      family: [book("f1")],
+    },
+    acsm: (id) => (id === "p5" ? { ok: true, item: ACSM } : NOT_FOUND),
+    upload: (id) => (id.startsWith("p")
+      ? { press: { ok: true }, item: null }
+      : { press: { ok: true }, item: { state: "complete", filename: `/d/Play Books/${id}.epub`, mime: "application/epub+zip", fileSize: 5000 } }),
+  });
+  const rStreak = await runExport(hStreak.deps);
+  assert.equal(rStreak.ended, "export-unsure");
+  assert.deepEqual(hStreak.log.pressed, ["p1", "p2", "p3", "u1", "f1"],
+    "cuts purchase Export after 3 unsure in a row, while upload and family still try theirs");
+  assert.match(rStreak.state.p4.error, /Export button skipped after earlier unsure downloads/);
+  assert.equal(rStreak.state.p5.status, "downloaded", "normal ACSM purchase still runs");
+  assert.equal(rStreak.state.u1.status, "downloaded", "uploads are not skipped by a purchase streak");
+  assert.equal(rStreak.state.f1.status, "downloaded", "family Exports are not skipped by a purchase streak");
+  assert.match(summary(rStreak), /^Finished, except some Export-button books\..*3 Export-button books in a row in purchases/);
+});
+
+test("Export tab navigation recovers the library tab on non-auth pages, cuts Exports on CAPTCHA, and stops on sign-in", async () => {
+  const NOT_FOUND = { ok: false, noAcsm: true, item: { mime: "text/html", fileSize: -1, finalUrl: "https://books.google.com/books/download/x", status: 404 } };
+
+  // Navigation to another page (e.g. books.googleusercontent.com error) logs host+path without query, recovers tab, and keeps going
+  const hNav = harness({
+    library: { purchase: [book("p1"), book("p2"), book("p3")], upload: [book("u1")] },
+    kinds: ["purchase", "upload"],
+    acsm: () => NOT_FOUND,
+    upload: (id) => {
+      if (id === "p1") return { press: { ok: true }, item: { noDownload: true, navigatedTo: "https://books.googleusercontent.com/err/page?token=secret" } };
+      if (id === "p2") return { press: { ok: false, navigatedTo: "chrome-error://chromewebdata/" }, item: null };
+      return { press: { ok: true }, item: { state: "complete", filename: `/d/Play Books/${id}.epub`, mime: "application/epub+zip", fileSize: 5000 } };
+    },
+  });
+  const rNav = await runExport(hNav.deps);
+  assert.equal(rNav.ended, "done");
+  assert.deepEqual(hNav.log.recovered, ["purchase", "purchase"], "recovers the purchase filter tab after each navigation");
+  assert.match(rNav.state.p1.error, /Export opened a page \(books\.googleusercontent\.com\/err\/page\) instead of starting a download/);
+  assert.doesNotMatch(rNav.state.p1.error, /secret/, "never logs query strings");
+  assert.match(rNav.state.p2.error, /Export opened a page \(chrome-error:\/\/chromewebdata\/\) instead of starting a download/);
+  assert.equal(rNav.state.p3.status, "downloaded", "subsequent DRM-free purchase still downloads after recovery");
+  assert.equal(rNav.state.u1.status, "downloaded", "uploads still run");
+
+  // Navigation to Google verification (/sorry) immediately cuts all further Exports and uploads
+  const hCap = harness({
+    library: { purchase: [book("p1"), book("p2"), book("p3")], upload: [book("u1")] },
+    kinds: ["purchase", "upload"],
+    acsm: (id) => (id === "p3" ? { ok: true, item: ACSM } : NOT_FOUND),
+    upload: () => ({ press: { ok: true }, item: { noDownload: true, navigatedTo: "https://www.google.com/sorry/index?continue=secret" } }),
+  });
+  const rCap = await runExport(hCap.deps);
+  assert.equal(rCap.ended, "export-and-upload-unsure");
+  assert.deepEqual(hCap.log.pressed, ["p1"], "never hammers a Google verification page");
+  assert.deepEqual(hCap.log.recovered, [], "leaves verification page undisturbed");
+  assert.match(rCap.state.p1.error, /Google verification page \(www\.google\.com\/sorry\/index\)/);
+  assert.match(rCap.state.p2.error, /skipped after a Google verification page/);
+  assert.equal(rCap.state.p3.status, "downloaded", "ACSM downloads still finish");
+  assert.deepEqual(hCap.log.listed, ["purchase"], "uploads skipped when global captcha cut is active");
+
+  // Navigation to accounts.google.com stops the run immediately as signed-out
+  const hAuth = harness({
     library: { purchase: [book("p1"), book("p2")] },
     kinds: ["purchase"],
     acsm: () => NOT_FOUND,
-    upload: () => ({ press: { ok: true }, item: null }),
+    upload: () => ({ press: { ok: true }, item: { noDownload: true, navigatedTo: "https://accounts.google.com/ServiceLogin?continue=x" } }),
   });
-  const rOnly = await runExport(hOnly.deps);
-  assert.equal(rOnly.ended, "export-unsure");
-  assert.match(summary(rOnly), /^Finished, except some Export-button books\./);
+  const rAuth = await runExport(hAuth.deps);
+  assert.equal(rAuth.ended, "signed-out");
+  assert.deepEqual(hAuth.log.pressed, ["p1"]);
+  assert.match(rAuth.state.p1.error, /Export redirected to sign-in \(accounts\.google\.com\/ServiceLogin\)/);
+  assert.match(summary(rAuth), /^Stopped: Play Books redirected to sign-in/);
+
+  // Unmatched download host diagnostic surfaces in failure error
+  const hHost = harness({
+    library: { purchase: [book("p1")] },
+    kinds: ["purchase"],
+    acsm: () => NOT_FOUND,
+    upload: () => ({ press: { ok: true }, item: { noDownload: true, unmatchedHosts: ["cdn.example.com"] } }),
+  });
+  const rHost = await runExport(hHost.deps);
+  assert.match(rHost.state.p1.error, /no Play Books download started after Export \(saw download from cdn\.example\.com\)/);
+
+  // Failed tab recovery cuts further Exports in that kind cleanly without crashing the run
+  const hRecFail = harness({
+    library: { purchase: [book("p1"), book("p2"), book("p3")] },
+    kinds: ["purchase"],
+    acsm: (id) => (id === "p3" ? { ok: true, item: ACSM } : NOT_FOUND),
+    upload: () => ({ press: { ok: true }, item: { noDownload: true, navigatedTo: "https://books.googleusercontent.com/err" } }),
+    recoverTab: async () => { throw new Error("tab closed"); },
+  });
+  const rRecFail = await runExport(hRecFail.deps);
+  assert.equal(rRecFail.ended, "export-unsure");
+  assert.deepEqual(hRecFail.log.pressed, ["p1"]);
+  assert.match(rRecFail.state.p2.error, /skipped after earlier unsure downloads/);
+  assert.equal(rRecFail.state.p3.status, "downloaded");
+  assert.match(summary(rRecFail), /Couldn't return the Play Books tab to purchases \(tab closed\)/);
+});
+
+test("same-run deduplication skips books already seen in purchases when family lists them, and preserves kind=purchase across runs", async () => {
+  let clockMs = Date.parse("2026-12-14T05:00:00.000Z");
+  const NOT_FOUND = { ok: false, noAcsm: true, item: { mime: "text/html", fileSize: -1, finalUrl: "https://books.google.com/books/download/x", status: 404 } };
+
+  // Shared purchase (s1) downloaded at 05:00 expires by 06:00 when family runs, plus shared failed book (s2)
+  // and already-done prior plain book (s3): none should be re-run or overwritten to kind=family
+  const stored = {
+    s3: { id: "s3", title: "Already Plain", author: "", kind: "plain", source: "purchase", format: "epub", status: "downloaded", at: "2020-01-01T00:00:00.000Z" },
+  };
+  const h = harness({
+    library: {
+      purchase: [book("s1"), book("s2"), book("s3"), book("pOnly")],
+      family: [book("s1"), book("s2"), book("s3"), book("fOnly")],
+    },
+    kinds: ["purchase", "family"],
+    stored,
+    redownloadExpired: true,
+    now: () => new Date(clockMs).toISOString(),
+    acsm: (id) => (id === "s2" ? NOT_FOUND : { ok: true, item: ACSM, expiresAt: new Date(clockMs + 15 * 60 * 1000).toISOString() }),
+    upload: () => ({ press: { ok: false, noExportLabel: true, reason: "no Export" }, item: null }),
+  });
+  const origList = h.deps.listBooks;
+  h.deps.listBooks = async (kind) => {
+    if (kind === "family") clockMs += 60 * 60 * 1000; // 1 hour later — s1's ACSM is now expired
+    return origList(kind);
+  };
+  const r = await runExport(h.deps);
+  assert.equal(r.ended, "done");
+  assert.deepEqual(h.log.downloads.map((d) => new URL(d.url).searchParams.get("id")), ["s1", "s2", "s2", "pOnly", "fOnly"],
+    "s1 and s2 are never re-downloaded or retried in family during the same run");
+  assert.equal(r.thisRun.downloaded, 3);
+  assert.equal(r.thisRun.failed, 1);
+  assert.equal(r.thisRun.skipped, 1, "s3 counted as skipped once, not double-counted in family");
+  assert.equal(r.thisRun.duplicates, 3, "3 overlapping IDs deduplicated");
+  assert.equal(r.state.s1.kind, "purchase", "shared downloaded purchase keeps kind=purchase");
+  assert.equal(r.state.s2.kind, "purchase", "shared failed purchase keeps kind=purchase");
+  assert.equal(r.state.fOnly.kind, "family");
+  assert.match(summary(r), /Listed 4 purchases, 4 family-shared books \(3 also in an earlier filter\)\./);
+
+  // Cross-run: a family-only run refreshing an expired purchase preserves kind=purchase (and source=purchase for plain)
+  const crossStored = {
+    s1: { id: "s1", title: "Owned", author: "", kind: "purchase", format: "acsm-epub", status: "downloaded", at: "2026-12-14T03:00:00.000Z", expiresAt: "2026-12-14T03:15:00.000Z" },
+    s2: { id: "s2", title: "Owned Plain", author: "", kind: "purchase", format: null, status: "failed", error: "old" },
+  };
+  const hCross = harness({
+    library: { family: [book("s1"), book("s2"), book("fNew")] },
+    kinds: ["family"],
+    stored: crossStored,
+    redownloadExpired: true,
+    now: () => "2026-12-14T05:00:00.000Z",
+    acsm: (id) => (id === "s2" ? NOT_FOUND : { ok: true, item: ACSM, expiresAt: "2026-12-14T05:15:00.000Z" }),
+    upload: () => ({ press: { ok: true }, item: { state: "complete", filename: "/d/Play Books/s2.epub", mime: "application/epub+zip", fileSize: 5000 } }),
+  });
+  const rCross = await runExport(hCross.deps);
+  assert.equal(rCross.state.s1.kind, "purchase", "family-only refresh keeps kind=purchase");
+  assert.deepEqual([rCross.state.s2.kind, rCross.state.s2.source], ["plain", "purchase"], "family-only plain fallback preserves source=purchase");
+  assert.equal(rCross.state.fNew.kind, "family");
 });
 
 test("a DRM-free family book saved via Export preserves source: family alongside kind: plain", async () => {
@@ -415,6 +568,22 @@ test("ACSM downloads use acsmPauseMs (default 12s); plain exports, uploads, fail
   await runExport(hSub.deps);
   assert.deepEqual(hSub.log.pauses, [DEFAULT_ACSM_PAUSE_MS - 5000], "subtracts 5s spent listing family from 12s cross-kind gap");
 
+  // When listBooks subtracts into (0, PAUSE_MS), runs a short silent pause without "Waiting Xs"
+  let clockShortMs = Date.parse("2026-12-14T05:00:00.000Z");
+  const hShort = harness({
+    library: { purchase: [book("p1")], family: [book("f1")] },
+    kinds: ["purchase", "family"],
+    now: () => new Date(clockShortMs).toISOString(),
+  });
+  const origShortList = hShort.deps.listBooks;
+  hShort.deps.listBooks = async (kind) => {
+    if (kind === "family") clockShortMs += DEFAULT_ACSM_PAUSE_MS - 500;
+    return origShortList(kind);
+  };
+  await runExport(hShort.deps);
+  assert.deepEqual(hShort.log.pauses, [500], "runs remaining 500ms cross-kind pause silently");
+  assert.ok(!hShort.log.said.some((s) => /Waiting \d+s before family/.test(s)), "no Waiting Xs line when remaining wait <= PAUSE_MS");
+
   // When listBooks already lasted at least the ACSM gap, no extra cross-kind pause runs
   let clockLongMs = Date.parse("2026-12-14T05:00:00.000Z");
   const hLong = harness({
@@ -577,6 +746,22 @@ test("pauseWithFallback falls back on injection failure or early return, skips f
     assert.equal(fallbacks, 1);
     assert.ok(elapsed >= 25, `default sleep waited wall-clock time (elapsed=${elapsed}ms)`);
   }
+
+  // 6. Slow-but-complete injectPause that rejects/returns null after deadline does not overstate onFallback
+  {
+    let clock = 5000;
+    let fallbacks = 0;
+    const sleeps = [];
+    await pauseWithFallback(12000, {
+      injectPause: async () => { clock += 22000; throw new Error("timeout after wall-clock elapsed"); },
+      stopWait: never,
+      onFallback: () => { fallbacks += 1; },
+      now: () => clock,
+      sleep: async (ms) => { sleeps.push(ms); clock += ms; },
+    });
+    assert.equal(fallbacks, 0, "no local fallback ran because deadline already passed");
+    assert.deepEqual(sleeps, []);
+  }
 });
 
 test("a 30-minute upload timeout reports the timeout and moves on to the next upload", async () => {
@@ -652,22 +837,24 @@ test("uploads press their own Export and take the format from the file Chrome sa
   assert.equal(r.ended, "done");
 });
 
-test("an upload whose press may have happened without a download stops the uploads, not the run", async () => {
-  for (const u1 of [{ press: { ok: true }, item: null }, { throws: new Error("the Play Books tab stopped answering") }]) {
-    const h = harness({ library: { upload: [book("u1"), book("u2")], family: [book("f1")] }, kinds: ["upload", "family"] });
+test(`${MAX_EXPORT_UNSURE_IN_A_ROW} unsure uploads in a row stop uploads, not the run`, async () => {
+  for (const failMode of [{ press: { ok: true }, item: null }, { throws: new Error("the Play Books tab stopped answering") }]) {
+    const uploads = [book("u1"), book("u2"), book("u3"), book("u4")];
+    const h = harness({ library: { upload: uploads, family: [book("f1")] }, kinds: ["upload", "family"] });
     h.deps.exportUpload = async (b) => {
       h.log.pressed.push(b.id);
-      if (b.id === "u1" && u1.throws) throw u1.throws;
+      if (failMode.throws) throw failMode.throws;
       return { ok: true };
     };
-    h.deps.awaitUpload = async () => (h.log.pressed.at(-1) === "u1" ? u1.item ?? null : { state: "complete", filename: "x.pdf" });
+    h.deps.awaitUpload = async () => failMode.item ?? null;
     const r = await runExport(h.deps);
     assert.equal(r.ended, "upload-unsure");
-    assert.deepEqual(h.log.pressed, ["u1"], "the next upload is never pressed");
-    assert.deepEqual(h.log.listed, ["upload", "family"], "family-shared books follow their downloads by id, so they still go");
+    assert.deepEqual(h.log.pressed, ["u1", "u2", "u3"], "stops uploads after 3 unsure in a row, never pressing u4");
+    assert.deepEqual(h.log.listed, ["upload", "family"], "family-shared books still run");
     assert.equal(r.state.u1.status, "failed");
+    assert.equal(r.state.u4, undefined);
     assert.equal(r.state.f1.status, "downloaded");
-    assert.match(summary(r), /^Finished, except the uploads\..*no more uploads were pressed this run.*allow it; then start again\./);
+    assert.match(summary(r), /^Finished, except the uploads\..*3 uploads in a row.*no more uploads were pressed this run.*allow it; then start again\./);
   }
 });
 

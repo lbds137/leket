@@ -1,7 +1,7 @@
 // src/modules/playbooks/urls.js: the library filters, the ACSM download URL, file names.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { libraryUrl, authuserOf, acsmUrl, saveName, isAcsm, isExplicitAcsm, formatOfFile, describeDownload, bookFormatOf, fromBookHost } from "../src/modules/playbooks/urls.js";
+import { libraryUrl, authuserOf, acsmUrl, saveName, isAcsm, isExplicitAcsm, formatOfFile, describeDownload, bookFormatOf, fromBookHost, urlVolumeId, describePageUrl, classifyNavigationUrl } from "../src/modules/playbooks/urls.js";
 
 test("libraryUrl names each kind's filter and carries the account index", () => {
   assert.equal(libraryUrl("purchase"), "https://play.google.com/books?source=purchases");
@@ -180,4 +180,28 @@ test("fromBookHost matches Play Books download hosts (including redirects) and r
   ]) {
     assert.equal(fromBookHost(item), false, `expected false for ${JSON.stringify(item)}`);
   }
+});
+
+test("urlVolumeId extracts ?id= only from https books.google.com or play.google.com URLs", () => {
+  assert.equal(urlVolumeId("https://books.google.com/books/download/book.epub?id=abc_123&format=epub"), "abc_123");
+  assert.equal(urlVolumeId("https://play.google.com/books/download?id=xyz-9"), "xyz-9");
+  assert.equal(urlVolumeId("https://books.googleusercontent.com/books/content?id=abc"), null);
+  assert.equal(urlVolumeId("http://books.google.com/books/download?id=abc"), null);
+  assert.equal(urlVolumeId("https://books.google.com/books/download?id=bad/id"), null);
+  assert.equal(urlVolumeId("https://books.google.com/books/download"), null);
+  assert.equal(urlVolumeId("not a url"), null);
+});
+
+test("describePageUrl strips queries and hashes and classifies sign-in and verification pages", () => {
+  assert.equal(describePageUrl("https://books.googleusercontent.com/books/content?req=secret#frag"), "books.googleusercontent.com/books/content");
+  assert.equal(describePageUrl("https://WWW.GOOGLE.COM/sorry/index?continue=secret"), "www.google.com/sorry/index");
+  assert.equal(describePageUrl("chrome-error://chromewebdata/"), "chrome-error://chromewebdata/");
+  assert.equal(describePageUrl("about:blank"), "about:blank");
+  assert.equal(describePageUrl("not a url"), "another page");
+
+  assert.equal(classifyNavigationUrl("https://accounts.google.com/ServiceLogin?continue=x"), "signed-out");
+  assert.equal(classifyNavigationUrl("https://www.google.com/sorry/index?continue=x"), "captcha");
+  assert.equal(classifyNavigationUrl("https://google.com/sorry"), "captcha");
+  assert.equal(classifyNavigationUrl("https://books.googleusercontent.com/error"), "other");
+  assert.equal(classifyNavigationUrl("chrome-error://chromewebdata/"), "other");
 });
