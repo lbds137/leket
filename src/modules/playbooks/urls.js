@@ -52,14 +52,35 @@ export const FOLDER = "Play Books";
 // trailing dot or space
 const UNSAFE = /[\u0000-\u001f\u007f<>:"/\\|?*\u200e\u200f\u202a-\u202e\u2066-\u2069]+/g;
 
+const utf8 = new TextEncoder();
+const NAME_MAX_BYTES = 255;
+const TITLE_MAX_BYTES = 180;
+const ID_MAX_BYTES = 64;
+
+// cut a string to at most maxBytes of UTF-8 without splitting a surrogate pair
+function capBytes(s, maxBytes) {
+  let out = "";
+  let used = 0;
+  for (const ch of s) {
+    const n = utf8.encode(ch).length;
+    if (used + n > maxBytes) break;
+    out += ch;
+    used += n;
+  }
+  return out;
+}
+
 // "Play Books/<title> (<id>).<ext>": the id keeps two books with one title apart, and
 // lets anyone match a file to its manifest row. The id comes off the page, so it is made
-// safe the same way as the title.
+// safe the same way as the title. Both are capped by UTF-8 bytes on a code-point boundary
+// so long Hebrew/CJK titles or astral characters stay inside the 255-byte NAME_MAX.
 export function saveName(title, id, ext) {
-  const t = String(title || "").replace(UNSAFE, " ").replace(/\s+/g, " ").trim()
-    .replace(/[. ]+$/, "").slice(0, 120).trim() || "book";
-  const safeId = String(id || "").replace(UNSAFE, "_").replace(/^\.+/, "_").slice(0, 64) || "unknown";
-  return `${FOLDER}/${t} (${safeId}).${ext}`;
+  const safeId = capBytes(String(id || "").replace(UNSAFE, "_").replace(/^\.+/, "_"), ID_MAX_BYTES) || "unknown";
+  const suffix = ` (${safeId}).${ext}`;
+  const room = Math.min(TITLE_MAX_BYTES, Math.max(0, NAME_MAX_BYTES - utf8.encode(suffix).length));
+  const raw = String(title || "").replace(UNSAFE, " ").replace(/\s+/g, " ").trim();
+  const t = capBytes(raw, room).replace(/[. ]+$/, "").trim() || "book";
+  return `${FOLDER}/${t}${suffix}`;
 }
 
 const mimeOf = (item) => String((item && item.mime) || "").toLowerCase().split(";")[0].trim();

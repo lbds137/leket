@@ -1,7 +1,7 @@
 # Leket
 
 A Chrome extension (Manifest V3) with one module per site (`src/modules/registry.js`):
-Discord, Messenger, Etsy, Reddit, claude.ai sessions, claude.ai chat outputs, Replika, YouTube and
+Discord, Messenger, Reddit, Claude sessions, Claude chat, Replika, Etsy, YouTube and
 Google Play Books. The Discord module
 saves a DM, channel or thread — attachments included — as one zip that opens offline: the
 collector reads the conversation from the open Discord tab; the export tab fetches the
