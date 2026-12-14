@@ -123,10 +123,10 @@ test("404/HTML with no Export option never triggers the five-failure stop, while
   assert.deepEqual(h500.log.pressed, [], "HTTP 500 does not fall back to Export UI");
 });
 
-test("isolated unsure Export timeouts continue past the book; MAX_EXPORT_UNSURE_IN_A_ROW in a row cuts only that kind while uploads and later kinds still run", async () => {
+test("isolated unsure Export timeouts continue with ?id= guard, skip uploads (no ?id=), and cut only that kind after MAX_EXPORT_UNSURE_IN_A_ROW in a row", async () => {
   const NOT_FOUND = { ok: false, noAcsm: true, item: { mime: "text/html", fileSize: -1, finalUrl: "https://books.google.com/books/download/x", status: 404 } };
 
-  // 1 unsure followed by a successful Export resets the streak and saves everything else
+  // 1 unsure followed by a successful Export resets the streak and skips uploads (no ?id= guard)
   const hOne = harness({
     library: { purchase: [book("p1"), book("p2"), book("p3")], upload: [book("u1")] },
     kinds: ["purchase", "upload"],
@@ -136,14 +136,14 @@ test("isolated unsure Export timeouts continue past the book; MAX_EXPORT_UNSURE_
       : { press: { ok: true }, item: { state: "complete", filename: `/d/Play Books/${id}.epub`, mime: "application/epub+zip", fileSize: 5000 } }),
   });
   const rOne = await runExport(hOne.deps);
-  assert.equal(rOne.ended, "done");
-  assert.deepEqual(hOne.log.pressed, ["p1", "p2", "u1"]);
+  assert.equal(rOne.ended, "upload-unsure");
+  assert.deepEqual(hOne.log.pressed, ["p1", "p2"]);
   assert.equal(rOne.state.p1.status, "failed");
   assert.equal(rOne.state.p2.status, "downloaded");
   assert.equal(rOne.state.p3.status, "downloaded");
-  assert.equal(rOne.state.u1.status, "downloaded");
+  assert.equal(rOne.state.u1, undefined, "uploads are skipped after an earlier unsure purchase Export because uploads lack ?id=");
 
-  // MAX_EXPORT_UNSURE_IN_A_ROW (3) in a row cuts remaining purchase Exports, yet uploads & family still try their own Exports
+  // MAX_EXPORT_UNSURE_IN_A_ROW (3) in a row cuts remaining purchase Exports and skips uploads (no ?id=), while family still tries ?id=-guarded Exports
   const hStreak = harness({
     library: {
       purchase: [book("p1"), book("p2"), book("p3"), book("p4"), book("p5")],
@@ -156,14 +156,14 @@ test("isolated unsure Export timeouts continue past the book; MAX_EXPORT_UNSURE_
       : { press: { ok: true }, item: { state: "complete", filename: `/d/Play Books/${id}.epub`, mime: "application/epub+zip", fileSize: 5000 } }),
   });
   const rStreak = await runExport(hStreak.deps);
-  assert.equal(rStreak.ended, "export-unsure");
-  assert.deepEqual(hStreak.log.pressed, ["p1", "p2", "p3", "u1", "f1"],
-    "cuts purchase Export after 3 unsure in a row, while upload and family still try theirs");
+  assert.equal(rStreak.ended, "export-and-upload-unsure");
+  assert.deepEqual(hStreak.log.pressed, ["p1", "p2", "p3", "f1"],
+    "cuts purchase Export after 3 unsure in a row and skips uploads, while family still tries ?id=-guarded Exports");
   assert.match(rStreak.state.p4.error, /Export button skipped after earlier unsure downloads/);
   assert.equal(rStreak.state.p5.status, "downloaded", "normal ACSM purchase still runs");
-  assert.equal(rStreak.state.u1.status, "downloaded", "uploads are not skipped by a purchase streak");
-  assert.equal(rStreak.state.f1.status, "downloaded", "family Exports are not skipped by a purchase streak");
-  assert.match(summary(rStreak), /^Finished, except some Export-button books\..*3 Export-button books in a row in purchases/);
+  assert.equal(rStreak.state.u1, undefined, "uploads are skipped once requireExportId is active");
+  assert.equal(rStreak.state.f1.status, "downloaded", "family Exports still run with ?id= guard");
+  assert.match(summary(rStreak), /^Finished, except the uploads and some Export-button books\..*3 Export-button books in a row in purchases/);
 });
 
 test("Export tab navigation recovers the library tab on non-auth pages, cuts Exports on CAPTCHA, and stops on sign-in", async () => {
@@ -1016,7 +1016,7 @@ test("a download that succeeds after navigating away during the grace window sti
 });
 
 test("unsure Export results do not count toward the consecutive sign-out failure stop", async () => {
-  // 4 hard failures + 2 unsure Export fallbacks + 1 success + 4 hard failures never hit MAX_FAILS_IN_A_ROW (5)
+  // 4 hard failures + 2 unsure Export fallbacks + 1 success + 1 hard failure stay below MAX_FAILS_IN_A_ROW (5)
   const ids = ["f1", "f2", "f3", "f4", "u1", "u2", "ok", "f5"];
   const h = harness({
     library: { purchase: ids.map((id) => book(id)) },

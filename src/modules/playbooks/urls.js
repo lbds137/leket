@@ -193,14 +193,16 @@ export function urlVolumeId(url) {
   }
 }
 
-// Host + path of a navigated-to page URL, omitting query, hash, and data: payloads.
-// Empty/undefined means Chrome withheld tab.url for an origin outside host_permissions.
+// Host + path for Google hosts, or hostname alone for third-party hosts, omitting query,
+// hash, and data: payloads. Empty/undefined means Chrome withheld tab.url for an origin
+// outside host_permissions.
 export function describePageUrl(url) {
   if (!url) return "another page (outside Play Books)";
   try {
     const u = new URL(url);
     if (u.protocol === "http:" || u.protocol === "https:") {
-      return `${u.hostname.toLowerCase()}${u.pathname || "/"}`;
+      const host = u.hostname.toLowerCase();
+      return isGoogleHost(host) ? `${host}${u.pathname || "/"}` : host;
     }
     if (u.protocol === "chrome-error:") return `${u.protocol}//${u.hostname}${u.pathname}`;
     if (u.protocol === "about:") return `${u.protocol}${u.pathname}`;
