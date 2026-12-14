@@ -14,9 +14,10 @@ import { commands as redditCommands } from "../modules/reddit/json.js";
 // open the page bare — export still runs, rename, archive and delete refuse. chrome is
 // touched only
 // INSIDE the handler, so the import stays pure for the node tests; the tabs stand-in is
-// the seam they inject through. The popup closes itself once the handler settles —
-// before it could ever show the returned string — so that string exists only for the
-// tests, which pin it.
+// the seam they inject through. Non-`stay` commands close the popup once the handler
+// settles — their returned string exists for the tests — while `stay` commands (such as
+// YouTube and Play Books, which open inactive tabs) display their returned string in the
+// popup.
 const openSessionsPage = (hash) => async (tab, { tabs = chrome.tabs } = {}) => {
   const page = chrome.runtime.getURL("src/modules/claude-sessions/page.html");
   const query = tab && tab.id != null ? `?tab=${tab.id}` : "";
@@ -66,7 +67,7 @@ const openYouTubePage = async (tab, { tabs = chrome.tabs } = {}) => {
   const page = chrome.runtime.getURL("src/modules/youtube/page.html");
   const url = tab && tab.id != null ? `${page}?tab=${tab.id}` : page;
   await tabs.create({ url, active: false });
-  return "Opened the YouTube page.";
+  return "Opened the YouTube save page in a background tab — the save is starting now. Keep this YouTube tab in front while it runs so Chrome doesn't throttle it.";
 };
 
 // Like the YouTube page, the Play Books page drives the tab the popup matched (one
@@ -77,7 +78,7 @@ const openPlayBooksPage = async (tab, { tabs = chrome.tabs } = {}) => {
   const page = chrome.runtime.getURL("src/modules/playbooks/page.html");
   const url = tab && tab.id != null ? `${page}?tab=${tab.id}` : page;
   await tabs.create({ url, active: false });
-  return "Opened the Play Books page.";
+  return "Opened the Play Books export page in a background tab — switch to it to pick options and start the export. Keep this Play Books tab in front while it runs so Chrome doesn't throttle it.";
 };
 
 export const COMMANDS = {

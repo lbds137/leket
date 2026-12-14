@@ -371,7 +371,7 @@ test("ACSM downloads use acsmPauseMs (default 12s); plain exports, uploads, fail
   // purchase gaps: after acsm1 (12s), after plain1 (1.5s), after fail1 (1.5s), none after acsm2;
   // upload gaps: after u1 (1.5s), none after u2
   assert.deepEqual(h.log.pauses, [DEFAULT_ACSM_PAUSE_MS, PAUSE_MS, PAUSE_MS, PAUSE_MS]);
-  assert.ok(h.log.said.some((s) => /waiting 12s before the next book/.test(s)));
+  assert.ok(h.log.said.some((s) => /purchases: 1 of 4 — saved; 1 saved this run — waiting 12s before the next book/.test(s)));
 
   // custom pace (20s) and 0s pace (falls back to PAUSE_MS without waiting line)
   const h20 = harness({ library: { purchase: [book("p1"), book("p2")] }, kinds: ["purchase"], acsmPauseMs: 20000 });
@@ -399,18 +399,64 @@ test("ACSM downloads use acsmPauseMs (default 12s); plain exports, uploads, fail
   const rCross = await runExport(hCross.deps);
   assert.equal(rCross.ended, "done");
   assert.deepEqual(hCross.log.pauses, [DEFAULT_ACSM_PAUSE_MS], "pauses before family's first book after purchase ended on ACSM");
+
+  // Cross-kind ACSM gap subtracts time already spent in listBooks when now() returns ISO timestamps
+  let clockMs = Date.parse("2026-12-14T05:00:00.000Z");
+  const hSub = harness({
+    library: { purchase: [book("p1")], family: [book("f1")] },
+    kinds: ["purchase", "family"],
+    now: () => new Date(clockMs).toISOString(),
+  });
+  const origList = hSub.deps.listBooks;
+  hSub.deps.listBooks = async (kind) => {
+    if (kind === "family") clockMs += 5000;
+    return origList(kind);
+  };
+  await runExport(hSub.deps);
+  assert.deepEqual(hSub.log.pauses, [DEFAULT_ACSM_PAUSE_MS - 5000], "subtracts 5s spent listing family from 12s cross-kind gap");
+
+  // When listBooks already lasted at least the ACSM gap, no extra cross-kind pause runs
+  let clockLongMs = Date.parse("2026-12-14T05:00:00.000Z");
+  const hLong = harness({
+    library: { purchase: [book("p1")], family: [book("f1")] },
+    kinds: ["purchase", "family"],
+    now: () => new Date(clockLongMs).toISOString(),
+  });
+  const origLongList = hLong.deps.listBooks;
+  hLong.deps.listBooks = async (kind) => {
+    if (kind === "family") clockLongMs += 15000;
+    return origLongList(kind);
+  };
+  await runExport(hLong.deps);
+  assert.deepEqual(hLong.log.pauses, [], "skips cross-kind pause when listBooks already exceeded acsmPauseMs");
+});
+
+test("progress and ACSM-wait status lines distinguish list position from running saved/failed counts", async () => {
+  const h = harness({
+    library: { purchase: [book("f1", "Fail 1"), book("f2", "Fail 2"), book("ok1", "Saved Book"), book("ok2", "Next Book")] },
+    kinds: ["purchase"],
+    acsm: (id) => (id.startsWith("f") ? { ok: false, item: null } : { ok: true, item: ACSM }),
+  });
+  const r = await runExport(h.deps);
+  assert.equal(r.ended, "done");
+  assert.ok(h.log.said.includes("purchases: 1 of 4 — Fail 1"), "first book omits empty tally");
+  assert.ok(h.log.said.includes("purchases: 3 of 4 (0 saved this run, 2 failed) — Saved Book"), "active line shows running counts");
+  assert.ok(h.log.said.includes("purchases: 3 of 4 — saved; 1 saved this run, 2 failed — waiting 12s before the next book…"),
+    `wait line separates position from running tally (said: ${JSON.stringify(h.log.said)})`);
+  assert.ok(h.log.said.includes("purchases: 4 of 4 (1 saved this run, 2 failed) — Next Book"));
 });
 
 test("a purchase whose direct ACSM URLs 404 but Export button returns an ACSM saves as acsm-* and gets ACSM pacing", async () => {
   const NOT_FOUND = { ok: false, noAcsm: true, item: { mime: "text/html", fileSize: -1, finalUrl: "https://books.google.com/books/download/x", status: 404 } };
   const acceptFlags = [];
   const h = harness({
-    library: { purchase: [book("p1"), book("p2"), book("p3")], upload: [book("u1")] },
+    library: { purchase: [book("p1"), book("p2"), book("p3"), book("p4")], upload: [book("u1")] },
     kinds: ["purchase", "upload"],
-    acsm: (id) => (id === "p3" ? { ok: true, item: ACSM } : NOT_FOUND),
+    acsm: (id) => (id === "p4" ? { ok: true, item: ACSM } : NOT_FOUND),
     upload: (id) => ({
       p1: { press: { ok: true, format: "epub" }, item: { state: "complete", filename: "/d/Play Books/p1 (p1).acsm", mime: "application/vnd.adobe.adept+xml", fileSize: 953 } },
       p2: { press: { ok: true }, item: { state: "complete", filename: "/d/Play Books/p2 (p2).acsm", finalUrl: "https://books.google.com/books/download/book-pdf.acsm?id=p2", mime: "application/octet-stream", fileSize: 953 } },
+      p3: { press: { ok: true }, item: { state: "complete", filename: "/d/Play Books/p3 (p3).acsm", originalFilename: "Title-pdf.acsm", finalUrl: "https://books.google.com/books/download?id=p3", mime: "application/vnd.adobe.adept+xml", fileSize: 953 } },
       u1: { press: { ok: true }, item: { state: "complete", filename: "/d/Play Books/u1 (u1).pdf", mime: "application/pdf", fileSize: 5000 } },
     })[id],
   });
@@ -421,8 +467,9 @@ test("a purchase whose direct ACSM URLs 404 but Export button returns an ACSM sa
   assert.equal(h.log.discarded.length, 0, "Export-button ACSM is kept, not discarded");
   assert.deepEqual([r.state.p1.status, r.state.p1.kind, r.state.p1.format], ["downloaded", "purchase", "acsm-epub"]);
   assert.deepEqual([r.state.p2.status, r.state.p2.kind, r.state.p2.format], ["downloaded", "purchase", "acsm-pdf"]);
-  assert.deepEqual(acceptFlags, [["p1", true], ["p2", true], ["u1", false]]);
-  assert.deepEqual(h.log.pauses, [DEFAULT_ACSM_PAUSE_MS, DEFAULT_ACSM_PAUSE_MS], "Export-button ACSMs get ACSM pacing");
+  assert.deepEqual([r.state.p3.status, r.state.p3.kind, r.state.p3.format], ["downloaded", "purchase", "acsm-pdf"]);
+  assert.deepEqual(acceptFlags, [["p1", true], ["p2", true], ["p3", true], ["u1", false]]);
+  assert.deepEqual(h.log.pauses, [DEFAULT_ACSM_PAUSE_MS, DEFAULT_ACSM_PAUSE_MS, DEFAULT_ACSM_PAUSE_MS], "Export-button ACSMs get ACSM pacing");
 });
 
 test("an untyped small octet-stream .download on the Export fallback path is kept via sizeKnownBook, not misclassified as an ACSM", async () => {
@@ -516,6 +563,19 @@ test("pauseWithFallback falls back on injection failure or early return, skips f
     });
     assert.equal(fallbacks, 1);
     assert.deepEqual(sleeps, [60000]);
+  }
+
+  // 5. Default stopWait (omitted) and real default sleep finish cleanly without throwing
+  {
+    let fallbacks = 0;
+    const t0 = Date.now();
+    await pauseWithFallback(35, {
+      injectPause: async () => null,
+      onFallback: () => { fallbacks += 1; },
+    });
+    const elapsed = Date.now() - t0;
+    assert.equal(fallbacks, 1);
+    assert.ok(elapsed >= 25, `default sleep waited wall-clock time (elapsed=${elapsed}ms)`);
   }
 });
 

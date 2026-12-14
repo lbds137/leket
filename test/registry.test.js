@@ -205,12 +205,12 @@ test("youtube pages without a video id, and other hosts or schemes, do not match
   }
 });
 
-test("the youtube save command opens the module's own page inactive, with the tab id, and says so", async () => {
+test("the youtube save command opens the module's own page inactive, with the tab id, and stays open to say so", async () => {
   // like the chat outputs page, the page runs against the tab the popup matched
   // (driveYouTube is injected there via chrome.scripting), so the open carries its id
   // as a query — but the new tab is inactive: the YouTube tab must stay in front,
   // because Chrome throttles timers in a background tab and the comment loading is
-  // scroll-driven.
+  // scroll-driven. `stay: true` keeps the popup open so the user sees the notice.
   const created = [];
   globalThis.chrome = {
     runtime: { getURL: (p) => `chrome-extension://test-extension-id/${p}` },
@@ -221,8 +221,9 @@ test("the youtube save command opens the module's own page inactive, with the ta
     assert.ok(m && m.id === "youtube");
     assert.deepEqual(m.commands.map((c) => c.id), ["save"]);
     assert.equal(m.commands[0].label, "Save transcript and comments");
+    assert.equal(m.commands[0].stay, true);
     const said = await COMMANDS.youtube.save({ id: 7 }, { tabs });
-    assert.equal(said, "Opened the YouTube page.");
+    assert.equal(said, "Opened the YouTube save page in a background tab — the save is starting now. Keep this YouTube tab in front while it runs so Chrome doesn't throttle it.");
     assert.deepEqual(created, [
       { url: "chrome-extension://test-extension-id/src/modules/youtube/page.html?tab=7", active: false },
     ]);
@@ -242,7 +243,7 @@ test("the youtube save command without a tab opens the bare page and says so", a
   const tabs = { create: async (o) => { created.push(o); return { id: 9 }; } };
   try {
     const said = await COMMANDS.youtube.save(undefined, { tabs });
-    assert.equal(said, "Opened the YouTube page.");
+    assert.equal(said, "Opened the YouTube save page in a background tab — the save is starting now. Keep this YouTube tab in front while it runs so Chrome doesn't throttle it.");
     assert.deepEqual(created, [
       { url: "chrome-extension://test-extension-id/src/modules/youtube/page.html", active: false },
     ]);
@@ -278,15 +279,19 @@ test("the Play Books store, other paths, hosts and schemes do not match the play
   }
 });
 
-test("the playbooks export command opens the module's own page inactive, with the tab id, and says so", async () => {
+test("the playbooks export command opens the module's own page inactive, with the tab id, and stays open to say so", async () => {
   const created = [];
   globalThis.chrome = {
     runtime: { getURL: (p) => `chrome-extension://test-extension-id/${p}` },
   };
   const tabs = { create: async (o) => { created.push(o); return { id: 9 }; } };
   try {
-    assert.equal(await COMMANDS.playbooks.export({ id: 7 }, { tabs }), "Opened the Play Books page.");
-    assert.equal(await COMMANDS.playbooks.export(undefined, { tabs }), "Opened the Play Books page.");
+    const m = match("https://play.google.com/books");
+    assert.ok(m && m.id === "playbooks");
+    assert.equal(m.commands[0].stay, true);
+    const want = "Opened the Play Books export page in a background tab — switch to it to pick options and start the export. Keep this Play Books tab in front while it runs so Chrome doesn't throttle it.";
+    assert.equal(await COMMANDS.playbooks.export({ id: 7 }, { tabs }), want);
+    assert.equal(await COMMANDS.playbooks.export(undefined, { tabs }), want);
     assert.deepEqual(created, [
       { url: "chrome-extension://test-extension-id/src/modules/playbooks/page.html?tab=7", active: false },
       { url: "chrome-extension://test-extension-id/src/modules/playbooks/page.html", active: false },

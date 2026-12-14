@@ -54,13 +54,16 @@ const run = async () => {
       return;
     }
     // the video tab must be in front while the driver scrolls (Chrome throttles a
-    // background tab's timers); pressing "Save again" here just put it behind, so it
-    // comes forward first
-    say("Reading the transcript and comments from the YouTube tab, which Leket brings to the front… keep both tabs open and the video in front. Its own corner panel says how far along it is.");
-    try {
-      await chrome.tabs.update(tabId, { active: true });
-      await chrome.windows.update(tab.windowId, { focused: true });
-    } catch { /* the injection below reports a tab that's gone */ }
+    // background tab's timers); pressing "Save again" here put it behind, so bring it
+    // forward when it isn't already active (skipping windows.update on the initial
+    // background-tab launch keeps the toolbar popup open to show its notice)
+    say("Reading the transcript and comments from the YouTube tab… keep both tabs open and the video in front. Its own corner panel says how far along it is.");
+    if (!tab.active) {
+      try {
+        await chrome.tabs.update(tabId, { active: true });
+        await chrome.windows.update(tab.windowId, { focused: true });
+      } catch { /* the injection below reports a tab that's gone */ }
+    }
     // the panel mover, into the world the driver runs in, so its panel gets a Move
     // button; without it the panel simply stays in its corner
     try {
