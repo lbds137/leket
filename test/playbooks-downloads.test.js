@@ -501,7 +501,7 @@ test("armUploadWatch refuses mismatched books.google.com volume IDs, records onl
   const item = await waiting;
   assert.equal(item, null);
   assert.equal(d.listeners.naming.size, 0, "naming listener disarmed on cancelWait");
-  assert.deepEqual(watch.diagnostics(), { unmatchedHosts: ["storage.googleapis.com"], mismatchedId: "otherId" });
+  assert.deepEqual(watch.diagnostics(), { unmatchedHosts: ["storage.googleapis.com"], mismatchedId: "otherId", missingId: false });
 
   // After refusing a mismatched volume id, a matching download for wantId IS still claimed
   const d2 = fakeDownloads();
@@ -525,5 +525,56 @@ test("armUploadWatch refuses mismatched books.google.com volume IDs, records onl
   d2.emitChanged({ id: 52, state: { current: "complete" } });
   const matched = await wait2;
   assert.equal(matched.id, 52);
+  assert.equal(matched.state, "complete");
+});
+
+test("armUploadWatch with requireId refuses id-less Play Books downloads and still claims a matching ?id=", async () => {
+  const d = fakeDownloads();
+  const watch = armUploadWatch({ id: "wantId", title: "Wanted Book" }, { downloads: d.api, finishMs: 500, requireId: true });
+  let cancel;
+  const cancelWait = new Promise((r) => { cancel = r; });
+  const waiting = watch.wait(5000, { cancelWait });
+
+  // Id-less books.google.com and googleusercontent downloads are both refused when requireId is set
+  assert.equal(d.emitNaming({
+    id: 61,
+    finalUrl: "https://books.google.com/books/download/plain.epub",
+    mime: "application/epub+zip",
+    filename: "plain.epub",
+  }), undefined);
+  assert.equal(d.emitNaming({
+    id: 62,
+    finalUrl: "https://books.googleusercontent.com/books/content?req=abc",
+    mime: "application/epub+zip",
+    filename: "cdn.epub",
+  }), undefined);
+
+  cancel();
+  assert.equal(await waiting, null);
+  assert.deepEqual(watch.diagnostics(), { unmatchedHosts: [], mismatchedId: null, missingId: true });
+
+  // A matching ?id= download IS claimed even after an id-less download was refused
+  const d2 = fakeDownloads();
+  const w2 = armUploadWatch({ id: "wantId", title: "Wanted Book" }, { downloads: d2.api, finishMs: 500, requireId: true });
+  const wait2 = w2.wait(500);
+  assert.equal(d2.emitNaming({
+    id: 63,
+    finalUrl: "https://books.google.com/books/download/no-id.epub",
+    mime: "application/epub+zip",
+    filename: "no-id.epub",
+  }), undefined);
+  d2.store[64] = {
+    id: 64,
+    state: "in_progress",
+    url: "https://books.google.com/books/download/wanted.epub?id=wantId",
+    finalUrl: "https://books.googleusercontent.com/books/content?req=signed",
+    mime: "application/epub+zip",
+    filename: "wanted.epub",
+  };
+  assert.deepEqual(d2.emitNaming(d2.store[64]), { filename: "Play Books/Wanted Book (wantId).epub", conflictAction: "overwrite" });
+  d2.store[64] = { ...d2.store[64], state: "complete", filename: "/d/Play Books/Wanted Book (wantId).epub", fileSize: 5000 };
+  d2.emitChanged({ id: 64, state: { current: "complete" } });
+  const matched = await wait2;
+  assert.equal(matched.id, 64);
   assert.equal(matched.state, "complete");
 });

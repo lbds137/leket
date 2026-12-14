@@ -973,3 +973,63 @@ test("a listing that throws ends the run with its reason", async () => {
   assert.equal(r.ended, "list-failed");
   assert.ok(said.some((t) => /tab gone/.test(t)));
 });
+
+test("after an unsure Export fallback, later purchase/family Exports require ?id= and cut immediately if an id-less download arrives", async () => {
+  const seenOpts = [];
+  const h = harness({
+    library: { purchase: [book("p1"), book("p2"), book("p3")] },
+    kinds: ["purchase"],
+    acsm: () => ({ ok: false, noAcsm: true, item: { mime: "text/html", fileSize: -1, finalUrl: "https://books.google.com/books/download/x.acsm", status: 404 } }),
+    upload: (id) => {
+      if (id === "p1") return { press: { ok: true }, item: { noDownload: true } };
+      if (id === "p2") return { press: { ok: true }, item: { noDownload: true, missingId: true } };
+      return { press: { ok: true }, item: { state: "complete", mime: "application/epub+zip", filename: "p3.epub", fileSize: 1000 } };
+    },
+  });
+  const orig = h.deps.exportUpload;
+  h.deps.exportUpload = (b, opts) => { seenOpts.push([b.id, Boolean(opts && opts.requireId)]); return orig(b, opts); };
+  const r = await runExport(h.deps);
+  assert.deepEqual(seenOpts, [["p1", false], ["p2", true]], "p1 did not require ?id=, p2 did after p1 was unsure, and p3 was skipped after missingId cut");
+  assert.equal(r.ended, "export-unsure");
+  assert.match(r.state.p2.error, /id-less download was not claimed/);
+  assert.match(r.state.p3.error, /Export button skipped after earlier unsure downloads/);
+  assert.ok(r.notes.some((n) => /downloaded without a volume id/.test(n)));
+});
+
+test("a download that succeeds after navigating away during the grace window still triggers tab recovery", async () => {
+  const recovered = [];
+  const h = harness({
+    library: { purchase: [book("p1"), book("p2")] },
+    kinds: ["purchase"],
+    acsm: () => ({ ok: false, noAcsm: true, item: { mime: "text/html", fileSize: -1, finalUrl: "https://books.google.com/books/download/x.acsm", status: 404 } }),
+    upload: (id) => ({
+      press: { ok: true },
+      item: { state: "complete", mime: "application/epub+zip", filename: `${id}.epub`, fileSize: 1000, ...(id === "p1" ? { navigatedAway: true } : {}) },
+    }),
+  });
+  h.deps.recoverTab = async (kind) => { recovered.push(kind); };
+  const r = await runExport(h.deps);
+  assert.equal(r.ended, "done");
+  assert.equal(r.state.p1.status, "downloaded");
+  assert.equal(r.state.p2.status, "downloaded");
+  assert.deepEqual(recovered, ["purchase"], "tab is recovered after a post-navigation grace-window download");
+});
+
+test("unsure Export results do not count toward the consecutive sign-out failure stop", async () => {
+  // 4 hard failures + 2 unsure Export fallbacks + 1 success + 4 hard failures never hit MAX_FAILS_IN_A_ROW (5)
+  const ids = ["f1", "f2", "f3", "f4", "u1", "u2", "ok", "f5"];
+  const h = harness({
+    library: { purchase: ids.map((id) => book(id)) },
+    kinds: ["purchase"],
+    acsm: (id) => {
+      if (id === "ok") return { ok: true, item: ACSM };
+      if (id === "u1" || id === "u2") return { ok: false, noAcsm: true, item: { mime: "text/html", fileSize: -1, finalUrl: "https://books.google.com/books/download/x.acsm", status: 404 } };
+      return { ok: false, item: null };
+    },
+    upload: () => ({ press: { ok: true }, item: { noDownload: true } }),
+  });
+  const r = await runExport(h.deps);
+  assert.equal(r.ended, "done");
+  assert.equal(r.state.ok.status, "downloaded");
+  assert.equal(r.state.f5.status, "failed");
+});

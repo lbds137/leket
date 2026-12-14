@@ -195,9 +195,9 @@ async function start() {
         try { await chrome.downloads.removeFile(item.id); } catch { /* already gone */ }
         try { await chrome.downloads.erase({ id: item.id }); } catch { /* already gone */ }
       },
-      exportUpload: async (book, { acceptAcsm = false } = {}) => {
+      exportUpload: async (book, { acceptAcsm = false, requireId = false } = {}) => {
         disarmExportWatches();
-        watch = armUploadWatch(book, { downloads: chrome.downloads, acceptAcsm });
+        watch = armUploadWatch(book, { downloads: chrome.downloads, acceptAcsm, requireId });
         navWatch = armNavWatch();
         let pressed;
         try {
@@ -226,8 +226,11 @@ async function start() {
         }
         try {
           const item = await w.wait(ms, { cancelWait: nw ? nw.left : null });
-          if (item) return item;
-          const diag = w.diagnostics ? w.diagnostics() : { unmatchedHosts: [], mismatchedId: null };
+          if (item) {
+            const nav = await currentNavState(nw);
+            return nav.navigated ? { ...item, navigatedAway: true } : item;
+          }
+          const diag = w.diagnostics ? w.diagnostics() : { unmatchedHosts: [], mismatchedId: null, missingId: false };
           const nav = await currentNavState(nw);
           if (nav.tabGone) return { noDownload: true, tabCrashed: true };
           if (nav.navigated) {
@@ -239,6 +242,7 @@ async function start() {
             noDownload: true,
             ...(diag.unmatchedHosts.length ? { unmatchedHosts: diag.unmatchedHosts } : {}),
             ...(diag.mismatchedId ? { mismatchedId: diag.mismatchedId } : {}),
+            ...(diag.missingId ? { missingId: true } : {}),
           };
         } finally {
           if (nw) nw.disarm();
