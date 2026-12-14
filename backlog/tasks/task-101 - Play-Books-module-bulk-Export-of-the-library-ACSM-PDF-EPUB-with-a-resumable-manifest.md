@@ -3,10 +3,10 @@ id: TASK-101
 title: >-
   Play Books module: bulk Export of the library (ACSM/PDF/EPUB) with a resumable
   manifest
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-14T00:29:18Z'
-updated_date: '2026-12-14T00:57:00Z'
+updated_date: '2026-12-14T01:37:02Z'
 labels:
   - playbooks
   - module
@@ -32,4 +32,6 @@ TODO driver.js: precheck no visible menu/dialog before trigger (Escape once, els
 TODO tests: driver test /m flag (it was a no-op); run tests for throw->stop, no-download->stop, timeout no-fallthrough, retry order/streak.
 TODO smoke: decoy mat-button trap before Cancel in su3; Escape listener on body; traps via sendBeacon; spC error text + its ACSM URLs requested; page opened inactive; Hebrew upload su4 (ייצוא / ייצוא כקובץ PDF).
 Then: cloud-test + record on the exact tree; red-proof E (click first mat-button) on the final tree; post both red results on PR; one push. Carried lows: CLAUDE.md hand module list; show-all-already-on test.
+
+PR #350 round 2 (11233d2+): run.js/page.js/driver.js/tests/smoke above are DONE (round 1 pushed 45f8526, cloud green pb6). Superseded: an unsure upload no longer ENDS the run; it stops the uploads only and the run goes on to family-shared books (their downloads are tracked by id; the upload watch is disarmed on timeout). Untyped non-empty uploads stay in the downloads (failure says so). show-all-stuck note surfaced; per-kind counts pluralised; manifest title sort fixed to the en locale. Open: DRM-free purchase answer (see the follow-up task); first real run on her library.
 <!-- SECTION:NOTES:END -->
