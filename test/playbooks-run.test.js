@@ -129,7 +129,7 @@ test("uploads press their own Export and take the format from the file Chrome sa
   assert.equal(r.ended, "done");
 });
 
-test("an upload whose press may have happened without a download ends the run there", async () => {
+test("an upload whose press may have happened without a download stops the uploads, not the run", async () => {
   for (const u1 of [{ press: { ok: true }, item: null }, { throws: new Error("the Play Books tab stopped answering") }]) {
     const h = harness({ library: { upload: [book("u1"), book("u2")], family: [book("f1")] }, kinds: ["upload", "family"] });
     h.deps.exportUpload = async (b) => {
@@ -141,17 +141,40 @@ test("an upload whose press may have happened without a download ends the run th
     const r = await runExport(h.deps);
     assert.equal(r.ended, "upload-unsure");
     assert.deepEqual(h.log.pressed, ["u1"], "the next upload is never pressed");
-    assert.deepEqual(h.log.listed, ["upload"], "nor is the next kind listed");
+    assert.deepEqual(h.log.listed, ["upload", "family"], "family-shared books follow their downloads by id, so they still go");
     assert.equal(r.state.u1.status, "failed");
-    assert.match(summary(r), /allow it; then start again/);
+    assert.equal(r.state.f1.status, "downloaded");
+    assert.match(summary(r), /^Finished, except the uploads\..*no more uploads were pressed this run.*allow it; then start again\./);
   }
+});
+
+test("an untyped upload stays in the downloads and the failure says so", async () => {
+  const h = harness({
+    library: { upload: [book("u1"), book("u2")] },
+    upload: (id) => ({
+      u1: { press: { ok: true }, item: { state: "complete", filename: "/d/Play Books/u1 (u1).download", mime: "application/octet-stream", fileSize: 5000 } },
+      u2: { press: { ok: true }, item: { state: "complete", filename: "/d/u2.download", mime: "application/octet-stream", fileSize: 0 } },
+    })[id],
+  });
+  const r = await runExport(h.deps);
+  assert.match(r.state.u1.error, /couldn't tell whether the download is a PDF or an EPUB .*kept as u1 \(u1\)\.download$/);
+  assert.equal(r.state.u2.status, "failed");
+  assert.equal(h.log.discarded.length, 1, "only the empty file goes");
+});
+
+test("the summary says when show all was already on and the list didn't come back", async () => {
+  const h = harness({ library: { upload: [] }, kinds: ["upload"] });
+  h.deps.listBooks = async () => ({ books: [book("u1")], note: "show-all-stuck" });
+  h.deps.exportUpload = async () => ({ ok: false, reason: "x" });
+  const r = await runExport(h.deps);
+  assert.match(summary(r), /Listed 1 upload\. Play Books' “show all” was already on and didn't come back to the full list, so this run listed only 1 upload — start again to take the rest\./);
 });
 
 test("the summary lists what each filter showed, and says when show all didn't grow the list", async () => {
   const h = harness({ library: { purchase: [book("p1")], upload: [] }, kinds: ["purchase", "upload"] });
   h.deps.listBooks = async (kind) => ({ books: kind === "purchase" ? [book("p1")] : [], note: kind === "purchase" ? "show-all-no-growth" : "" });
   const r = await runExport(h.deps);
-  assert.match(summary(r), /Listed 1 purchases, 0 uploads\. Play Books showed only the first 1 purchases — if you have more, start again\./);
+  assert.match(summary(r), /Listed 1 purchase, 0 uploads\. Play Books showed only the first 1 purchase — if you have more, start again\./);
 });
 
 test("no pause follows a kind's last book", async () => {

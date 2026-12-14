@@ -35,6 +35,7 @@ export const PAUSE_MS = 1500;
 export const UPLOAD_START_MS = 30 * 1000;
 
 const KIND_WORD = { purchase: "purchases", upload: "uploads", family: "family-shared books" };
+const KIND_ONE = { purchase: "purchase", upload: "upload", family: "family-shared book" };
 
 // A purchase or family-shared book through the ACSM endpoint: the EPUB first. Only an
 // answer that is no ACSM says the book has no EPUB, so only that moves on to the PDF; a
@@ -67,8 +68,11 @@ async function saveAcsm(deps, book, authuser) {
 
 // An upload through its own Export button. When the press may have happened but no
 // download was claimed for it — the tab stopped answering mid-press, or no download
-// started in time — a late download could still arrive and be taken for the next book,
-// so the run ends there (`unsure`) and the next run starts over at this book.
+// started in time — a late download could still arrive while the next upload's watcher
+// is armed and be taken for that book, so the run presses no more uploads (`unsure`).
+// Purchases and family-shared books follow their own downloads by id, so the run goes
+// on to them. The book is recorded failed: the next run retries it after the uploads
+// no run has tried yet.
 async function saveUpload(deps, book) {
   let pressed;
   try {
@@ -82,8 +86,20 @@ async function saveUpload(deps, book) {
   if (item.state !== "complete") return { status: "failed", error: "the download was interrupted" };
   const format = bookFormatOf(item);
   if (format) return { status: "downloaded", format };
+  // untyped, with a name that says nothing either: it may well be the book, so it stays
+  // in the downloads for the user to look at; a typed page or an empty file goes
+  if (sizeKnownBook(item)) {
+    return { status: "failed", error: `Chrome couldn't tell whether the download is a PDF or an EPUB (${describeDownload(item)}); it was kept as ${String(item.filename || "").split(/[\\/]/).pop()}` };
+  }
   await deps.discard(item);
   return { status: "failed", error: `the download was neither a PDF nor an EPUB (${describeDownload(item)})` };
+}
+
+// an untyped download with something in it: neither a page nor an empty file
+function sizeKnownBook(item) {
+  const mime = String((item && item.mime) || "").split(";")[0].trim().toLowerCase();
+  const size = Number(item && (item.fileSize ?? item.totalBytes));
+  return (mime === "" || mime === "application/octet-stream") && size !== 0;
 }
 
 export async function runExport(deps, { authuser = "0" } = {}) {
@@ -94,6 +110,7 @@ export async function runExport(deps, { authuser = "0" } = {}) {
   const listed = {};
   const notes = [];
   let ended = "done";
+  let uploadsCut = false;
 
   outer:
   for (const kind of deps.kinds) {
@@ -110,7 +127,8 @@ export async function runExport(deps, { authuser = "0" } = {}) {
     }
     const books = (got && got.books) || [];
     listed[kind] = books.length;
-    if (got && got.note === "show-all-no-growth") notes.push(`Play Books showed only the first ${books.length} ${KIND_WORD[kind]} — if you have more, start again`);
+    if (got && got.note === "show-all-no-growth") notes.push(`Play Books showed only the first ${plural(books.length, KIND_ONE[kind])} — if you have more, start again`);
+    if (got && got.note === "show-all-stuck") notes.push(`Play Books' “show all” was already on and didn't come back to the full list, so this run listed only ${plural(books.length, KIND_ONE[kind])} — start again to take the rest`);
     // books no run has tried come first; ones an earlier run failed are retried last
     const fresh = books.filter((b) => !state[b.id]);
     const retry = books.filter((b) => state[b.id] && !isDone(state[b.id]));
@@ -133,7 +151,11 @@ export async function runExport(deps, { authuser = "0" } = {}) {
       await deps.save(state);
       handled += 1;
       thisRun[result.status] += 1;
-      if (unsure) { ended = "upload-unsure"; break outer; }
+      if (unsure) {
+        uploadsCut = true;
+        notes.push("One upload's Export didn't lead to a download Leket could follow, so no more uploads were pressed this run (a late file mustn't be taken for the next one). If Chrome asked whether Play Books may download several files, allow it; then start again");
+        break;
+      }
       // a book an earlier run failed failing again says nothing new about the session
       if (result.status === "downloaded") failsInARow = 0;
       else if (!isRetry) failsInARow += 1;
@@ -141,6 +163,7 @@ export async function runExport(deps, { authuser = "0" } = {}) {
       if (i < todo.length - 1) await deps.pause(PAUSE_MS);
     }
   }
+  if (uploadsCut && ended === "done") ended = "upload-unsure";
   return { ended, state, thisRun, listed, notes, counts: counts(state) };
 }
 
@@ -151,13 +174,13 @@ export function summary({ ended, thisRun, listed = {}, notes = [], counts: c }) 
     thisRun.failed ? `${thisRun.failed} failed` : "",
     thisRun.skipped ? `${thisRun.skipped} already done` : "",
   ].filter(Boolean).join(", ");
-  const found = Object.entries(listed).map(([k, n]) => `${n} ${KIND_WORD[k]}`).join(", ");
+  const found = Object.entries(listed).map(([k, n]) => plural(n, KIND_ONE[k])).join(", ");
   const lead = {
     done: "Finished.",
     stopped: "Stopped.",
     limit: "Stopped at the number of books you asked for.",
     fails: `Stopped after ${MAX_FAILS_IN_A_ROW} failures in a row — check that you're still signed in to Play Books and that Chrome isn't blocking downloads from it, then start again.`,
-    "upload-unsure": "Stopped: an upload's Export didn't lead to a download Leket could follow, so a late one can't be filed under the next book. If Chrome asked whether Play Books may download several files, allow it; then start again.",
+    "upload-unsure": "Finished, except the uploads.",
     "list-failed": "Stopped: the library couldn't be listed.",
   }[ended] || "Finished.";
   return [
