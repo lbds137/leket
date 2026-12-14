@@ -1,6 +1,7 @@
 // src/modules/registry.js: what the popup offers for a tab's URL.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { MODULES, match, POST_PATHNAME, MESSENGER_PATHNAME, FACEBOOK_MESSAGES_PATHNAME } from "../src/modules/registry.js";
 import { COMMANDS } from "../src/popup/commands.js";
 
@@ -443,4 +444,12 @@ test("the replika save command without a tab opens the bare page and says so", a
   } finally {
     delete globalThis.chrome; // the stub never leaks past this test
   }
+});
+
+test("CLAUDE.md lists the exact modules in the registry", () => {
+  const claude = readFileSync(new URL("../CLAUDE.md", import.meta.url), "utf8");
+  const m = claude.match(/\(`src\/modules\/registry\.js`\):\s*([\s\S]*?)\./);
+  assert.ok(m, "CLAUDE.md module list line not found");
+  const listed = m[1].replace(/\s+/g, " ").trim().split(/,\s*|\s+and\s+/);
+  assert.deepEqual(listed, MODULES.map((mod) => mod.title));
 });

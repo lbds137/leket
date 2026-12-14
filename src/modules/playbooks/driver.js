@@ -65,7 +65,7 @@ export async function listLibrary(opts) {
     if (last < before) {
       const again = document.querySelector("div.page-controls button.pagination-toggle-button");
       if (again) again.click();
-      const backUntil = Date.now() + 30000;
+      const backUntil = Date.now() + (opts.backMs || 30000);
       while (cards().length < before && Date.now() < backUntil) await sleep(stepMs * 2);
       note = cards().length < before ? "show-all-stuck" : "show-all-was-on";
     } else if (last === before) note = "show-all-no-growth";
