@@ -194,7 +194,7 @@ async function start() {
         try {
           pressed = await inject(exportUpload, [book.id, {}], 60 * 1000);
         } catch (err) {
-          // the run ends here (it can't know whether Export was pressed); the watcher
+          // the uploads stop here (it can't know whether Export was pressed); the watcher
           // goes with it
           watch.disarm();
           watch = null;
