@@ -2369,9 +2369,11 @@ async function scenarios(cdp, downloads) {
     }
     const m = JSON.parse(readFileSync(mfile, "utf8"));
     const row = (id) => m.books.find((b) => b.id === id) || {};
+    // a failed row carries its error, so an unexpected failure says why in the log
     const got = ["spA", "spB", "spC", "su1", "su2", "su3", "su4", "sf1"].map((id) => `${id}:${row(id).status}/${row(id).format}`).join(" ");
+    const why = ["su1", "su4", "spA", "spB", "sf1"].filter((id) => row(id).status === "failed").map((id) => `${id}: ${row(id).error}`).join("; ");
     check(got === "spA:downloaded/acsm-epub spB:downloaded/acsm-pdf spC:failed/null su1:downloaded/pdf su2:failed/null su3:failed/null su4:downloaded/epub sf1:downloaded/acsm-epub",
-      `playbooks: the manifest records each book's outcome (${got})`);
+      `playbooks: the manifest records each book's outcome (${got})${why ? ` — ${why}` : ""}`);
     check(m.counts.total === 108 && row("spA").title === "Smoke Purchase A" && row("spA").author === "Smoke Author" && row("su1").kind === "upload" && row("sf1").kind === "family",
       `playbooks: the manifest has every book with its title, author and kind (${m.counts.total} books)`);
     check(/language Leket knows/.test(row("su2").error || "") && /no PDF or EPUB/.test(row("su3").error || ""),
