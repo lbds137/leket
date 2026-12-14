@@ -148,8 +148,9 @@ async function saveAcsm(deps, book, authuser, { kind = "purchase", uiCut = "", r
 // in a row per kind. When no download starts while still on Play Books, uploads stop
 // after one unsure result (upload URLs carry no volume id to guard against late claims),
 // while purchase/family Export fallbacks tolerate up to MAX_EXPORT_UNSURE_IN_A_ROW in a
-// row per kind and switch armUploadWatch to requireId: true after the first unsure so an
-// id-less late download cannot be misattributed to a later book.
+// row per kind and switch armUploadWatch to requireId: true after the first unsure so
+// id-less downloads are refused on later purchase/family Exports and uploads (which carry
+// no ?id=) are skipped for the rest of the run.
 function navigationOutcome(url) {
   const navKind = url ? classifyNavigationUrl(url) : "other";
   const where = describePageUrl(url);
@@ -286,8 +287,11 @@ export async function runExport(deps, { authuser = "0" } = {}) {
   for (const kind of deps.kinds) {
     if (deps.stopped()) { ended = "stopped"; break; }
     if (deps.limit != null && handled >= deps.limit) { ended = "limit"; break; }
-    if (kind === "upload" && globalUiCut) {
+    if (kind === "upload" && (globalUiCut || requireExportId)) {
       uploadsCut = true;
+      if (!globalUiCut && requireExportId) {
+        notes.push("An earlier Export didn't start a download Leket could follow, so uploads were skipped this run (a late file mustn't be taken for an upload) — start again to export your uploads");
+      }
       continue;
     }
     deps.say(`Listing your ${KIND_WORD[kind]}…`);

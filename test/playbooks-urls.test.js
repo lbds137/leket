@@ -197,6 +197,7 @@ test("describePageUrl strips queries/hashes/data payloads, handles withheld URLs
   assert.equal(describePageUrl(null), "another page (outside Play Books)");
   assert.equal(describePageUrl("https://books.googleusercontent.com/books/content?req=secret#frag"), "books.googleusercontent.com/books/content");
   assert.equal(describePageUrl("https://WWW.GOOGLE.COM/sorry/index?continue=secret"), "www.google.com/sorry/index");
+  assert.equal(describePageUrl("https://sso.example.com/u/alice/token123?x=1"), "sso.example.com");
   assert.equal(describePageUrl("chrome-error://chromewebdata/"), "chrome-error://chromewebdata/");
   assert.equal(describePageUrl("about:blank"), "about:blank");
   assert.equal(describePageUrl("data:text/html,secret-payload"), "data:");
