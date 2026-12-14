@@ -5,6 +5,20 @@ import { saveName, isAcsm, bookFormatOf, fromBookHost } from "./urls.js";
 
 export const ACSM_TIMEOUT_MS = 3 * 60 * 1000;
 export const UPLOAD_FINISH_MS = 30 * 60 * 1000;
+const ACSM_PARSE_MAX_BYTES = 256 * 1024;
+
+// Extract the <expiration> timestamp from an Adobe ADEPT ACSM XML document and normalize
+// it to an ISO-8601 UTC string, or null when missing/unparseable.
+export function parseAcsmExpiration(xml) {
+  if (typeof xml !== "string" || !xml) return null;
+  const stripped = xml.replace(/<!--[\s\S]*?-->/g, "");
+  const m = /<(?:[A-Za-z0-9_.-]+:)?expiration(?:\s[^>]*)?>\s*([^<]+?)\s*<\/(?:[A-Za-z0-9_.-]+:)?expiration>/i.exec(stripped);
+  if (!m) return null;
+  const raw = m[1].trim();
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw)) return null;
+  const ms = Date.parse(raw);
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+}
 
 function isOnBooksHost(url) {
   try {
@@ -28,7 +42,7 @@ export function classifyAcsmResponse({ status, ok, mime = "", size = -1, finalUr
     return { ok: false, noAcsm: onBooksHost, item: { mime: cleanMime, fileSize: -1, finalUrl, status: 404 } };
   }
   if (!ok) {
-    return { ok: false, item: { mime: cleanMime, fileSize: -1, finalUrl, status }, noWord: false };
+    return { ok: false, item: { mime: cleanMime, fileSize: -1, finalUrl, status } };
   }
   const item = { mime: cleanMime, fileSize: size, finalUrl, status };
   if (!isAcsm(item)) {
@@ -76,6 +90,15 @@ export async function downloadAcsm(req, {
   const checked = classifyAcsmResponse({ status: res.status, ok: true, mime, size: blob.size, finalUrl });
   if (!checked.ok) return checked;
 
+  let expiresAt = null;
+  if (blob.size <= ACSM_PARSE_MAX_BYTES && typeof blob.text === "function") {
+    try {
+      expiresAt = parseAcsmExpiration(await blob.text());
+    } catch {
+      expiresAt = null;
+    }
+  }
+
   const blobUrl = createObjectURL(blob);
   try {
     let id = null;
@@ -92,7 +115,7 @@ export async function downloadAcsm(req, {
       }
       return { ok: false, item: null, noWord: true };
     }
-    if (ok === true) return { ok: true, item: checked.item, noWord: false };
+    if (ok === true) return { ok: true, item: checked.item, noWord: false, ...(expiresAt ? { expiresAt } : {}) };
     // trackDownload resolves false without calling onStart when downloads.download() rejects
     if (id == null) return { ok: false, item: null, noWord: false, refused: true };
     return { ok: false, item: checked.item, noWord: false };

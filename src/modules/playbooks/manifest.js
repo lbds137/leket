@@ -17,26 +17,50 @@ export const FORMATS = ["acsm-epub", "acsm-pdf", "epub", "pdf"];
 // retried on the next run (after the books no run has tried yet).
 export const STATUSES = ["downloaded", "failed"];
 const FINAL = new Set(["downloaded"]);
+// Fallback lifetime for older acsm-* entries saved before expiresAt was parsed from XML.
+export const ACSM_FALLBACK_TTL_MS = 60 * 60 * 1000;
+
+// true when a downloaded acsm-* entry's fulfillment token is expired at nowMs
+export function isExpiredAcsm(entry, nowMs) {
+  if (!entry || entry.status !== "downloaded") return false;
+  if (entry.format !== "acsm-epub" && entry.format !== "acsm-pdf") return false;
+  if (!Number.isFinite(nowMs)) return false;
+  if (entry.expiresAt) {
+    const exp = Date.parse(entry.expiresAt);
+    if (Number.isFinite(exp)) return exp <= nowMs;
+  }
+  if (entry.at) {
+    const at = Date.parse(entry.at);
+    if (Number.isFinite(at)) return at + ACSM_FALLBACK_TTL_MS <= nowMs;
+  }
+  return true;
+}
 
 // true when a resumed run should leave this book alone
-export function isDone(entry) {
-  return !!entry && FINAL.has(entry.status);
+export function isDone(entry, { redownloadExpired = false, nowMs } = {}) {
+  if (!entry || !FINAL.has(entry.status)) return false;
+  if (redownloadExpired && isExpiredAcsm(entry, nowMs)) return false;
+  return true;
 }
 
 const text = (s) => (s == null ? "" : String(s)).replace(/\s+/g, " ").trim();
 
 // one book's record, normalized; throws on an entry the run should never have built, so a
 // bad record is a red test, not a silent row
-export function makeEntry({ id, title, author, kind, source = null, format = null, status, error = "", at }) {
+export function makeEntry({ id, title, author, kind, source = null, format = null, status, error = "", at, expiresAt = null }) {
   if (!id || typeof id !== "string") throw new Error("a book entry needs its volume id");
   if (!ENTRY_KINDS.includes(kind)) throw new Error(`unknown kind: ${kind}`);
   if (source != null && !KINDS.includes(source)) throw new Error(`unknown source: ${source}`);
   if (!STATUSES.includes(status)) throw new Error(`unknown status: ${status}`);
   if (format != null && !FORMATS.includes(format)) throw new Error(`unknown format: ${format}`);
+  if (expiresAt != null && (typeof expiresAt !== "string" || !Number.isFinite(Date.parse(expiresAt)))) {
+    throw new Error(`invalid expiresAt: ${expiresAt}`);
+  }
   const entry = { id, title: text(title), author: text(author), kind, format, status };
   if (source != null) entry.source = source;
   if (error) entry.error = text(error);
   if (at) entry.at = at;
+  if (expiresAt != null) entry.expiresAt = expiresAt;
   return entry;
 }
 

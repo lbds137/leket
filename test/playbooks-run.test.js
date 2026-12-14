@@ -2,20 +2,21 @@
 // the Books tab.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { runExport, summary, MAX_FAILS_IN_A_ROW } from "../src/modules/playbooks/run.js";
+import { runExport, summary, MAX_FAILS_IN_A_ROW, MAX_NO_EXPORT_IN_A_ROW } from "../src/modules/playbooks/run.js";
 
 const ACSM = { mime: "application/vnd.adobe.adept+xml", fileSize: 900 };
 const HTML = { mime: "text/html", fileSize: 4000 };
 
 // a run's deps: `library` maps kind → books; `acsm(id, format)` → what the URL download
 // gives; `upload(id)` → { press, item }
-function harness({ library = {}, acsm = () => ({ ok: true, item: ACSM }), upload = () => ({ press: { ok: true }, item: { state: "complete", filename: "x.pdf" } }), stored = {}, kinds = ["purchase", "upload", "family"], limit = null, stopAfter = Infinity } = {}) {
+function harness({ library = {}, acsm = () => ({ ok: true, item: ACSM }), upload = () => ({ press: { ok: true }, item: { state: "complete", filename: "x.pdf" } }), stored = {}, kinds = ["purchase", "upload", "family"], limit = null, redownloadExpired = false, now = () => "T", stopAfter = Infinity } = {}) {
   const log = { downloads: [], discarded: [], saves: 0, listed: [], pressed: [] };
   let state = stored;
   let pending = null;
   const deps = {
     kinds,
     limit,
+    redownloadExpired,
     load: async () => state,
     save: async (s) => { state = s; log.saves += 1; },
     listBooks: async (kind) => { log.listed.push(kind); return { books: library[kind] || [] }; },
@@ -29,7 +30,7 @@ function harness({ library = {}, acsm = () => ({ ok: true, item: ACSM }), upload
     awaitUpload: async () => pending,
     pause: async () => {},
     stopped: () => log.downloads.length + log.pressed.length >= stopAfter,
-    now: () => "T",
+    now,
     say: () => {},
   };
   return { deps, log, state: () => state };
@@ -98,6 +99,8 @@ test("404/HTML with no Export option never triggers the five-failure stop, while
   const r404 = await runExport(h404.deps);
   assert.equal(r404.ended, "done", "eight 404/HTML books with no Export option must not trip the signed-out safety stop");
   assert.equal(r404.state.f1.status, "downloaded", "later kinds still run");
+  assert.equal(r404.notes.length, 1, "one advisory note warns when noExportLabel repeats on purchase fallbacks");
+  assert.match(r404.notes[0], /5 books in a row had no Export menu item/);
 
   const hFallbackFail = harness({
     library: { purchase: ids, family: [book("f1")] },
@@ -126,13 +129,24 @@ test("an unsure Export fallback on a DRM-free purchase cuts further Export press
     upload: () => ({ press: { ok: true }, item: null }),
   });
   const r = await runExport(h.deps);
-  assert.equal(r.ended, "export-unsure");
+  assert.equal(r.ended, "export-and-upload-unsure");
   assert.deepEqual(h.log.pressed, ["p1"], "neither p2 nor u1 is pressed after p1 went unsure");
   assert.equal(r.state.p1.status, "failed");
   assert.match(r.state.p2.error, /skipped after an earlier unsure download/);
   assert.equal(r.state.p3.status, "downloaded", "normal ACSM purchase still runs");
   assert.equal(r.state.f1.status, "downloaded", "family ACSM still runs");
-  assert.match(summary(r), /^Finished, except some Export-button books\./);
+  assert.match(summary(r), /^Finished, except the uploads and some Export-button books\./);
+
+  // purchases-only run with an unsure Export fallback names only Export-button books
+  const hOnly = harness({
+    library: { purchase: [book("p1"), book("p2")] },
+    kinds: ["purchase"],
+    acsm: () => NOT_FOUND,
+    upload: () => ({ press: { ok: true }, item: null }),
+  });
+  const rOnly = await runExport(hOnly.deps);
+  assert.equal(rOnly.ended, "export-unsure");
+  assert.match(summary(rOnly), /^Finished, except some Export-button books\./);
 });
 
 test("a DRM-free family book saved via Export preserves source: family alongside kind: plain", async () => {
@@ -188,11 +202,91 @@ test("an unknown UI language on a DRM-free purchase cuts Export fallbacks and up
     upload: () => ({ press: { ok: false, noExportLabel: true, unknownLang: true, lang: "de", reason: 'no menu item reads as Export' }, item: null }),
   });
   const r = await runExport(h.deps);
-  assert.equal(r.ended, "export-unsure");
+  assert.equal(r.ended, "export-and-upload-unsure");
   assert.deepEqual(h.log.pressed, ["p1"]);
   assert.match(r.state.p2.error, /skipped after an earlier unknown UI language/);
   assert.equal(r.state.p3.status, "downloaded");
-  assert.match(summary(r), /^Finished, except some Export-button books\..*language Leket doesn't know \(de\)/);
+  assert.match(summary(r), /^Finished, except the uploads and some Export-button books\..*language Leket doesn't know \(de\)/);
+});
+
+test("noExportLabel on uploads never trips the signed-out stop, and cuts uploads after MAX_NO_EXPORT_IN_A_ROW in a row", async () => {
+  const uploads = Array.from({ length: 8 }, (_, i) => book(`u${i}`));
+  const h = harness({
+    library: { upload: uploads, family: [book("f1")] },
+    kinds: ["upload", "family"],
+    upload: () => ({ press: { ok: false, noExportLabel: true, reason: "no Export" }, item: null }),
+  });
+  const r = await runExport(h.deps);
+  assert.equal(r.ended, "upload-unsure");
+  assert.equal(h.log.pressed.length, MAX_NO_EXPORT_IN_A_ROW);
+  assert.equal(r.state.f1.status, "downloaded", "later kinds still run");
+  assert.match(summary(r), /^Finished, except the uploads\..*5 uploads in a row/);
+});
+
+test("ACSM expiresAt is stored on acsm-* entries and opt-in redownloadExpired refreshes only expired ACSMs", async () => {
+  const NOW = "2026-12-14T05:00:00.000Z";
+  const FRESH_EXP = "2026-12-14T06:00:00.000Z";
+  const stored = {
+    exp1: { id: "exp1", title: "Expired Explicit", author: "", kind: "purchase", format: "acsm-epub", status: "downloaded", at: "2026-12-14T03:00:00.000Z", expiresAt: "2026-12-14T04:00:00.000Z" },
+    exp2: { id: "exp2", title: "Expired Legacy", author: "", kind: "purchase", format: "acsm-pdf", status: "downloaded", at: "2026-12-14T03:30:00.000Z" },
+    live: { id: "live", title: "Still Valid", author: "", kind: "purchase", format: "acsm-epub", status: "downloaded", at: "2026-12-14T03:00:00.000Z", expiresAt: "2026-12-14T05:30:00.000Z" },
+    plain1: { id: "plain1", title: "Plain Book", author: "", kind: "plain", source: "purchase", format: "epub", status: "downloaded", at: "2020-01-01T00:00:00.000Z" },
+    fail1: { id: "fail1", title: "Failed Book", author: "", kind: "purchase", format: null, status: "failed", error: "old" },
+    u1: { id: "u1", title: "Upload", author: "", kind: "upload", format: "pdf", status: "downloaded", at: "2020-01-01T00:00:00.000Z" },
+  };
+  const library = {
+    purchase: [book("exp1"), book("exp2"), book("live"), book("plain1"), book("fail1"), book("new1")],
+    upload: [book("u1")],
+  };
+
+  // off by default: expired ACSMs stay skipped
+  const hOff = harness({
+    library,
+    kinds: ["purchase", "upload"],
+    stored,
+    now: () => NOW,
+    acsm: () => ({ ok: true, item: ACSM, expiresAt: FRESH_EXP }),
+  });
+  const rOff = await runExport(hOff.deps);
+  assert.deepEqual(hOff.log.downloads.map((d) => new URL(d.url).searchParams.get("id")), ["new1", "fail1"]);
+  assert.equal(rOff.thisRun.skipped, 5);
+  assert.equal(rOff.state.new1.expiresAt, FRESH_EXP);
+
+  // opted in: fresh first, then expired ACSMs, then prior failures; unexpired/plain/uploads stay skipped
+  const hOn = harness({
+    library,
+    kinds: ["purchase", "upload"],
+    stored,
+    redownloadExpired: true,
+    now: () => NOW,
+    acsm: () => ({ ok: true, item: ACSM, expiresAt: FRESH_EXP }),
+  });
+  const rOn = await runExport(hOn.deps);
+  assert.deepEqual(hOn.log.downloads.map((d) => new URL(d.url).searchParams.get("id")), ["new1", "exp1", "exp2", "fail1"]);
+  assert.equal(hOn.log.pressed.length, 0, "uploads are never re-downloaded by redownloadExpired");
+  assert.equal(rOn.thisRun.skipped, 3, "live ACSM, plain purchase, and upload stayed skipped");
+  assert.equal(rOn.state.exp1.expiresAt, FRESH_EXP);
+  assert.equal(rOn.state.exp2.expiresAt, FRESH_EXP);
+  assert.equal(rOn.state.plain1.expiresAt, undefined);
+
+  // failures while re-downloading expired ACSMs still count toward MAX_FAILS_IN_A_ROW
+  const expiredBooks = Array.from({ length: 8 }, (_, i) => book(`e${i}`));
+  const expiredStored = Object.fromEntries(expiredBooks.map((b) => [b.id, {
+    id: b.id, title: b.title, author: "", kind: "purchase", format: "acsm-epub", status: "downloaded",
+    at: "2026-12-14T03:00:00.000Z", expiresAt: "2026-12-14T04:00:00.000Z",
+  }]));
+  const hFail = harness({
+    library: { purchase: expiredBooks },
+    kinds: ["purchase"],
+    stored: expiredStored,
+    redownloadExpired: true,
+    now: () => NOW,
+    acsm: () => ({ ok: false, item: null }),
+  });
+  const rFail = await runExport(hFail.deps);
+  assert.equal(rFail.ended, "fails");
+  assert.equal(hFail.log.downloads.length, MAX_FAILS_IN_A_ROW);
+  assert.equal(rFail.state.e5.status, "downloaded", "unreached expired books keep their prior record");
 });
 
 test("a 30-minute upload timeout reports the timeout and moves on to the next upload", async () => {

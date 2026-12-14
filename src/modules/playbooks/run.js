@@ -5,20 +5,22 @@
 // stopped, crashes or loses the tab resumes where it left off.
 //
 // deps:
-//   kinds            the kinds to export, in order (subset of KINDS)
-//   limit            stop after this many books saved or failed this run (null: all)
-//   load() / save(s) the stored state (an object keyed by volume id)
-//   listBooks(kind)  → { books: [{ id, title, author }], note? } from that kind's filter page
-//   exportUpload(b)  → { ok: true } once the upload's own Export action was pressed, or
-//                      { ok: false, reason } when nothing was pressed; a throw means it is
-//                      unknown whether anything was pressed
-//   awaitUpload(ms)  → the finished download item the Export press started, or null
-//                      when none started within ms
-//   downloadUrl(req) → { ok, item, noWord, noAcsm, notAcsm, refused } for an ACSM fetch
-//                      + chrome.downloads save of req (url, filename): ok once saved,
-//                      noAcsm on a 404/non-ACSM page on books.google.com, notAcsm on a
-//                      non-ACSM 2xx off books.google.com, refused when Chrome rejected
-//                      downloads.download(), noWord on timeout (the page cancels it)
+//   kinds              the kinds to export, in order (subset of KINDS)
+//   limit              stop after this many books saved or failed this run (null: all)
+//   redownloadExpired  when true, re-download acsm-* books whose token has expired
+//   load() / save(s)   the stored state (an object keyed by volume id)
+//   listBooks(kind)    → { books: [{ id, title, author }], note? } from that kind's filter page
+//   exportUpload(b)    → { ok: true } once the upload's own Export action was pressed, or
+//                        { ok: false, reason } when nothing was pressed; a throw means it is
+//                        unknown whether anything was pressed
+//   awaitUpload(ms)    → the finished download item the Export press started, or null
+//                        when none started within ms
+//   downloadUrl(req)   → { ok, item, expiresAt, noWord, noAcsm, notAcsm, refused } for an
+//                        ACSM fetch + chrome.downloads save of req (url, filename): ok once
+//                        saved (with expiresAt when <expiration> was parsed), noAcsm on a
+//                        404/non-ACSM page on books.google.com, notAcsm on a non-ACSM 2xx
+//                        off books.google.com, refused when Chrome rejected
+//                        downloads.download(), noWord on timeout (the page cancels it)
 //   discard(item)    drop a finished download that turned out to be no book
 //   pause(ms)        wait between books, in the Books tab (a background page's timers
 //                    are throttled)
@@ -33,6 +35,7 @@ import { plural } from "../../lib/plural.js";
 // wrong with the session (signed out, a rate limit, Chrome blocking downloads), not with
 // the books: stop instead of marking the rest of the library failed
 export const MAX_FAILS_IN_A_ROW = 5;
+export const MAX_NO_EXPORT_IN_A_ROW = 5;
 export const PAUSE_MS = 1500;
 export const UPLOAD_START_MS = 30 * 1000;
 
@@ -58,7 +61,9 @@ async function saveAcsm(deps, book, authuser, { kind = "purchase", uiCut = "" } 
       errors.push(`${format}: the request failed (${(err && err.message) || err})`);
       break;
     }
-    if (got && got.ok && isAcsm(got.item)) return { status: "downloaded", format: `acsm-${format}` };
+    if (got && got.ok && isAcsm(got.item)) {
+      return { status: "downloaded", format: `acsm-${format}`, ...(got.expiresAt ? { expiresAt: got.expiresAt } : {}) };
+    }
     if (got && (got.noAcsm || got.ok)) {
       // 404 or a non-ACSM page on books.google.com: no such ACSM for this format. If a
       // caller still saved a non-ACSM file (got.ok), discard it.
@@ -101,6 +106,7 @@ async function saveAcsm(deps, book, authuser, { kind = "purchase", uiCut = "" } 
     return {
       status: "failed",
       ...(plain.unsure ? { unsure: true } : {}),
+      ...(plain.noExportLabel ? { noExportLabel: true } : {}),
       ...(plain.unknownLang ? { unknownLang: true, ...(plain.lang ? { lang: plain.lang } : {}) } : {}),
       ...(exempt ? { noCount: true } : {}),
       error: `${errors.join("; ")}; Export fallback: ${plain.error}`,
@@ -164,6 +170,8 @@ export async function runExport(deps, { authuser = "0" } = {}) {
   let uploadsCut = false;
   let plainCut = false;
   let uiCut = "";
+  let plainNoExportNoted = false;
+  const redownloadExpired = Boolean(deps.redownloadExpired);
 
   outer:
   for (const kind of deps.kinds) {
@@ -186,16 +194,22 @@ export async function runExport(deps, { authuser = "0" } = {}) {
     listed[kind] = books.length;
     if (got && got.note === "show-all-no-growth") notes.push(`Play Books showed ${plural(books.length, KIND_ONE[kind])} and “show all” added no more (that may be all of them; if you have more, press “Show all” on the Play Books tab before starting again)`);
     if (got && got.note === "show-all-stuck") notes.push(`Play Books' “show all” was already on and didn't come back to the full list, so this run listed only ${plural(books.length, KIND_ONE[kind])} — start again to take the rest`);
-    // books no run has tried come first; ones an earlier run failed are retried last
+    const nowMs = redownloadExpired ? Date.parse(deps.now()) : NaN;
+    // books no run has tried come first; expired ACSMs (when opted in) next;
+    // ones an earlier run failed are retried last
     const fresh = books.filter((b) => !state[b.id]);
-    const retry = books.filter((b) => state[b.id] && !isDone(state[b.id]));
-    const todo = [...fresh, ...retry];
+    const expired = redownloadExpired
+      ? books.filter((b) => state[b.id] && state[b.id].status === "downloaded" && !isDone(state[b.id], { redownloadExpired: true, nowMs }))
+      : [];
+    const retry = books.filter((b) => state[b.id] && state[b.id].status !== "downloaded" && !isDone(state[b.id]));
+    const todo = [...fresh, ...expired, ...retry];
     thisRun.skipped += books.length - todo.length;
+    let noExportInARow = 0;
     for (let i = 0; i < todo.length; i += 1) {
       if (deps.stopped()) { ended = "stopped"; break outer; }
       if (deps.limit != null && handled >= deps.limit) { ended = "limit"; break outer; }
       const book = todo[i];
-      const isRetry = i >= fresh.length;
+      const isRetry = i >= fresh.length + expired.length;
       deps.say(`${KIND_WORD[kind]}: ${i + 1} of ${todo.length} — ${book.title || book.id}`);
       let out;
       try {
@@ -230,17 +244,34 @@ export async function runExport(deps, { authuser = "0" } = {}) {
         }
         plainCut = true;
         notes.push(`Play Books is in a language Leket doesn't know${langTag}, so no more Export-button books were pressed this run — switch Play Books to English or Hebrew, then start again`);
+      } else if (noExportLabel) {
+        noExportInARow += 1;
+        if (noExportInARow >= MAX_NO_EXPORT_IN_A_ROW) {
+          if (kind === "upload") {
+            uploadsCut = true;
+            notes.push(`Play Books didn't show an Export option on ${MAX_NO_EXPORT_IN_A_ROW} uploads in a row, so no more uploads were pressed this run — Play Books may be in a language Leket doesn't know or have renamed Export`);
+            break;
+          }
+          if (!plainNoExportNoted) {
+            plainNoExportNoted = true;
+            notes.push(`${MAX_NO_EXPORT_IN_A_ROW} books in a row had no Export menu item — if Play Books is in another language or renamed Export, switch Play Books to English or Hebrew and start again`);
+          }
+        }
+      } else if (kind === "upload" || result.kind === "plain") {
+        noExportInARow = 0;
       }
-      // a book an earlier run failed failing again, a 404/HTML non-ACSM answer, or an
-      // unknown UI language says nothing about whether the session is signed out
+      // a book an earlier run failed failing again, a 404/HTML non-ACSM answer, a missing
+      // Export menu item, or an unknown UI language says nothing about whether the session
+      // is signed out
       if (result.status === "downloaded") failsInARow = 0;
-      else if (!isRetry && !noCount && !unknownLang) failsInARow += 1;
+      else if (!isRetry && !noCount && !unknownLang && !noExportLabel) failsInARow += 1;
       if (failsInARow >= MAX_FAILS_IN_A_ROW) { ended = "fails"; break outer; }
       if (i < todo.length - 1) await deps.pause(PAUSE_MS);
     }
   }
   if (ended === "done") {
-    if (plainCut) ended = "export-unsure";
+    if (plainCut && uploadsCut) ended = "export-and-upload-unsure";
+    else if (plainCut) ended = "export-unsure";
     else if (uploadsCut) ended = "upload-unsure";
   }
   return { ended, state, thisRun, listed, notes, counts: counts(state) };
@@ -261,6 +292,7 @@ export function summary({ ended, thisRun, listed = {}, notes = [], counts: c }) 
     fails: `Stopped after ${MAX_FAILS_IN_A_ROW} failures in a row — check that you're still signed in to Play Books and that Chrome isn't blocking downloads from it, then start again.`,
     "upload-unsure": "Finished, except the uploads.",
     "export-unsure": "Finished, except some Export-button books.",
+    "export-and-upload-unsure": "Finished, except the uploads and some Export-button books.",
     "list-failed": "Stopped: the library couldn't be listed.",
   }[ended] || "Finished.";
   return [

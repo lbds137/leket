@@ -111,10 +111,10 @@ test("listLibrary returns no note when show-all grows the list, and show-all-no-
   });
 });
 
-test("exportUpload flags unknownLang when the page language isn't known, and only noExportLabel when it is", async () => {
+test("exportUpload flags unknownLang only when a non-empty page language isn't known, and only noExportLabel when known or empty", async () => {
   for (const { lang, labels, wantUnknown } of [
     { lang: "fr", labels: ["Lire", "Exporter"], wantUnknown: true },
-    { lang: "", labels: ["Lire", "Exporter"], wantUnknown: true },
+    { lang: "", labels: ["Lire", "Exporter"], wantUnknown: false },
     { lang: "en-US", labels: ["Read"], wantUnknown: false },
     { lang: "he", labels: ["קריאה"], wantUnknown: false },
   ]) {

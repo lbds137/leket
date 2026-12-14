@@ -569,7 +569,8 @@ const pbUploads = pbLibrary("Smoke library uploads", [["su1", "Smoke Upload One"
   },
 });
 const pbFamily = pbLibrary("Smoke library family", [["sf1", "Smoke Family One"]]);
-const ACSM_BODY = '<?xml version="1.0"?><fulfillmentToken xmlns="http://ns.adobe.com/adept">smoke</fulfillmentToken>';
+const ACSM_EXPIRES = "2099-01-01T00:00:00.000Z";
+const ACSM_BODY = `<?xml version="1.0"?><fulfillmentToken xmlns="http://ns.adobe.com/adept"><expiration>${ACSM_EXPIRES}</expiration>smoke</fulfillmentToken>`;
 const pbAcsm = (id, format, title) => acsmUrl(id, format, title, "0");
 
 const WEB = new Map([
@@ -2361,13 +2362,15 @@ async function scenarios(cdp, downloads) {
     console.log("smoke: playbooks export");
     await open(PB_HOME);
     const seeded = Object.fromEntries(PB_FIRST_100.map(([id, title]) => [id,
-      { id, title, author: "Smoke Author", kind: "purchase", format: "acsm-epub", status: "downloaded" }]));
+      { id, title, author: "Smoke Author", kind: "purchase", format: "acsm-epub", status: "downloaded", at: "2020-01-01T00:00:00.000Z", expiresAt: "2020-01-01T01:00:00.000Z" }]));
     await extEval(`chrome.storage.local.set({ "playbooks.books": ${JSON.stringify(seeded)} }).then(() => true)`);
     await clickPopup("Export the library");
     const pp = (await target((s) => s.type === "page" && /\/src\/modules\/playbooks\/page\.html\?tab=\d+$/.test(s.url), "the playbooks page (with its tab id)")).sessionId;
     await wired(pp, "run", "playbooks");
     const pageActive = await evalIn(pp, `chrome.tabs.getCurrent().then((t) => String(t && t.active))`);
     check(pageActive === "false", `playbooks: the page opens in the background, leaving the Books tab in front (active: ${pageActive})`);
+    const initial = await waitFor(() => evalIn(pp, `(() => { const p = document.getElementById("status"); return !p.hidden && p.textContent; })()`), "playbooks initial status", 5000).catch(() => "");
+    check(/100 expired ACSMs/.test(initial || ""), `playbooks: startup status counts expired ACSMs (${initial})`);
     await evalIn(pp, `document.getElementById("run").click(), true`);
     const end = await waitFor(() => evalIn(pp, `(() => { const p = document.getElementById("status");
       return !p.hidden && /^(Finished|Stopped)/.test(p.textContent) && [p.className, p.textContent].join(" | "); })()`),
@@ -2407,6 +2410,36 @@ async function scenarios(cdp, downloads) {
     check(/^epub: Play Books answered with no ACSM \(text\/html.*; pdf: Play Books answered with no ACSM \(text\/html/.test(row("spC").error || ""),
       `playbooks: a book with neither ACSM says what came back instead (${row("spC").error})`);
     check(/Listed 104 purchases, 4 uploads, 1 family-shared book\./.test(end || ""), `playbooks: the end line says how many books each filter listed (${end})`);
+    check(row("spA").expiresAt === ACSM_EXPIRES && row("spB").expiresAt === ACSM_EXPIRES && row("sf1").expiresAt === ACSM_EXPIRES && row("spD").expiresAt === undefined && row("su1").expiresAt === undefined,
+      `playbooks: expiresAt is recorded on acsm-* rows only (spA=${row("spA").expiresAt}, spD=${row("spD").expiresAt})`);
+
+    // opt-in re-download of expired ACSMs: mark only spA expired (keep spB, spd* fresh and spD plain)
+    const rerunState = Object.fromEntries(m.books.map((b) => [b.id, { ...b }]));
+    for (const [id] of PB_FIRST_100) rerunState[id].expiresAt = ACSM_EXPIRES;
+    rerunState.spA.expiresAt = "2020-01-01T00:00:00.000Z";
+    rerunState.spC = { id: "spC", title: "Smoke Purchase C", author: "Smoke Author", kind: "plain", source: "purchase", format: "epub", status: "downloaded", at: "2020-01-01T00:00:00.000Z" };
+    await extEval(`chrome.storage.local.set({ "playbooks.books": ${JSON.stringify(rerunState)} }).then(() => true)`);
+    const reqMark = requested.length;
+    await evalIn(pp, `(() => {
+      document.getElementById("kind-upload").checked = false;
+      document.getElementById("kind-family").checked = false;
+      document.getElementById("redownload-expired").checked = true;
+      document.getElementById("status").textContent = "";
+      document.getElementById("run").click();
+      return true;
+    })()`);
+    const end2 = await waitFor(() => evalIn(pp, `(() => { const p = document.getElementById("status");
+      return !p.hidden && /^(Finished|Stopped)/.test(p.textContent) && [p.className, p.textContent].join(" | "); })()`),
+    "the playbooks re-download end line", 60000).catch(soft((e) => e.message));
+    const rerunReqs = requested.slice(reqMark);
+    check(/^ok \| Finished\. This run: 1 book saved, 103 already done\./.test(end2 || ""),
+      `playbooks: opt-in re-download refreshes only the expired ACSM (it said: ${end2})`);
+    check(rerunReqs.includes(pbAcsm("spA", "epub", "Smoke Purchase A"))
+      && !rerunReqs.some((u) => /[?&]id=(spB|spD|spd)/.test(u)),
+      "playbooks: opt-in re-download fetched spA and skipped unexpired/plain books");
+    const m2 = JSON.parse(readFileSync(mfile, "utf8"));
+    const spA2 = m2.books.find((b) => b.id === "spA") || {};
+    check(spA2.expiresAt === ACSM_EXPIRES, `playbooks: refreshed manifest carries new expiresAt (${spA2.expiresAt})`);
   }, async () => { await extEval(`chrome.storage.local.remove("playbooks.books").then(() => true)`); });
 
   // ---- youtube, the tab moves to another video while the driver waits for a

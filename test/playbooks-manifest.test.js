@@ -1,11 +1,42 @@
 // src/modules/playbooks/manifest.js: per-book records and the manifest file.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isDone, makeEntry, record, counts, buildManifest } from "../src/modules/playbooks/manifest.js";
+import { isDone, isExpiredAcsm, ACSM_FALLBACK_TTL_MS, makeEntry, record, counts, buildManifest } from "../src/modules/playbooks/manifest.js";
 
-test("downloaded is final; failed is retried", () => {
+test("downloaded is final; failed is retried; expired ACSMs only re-run when opted in", () => {
   const base = { id: "v1", title: "T", author: "A", kind: "purchase" };
-  assert.equal(isDone(makeEntry({ ...base, status: "downloaded", format: "acsm-epub" })), true);
+  const acsm = makeEntry({ ...base, status: "downloaded", format: "acsm-epub", at: "2026-12-14T01:00:00.000Z", expiresAt: "2026-12-14T02:00:00.000Z" });
+  const before = Date.parse("2026-12-14T01:59:59.000Z");
+  const atExp = Date.parse("2026-12-14T02:00:00.000Z");
+  assert.equal(isDone(acsm), true);
+  assert.equal(isDone(acsm, { redownloadExpired: false, nowMs: atExp }), true);
+  assert.equal(isDone(acsm, { redownloadExpired: true, nowMs: before }), true);
+  assert.equal(isDone(acsm, { redownloadExpired: true, nowMs: atExp }), false);
+  assert.equal(isExpiredAcsm(acsm, before), false);
+  assert.equal(isExpiredAcsm(acsm, atExp), true);
+
+  // explicit expiresAt overrides at + 1h even when at is > 1h old
+  const longToken = makeEntry({ ...base, status: "downloaded", format: "acsm-pdf", at: "2026-12-13T00:00:00.000Z", expiresAt: "2026-12-15T00:00:00.000Z" });
+  assert.equal(isExpiredAcsm(longToken, atExp), false);
+
+  // older acsm-* entries lacking expiresAt fall back to at + 1h
+  const legacy = makeEntry({ ...base, status: "downloaded", format: "acsm-epub", at: "2026-12-14T01:00:00.000Z" });
+  assert.equal(isExpiredAcsm(legacy, Date.parse("2026-12-14T01:00:00.000Z") + ACSM_FALLBACK_TTL_MS - 1), false);
+  assert.equal(isExpiredAcsm(legacy, Date.parse("2026-12-14T01:00:00.000Z") + ACSM_FALLBACK_TTL_MS), true);
+
+  // acsm-* entry lacking both expiresAt and at counts expired against a real clock, never against NaN
+  const timeless = makeEntry({ ...base, status: "downloaded", format: "acsm-epub" });
+  assert.equal(isExpiredAcsm(timeless, atExp), true);
+  assert.equal(isExpiredAcsm(timeless, NaN), false);
+
+  // plain EPUBs and uploads never expire
+  const plain = makeEntry({ ...base, kind: "plain", source: "purchase", status: "downloaded", format: "epub", at: "2020-01-01T00:00:00.000Z" });
+  const upload = makeEntry({ ...base, kind: "upload", status: "downloaded", format: "pdf", at: "2020-01-01T00:00:00.000Z" });
+  assert.equal(isExpiredAcsm(plain, atExp), false);
+  assert.equal(isExpiredAcsm(upload, atExp), false);
+  assert.equal(isDone(plain, { redownloadExpired: true, nowMs: atExp }), true);
+  assert.equal(isDone(upload, { redownloadExpired: true, nowMs: atExp }), true);
+
   assert.equal(isDone(makeEntry({ ...base, status: "failed", error: "x" })), false);
   assert.equal(isDone(undefined), false);
 });
@@ -15,11 +46,14 @@ test("makeEntry normalizes whitespace and refuses ids, kinds, sources, statuses 
   assert.deepEqual(e, { id: "v1", title: "A title", author: "B C", kind: "upload", format: "pdf", status: "downloaded" });
   const p = makeEntry({ id: "v2", title: "Plain", author: "", kind: "plain", source: "family", status: "downloaded", format: "epub" });
   assert.deepEqual(p, { id: "v2", title: "Plain", author: "", kind: "plain", source: "family", format: "epub", status: "downloaded" });
+  const exp = makeEntry({ id: "v3", title: "T", author: "", kind: "purchase", status: "downloaded", format: "acsm-epub", expiresAt: "2026-12-14T04:00:00.000Z" });
+  assert.equal(exp.expiresAt, "2026-12-14T04:00:00.000Z");
   assert.throws(() => makeEntry({ title: "x", kind: "upload", status: "failed" }), /volume id/);
   assert.throws(() => makeEntry({ id: "v", kind: "rental", status: "failed" }), /unknown kind/);
   assert.throws(() => makeEntry({ id: "v", kind: "plain", source: "plain", status: "downloaded" }), /unknown source/);
   assert.throws(() => makeEntry({ id: "v", kind: "upload", status: "done" }), /unknown status/);
   assert.throws(() => makeEntry({ id: "v", kind: "upload", status: "downloaded", format: "mobi" }), /unknown format/);
+  assert.throws(() => makeEntry({ id: "v", kind: "purchase", status: "downloaded", format: "acsm-epub", expiresAt: "not-a-date" }), /invalid expiresAt/);
 });
 
 test("a later record for the same id replaces the earlier one, and counts follow", () => {
