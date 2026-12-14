@@ -1,7 +1,7 @@
 // src/modules/playbooks/urls.js: the library filters, the ACSM download URL, file names.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { libraryUrl, authuserOf, acsmUrl, saveName, isAcsm, formatOfFile } from "../src/modules/playbooks/urls.js";
+import { libraryUrl, authuserOf, acsmUrl, saveName, isAcsm, formatOfFile, describeDownload, bookFormatOf } from "../src/modules/playbooks/urls.js";
 
 test("libraryUrl names each kind's filter and carries the account index", () => {
   assert.equal(libraryUrl("purchase"), "https://play.google.com/books?source=purchases");
@@ -41,14 +41,42 @@ test("saveName keeps the title readable, the id unique, and the path safe", () =
   assert.equal(saveName("  ", "v3", "acsm"), "Play Books/book (v3).acsm");
   assert.equal(saveName("Ends with dot.", "v4", "acsm"), "Play Books/Ends with dot (v4).acsm");
   assert.equal(saveName("\u200f\u05e1\u05e4\u05e8\u200f", "v5", "pdf"), "Play Books/\u05e1\u05e4\u05e8 (v5).pdf");
+  // the id comes off the page too: it can't carry a path either
+  assert.equal(saveName("T", "../a/b:c", "pdf"), "Play Books/T (__a_b_c).pdf");
+  assert.equal(saveName("T", "", "pdf"), "Play Books/T (unknown).pdf");
 });
 
-test("isAcsm refuses an HTML or empty body and passes anything else", () => {
+test("isAcsm passes the ACSM type, or a small XML or untyped file, and nothing else", () => {
   assert.equal(isAcsm({ mime: "application/vnd.adobe.adept+xml", fileSize: 1200 }), true);
+  assert.equal(isAcsm({ mime: "application/vnd.adobe.adept+xml", fileSize: -1 }), true);
   assert.equal(isAcsm({ mime: "application/octet-stream", fileSize: 1200 }), true);
+  assert.equal(isAcsm({ mime: "", totalBytes: 3000 }), true);
+  assert.equal(isAcsm({ mime: "text/xml", fileSize: 3000 }), true);
+  // refused: a page, an empty file, an error body, a size Chrome doesn't know, a big file
   assert.equal(isAcsm({ mime: "text/html; charset=utf-8", fileSize: 5000 }), false);
   assert.equal(isAcsm({ mime: "application/vnd.adobe.adept+xml", fileSize: 0 }), false);
+  assert.equal(isAcsm({ mime: "application/json", fileSize: 300 }), false);
+  assert.equal(isAcsm({ mime: "application/octet-stream", fileSize: -1 }), false);
+  assert.equal(isAcsm({ mime: "application/octet-stream" }), false);
+  assert.equal(isAcsm({ mime: "application/octet-stream", fileSize: 2 * 1024 * 1024 }), false);
   assert.equal(isAcsm(undefined), false);
+});
+
+test("describeDownload names the type, size and host, never the query", () => {
+  assert.equal(describeDownload({ mime: "text/html", fileSize: 512, finalUrl: "https://accounts.google.com/signin?continue=secret" }),
+    "text/html, 512 bytes, from accounts.google.com");
+  assert.equal(describeDownload({ mime: "", fileSize: -1, url: "not a url" }), "no type, unknown size");
+  assert.equal(describeDownload(null), "no download item");
+});
+
+test("bookFormatOf takes an upload's type first, then its name, and refuses a page or an empty file", () => {
+  assert.equal(bookFormatOf({ mime: "application/pdf", filename: "x", fileSize: 10 }), "pdf");
+  assert.equal(bookFormatOf({ mime: "application/epub+zip", filename: "x.pdf", fileSize: 10 }), "epub");
+  assert.equal(bookFormatOf({ mime: "application/octet-stream", filename: "/d/T.epub", fileSize: 10 }), "epub");
+  assert.equal(bookFormatOf({ mime: "text/html", filename: "/d/T.pdf", fileSize: 10 }), null);
+  assert.equal(bookFormatOf({ mime: "application/pdf", filename: "/d/T.pdf", fileSize: 0 }), null);
+  assert.equal(bookFormatOf({ mime: "application/octet-stream", filename: "/d/error", fileSize: 10 }), null);
+  assert.equal(bookFormatOf(null), null);
 });
 
 test("formatOfFile reads epub or pdf from a file name", () => {
