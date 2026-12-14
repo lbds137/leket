@@ -2285,7 +2285,7 @@ async function scenarios(cdp, downloads) {
     await wired(yp, "run", "youtube");
     // the popup stays open with a clear background-tab notice (auto-start skips windows.update when already active)
     const ytPopupLine = await waitFor(() => evalIn(popup.sessionId,
-      `(() => { const p = document.querySelector("#card p:last-child"); return p && !p.hidden && p.textContent !== "Working…" && { t: p.textContent, role: p.getAttribute("role"), warn: p.className === "warn" }; })()`),
+      `(() => { const p = document.querySelector("#card p:last-child"); return p && !p.hidden && p.textContent && p.textContent !== "Working…" && { t: p.textContent, role: p.getAttribute("role"), warn: p.className === "warn" }; })()`),
     "youtube popup background-tab notice", 10000).catch(soft((e) => ({ t: e.message, warn: true })));
     check(!ytPopupLine.warn && ytPopupLine.role === "status"
       && /background tab/i.test(ytPopupLine.t) && /keep this YouTube tab in front/i.test(ytPopupLine.t),
@@ -2346,6 +2346,17 @@ async function scenarios(cdp, downloads) {
     const bidi = saved.comments.find((c) => c.likes_numeric === 1200);
     check(!!bidi && bidi.replies.length === 2 && bidi.replies[0].text === "the first reply" && bidi.replies[1].text === "the second reply",
       `youtube: the bidi-likes thread parses 1200 likes and keeps its 2 replies (${bidi ? `${bidi.likes_numeric} likes, ${bidi.replies.length} replies` : "thread not found"})`);
+    // Save again from the module page brings the video tab back to the front
+    await evalIn(yp, `chrome.tabs.getCurrent().then((t) => chrome.tabs.update(t.id, { active: true })).then(() => true)`);
+    await evalIn(yp, `(() => { document.getElementById("status").textContent = ""; document.getElementById("run").click(); return true; })()`);
+    const refocused = await waitFor(() => evalIn(yp,
+      `chrome.tabs.getCurrent().then((t) => t && t.active === false)`),
+    "Save again to refocus the YouTube tab", 10000).catch(soft(() => false));
+    check(refocused === true, `youtube: Save again brings the video tab back to the front (refocused=${refocused})`);
+    const endAgain = await waitFor(() => evalIn(yp, `(() => { const p = document.getElementById("status");
+      return !p.hidden && (p.textContent.startsWith("Saved ") || p.className === "warn") && p.textContent; })()`),
+    "the youtube Save again end line", 30000).catch(soft((e) => e.message));
+    check(endAgain.startsWith("Saved "), `youtube: Save again completes cleanly (it said: ${endAgain})`);
   });
 
   // ---- youtube, the older A/B: ytd-transcript-segment-renderer segments, and replies
@@ -2403,11 +2414,14 @@ async function scenarios(cdp, downloads) {
     const pp = (await target((s) => s.type === "page" && /\/src\/modules\/playbooks\/page\.html\?tab=\d+$/.test(s.url), "the playbooks page (with its tab id)")).sessionId;
     await wired(pp, "run", "playbooks");
     const pbPopupLine = await waitFor(() => evalIn(pbPopup.sessionId,
-      `(() => { const p = document.querySelector("#card p:last-child"); return p && !p.hidden && p.textContent !== "Working…" && { t: p.textContent, role: p.getAttribute("role"), warn: p.className === "warn" }; })()`),
+      `(() => { const p = document.querySelector("#card p:last-child"); return p && !p.hidden && p.textContent && p.textContent !== "Working…" && { t: p.textContent, role: p.getAttribute("role"), warn: p.className === "warn" }; })()`),
     "playbooks popup background-tab notice", 10000).catch(soft((e) => ({ t: e.message, warn: true })));
     check(!pbPopupLine.warn && pbPopupLine.role === "status"
       && /background tab/i.test(pbPopupLine.t) && /switch to it/i.test(pbPopupLine.t) && /keep this Play Books tab in front/i.test(pbPopupLine.t),
     `playbooks: popup stays open with background-tab notice (${JSON.stringify(pbPopupLine)})`);
+    await evalIn(pbPopup.sessionId, "window.close()").catch(() => {});
+    await waitFor(async () => !(await cdp.send("Target.getTargets")).targetInfos.some((t) => t.targetId === pbPopup.targetId),
+      "the playbooks popup to close", 10000);
     const pbBgNote = await evalIn(pp, `document.getElementById("bg-tab-note")?.textContent || ""`);
     check(/opened behind your Play Books tab on purpose/i.test(pbBgNote) && /throttles background tabs/i.test(pbBgNote),
       `playbooks: page header explains background-tab open (${pbBgNote})`);
@@ -2645,7 +2659,7 @@ async function scenarios(cdp, downloads) {
     // the first popup stays open with its background-tab notice; close it so a second
     // popup launch matches the same video tab and starts run 2
     const p1Notice = await waitFor(() => evalIn(p1.sessionId,
-      `(() => { const p = document.querySelector("#card p:last-child"); return p && !p.hidden && p.textContent !== "Working…" && p.textContent; })()`),
+      `(() => { const p = document.querySelector("#card p:last-child"); return p && !p.hidden && p.textContent && p.textContent !== "Working…" && p.textContent; })()`),
     "first youtube popup notice", 10000).catch(soft((e) => e.message));
     check(/background tab/i.test(p1Notice || ""), `youtube-superseded: first popup stays open with notice (${p1Notice})`);
     await evalIn(p1.sessionId, "window.close()").catch(() => {});

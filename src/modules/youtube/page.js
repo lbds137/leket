@@ -23,14 +23,18 @@ const NO_TAB = "This page was opened without a YouTube video tab: close it, open
 // from the popup.
 const rawTab = new URLSearchParams(location.search).get("tab");
 const tabId = rawTab && /^\d+$/.test(rawTab) ? Number(rawTab) : null;
-if (tabId == null) say(NO_TAB, "warn");
+if (tabId == null) {
+  say(NO_TAB, "warn");
+  const bgNote = document.getElementById("bg-tab-note");
+  if (bgNote) bgNote.hidden = true;
+}
 
 // one run at a time: the run that starts on load and a "Save again" click must not
 // interleave their downloads
 let running = false;
 // a late download's word reaches the status line only while its run is the newest
 let runSeq = 0;
-const run = async () => {
+const run = async ({ focus = true } = {}) => {
   if (running) return;
   running = true;
   const seq = ++runSeq;
@@ -54,11 +58,12 @@ const run = async () => {
       return;
     }
     // the video tab must be in front while the driver scrolls (Chrome throttles a
-    // background tab's timers); pressing "Save again" here put it behind, so bring it
-    // forward when it isn't already active (skipping windows.update on the initial
-    // background-tab launch keeps the toolbar popup open to show its notice)
+    // background tab's timers); pressing "Save again" here always brings the video tab
+    // and its window forward (even across windows), whereas the initial background-tab
+    // auto-start skips windows.update when the video tab is already active so the
+    // toolbar popup stays open to show its notice
     say("Reading the transcript and comments from the YouTube tab… keep both tabs open and the video in front. Its own corner panel says how far along it is.");
-    if (!tab.active) {
+    if (focus || !tab.active) {
       try {
         await chrome.tabs.update(tabId, { active: true });
         await chrome.windows.update(tab.windowId, { focused: true });
@@ -162,4 +167,4 @@ document.getElementById("run").addEventListener("click", (e) => {
   run().finally(() => { button.disabled = false; });
 });
 // the open from the popup is the whole gesture this page needs: it starts on its own
-if (tabId != null) run();
+if (tabId != null) run({ focus: false });

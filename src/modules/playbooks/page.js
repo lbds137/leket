@@ -241,8 +241,11 @@ $("stop").addEventListener("click", () => {
 $("manifest").addEventListener("click", () => saveManifest().catch((err) => say(`The manifest didn't save: ${(err && err.message) || err}`, "warn")));
 $("forget").addEventListener("click", () => forget().catch((err) => say(`Couldn't forget: ${(err && err.message) || err}`, "warn")));
 
-if (tabId == null) say(NO_TAB, "warn");
-else load().then((s) => {
+if (tabId == null) {
+  say(NO_TAB, "warn");
+  const bgNote = $("bg-tab-note");
+  if (bgNote) bgNote.hidden = true;
+} else load().then((s) => {
   const c = counts(s);
   if (c.total) {
     const expired = Object.values(s).filter((e) => isExpiredAcsm(e, Date.now())).length;

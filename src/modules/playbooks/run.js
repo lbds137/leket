@@ -342,33 +342,29 @@ export async function runExport(deps, { authuser = "0" } = {}) {
   return { ended, state, thisRun, listed, notes, counts: counts(state) };
 }
 
-const NEVER = new Promise(() => {});
-
 // Wait `ms` preferring a foreground-tab timer (`injectPause`) so Chrome doesn't throttle
 // background timers; if injection fails or returns early (without the smoke harness's
 // `capped: true` flag), finish the remaining wait locally so an injection failure does not
-// skip the wait. `stopWait` cuts either wait short immediately.
+// skip the wait. `stopWait` (optional) cuts either wait short immediately.
 export async function pauseWithFallback(ms, {
   injectPause,
-  stopWait = NEVER,
+  stopWait = null,
   stopped = () => false,
   onFallback = () => {},
   now = () => Date.now(),
   sleep = (waitMs, race) => {
     let timer;
-    return Promise.race([
-      new Promise((r) => { timer = setTimeout(r, waitMs); }),
-      race,
-    ]).finally(() => clearTimeout(timer));
+    const wait = new Promise((r) => { timer = setTimeout(r, waitMs); });
+    return (race ? Promise.race([wait, race]) : wait).finally(() => clearTimeout(timer));
   },
 } = {}) {
   const want = Math.max(0, Number(ms) || 0);
   if (stopped() || want <= 0) return;
   const deadline = now() + want;
-  const res = await Promise.race([
-    Promise.resolve().then(() => injectPause(want)).catch(() => null),
-    stopWait.then(() => ({ stopped: true })),
-  ]);
+  const injected = Promise.resolve().then(() => injectPause(want)).catch(() => null);
+  const res = stopWait
+    ? await Promise.race([injected, stopWait.then(() => ({ stopped: true }))])
+    : await injected;
   if (stopped() || (res && (res.stopped || res.capped))) return;
   const left = deadline - now();
   if (!res || left > 50) onFallback();
