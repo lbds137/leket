@@ -17,9 +17,11 @@ test("every driver function parses alone and names none of its module's other to
   const moduleSource = readFileSync(new URL("../src/modules/playbooks/driver.js", import.meta.url), "utf8");
   assert.doesNotMatch(moduleSource, /^\s*import\s/m, "driver.js imports something the injected copy can't have");
   const names = new Set();
-  for (const m of moduleSource.matchAll(/^(?:export\s+)?(?:async\s+)?(?:const|let|var|class|function\*?)\s+([A-Za-z_$][\w$]*)/g)) {
+  for (const m of moduleSource.matchAll(/^(?:export\s+)?(?:async\s+)?(?:const|let|var|class|function\*?)\s+([A-Za-z_$][\w$]*)/gm)) {
     names.add(m[1]);
   }
+  // the scan must see the module's own top-level names, or the check below checks nothing
+  for (const fn of FUNCS) assert.ok(names.has(fn), `the top-level scan missed ${fn}`);
   for (const fn of FUNCS) {
     const src = driver[fn].toString();
     assert.equal(typeof new Function(`return ${src}`)(), "function", `${fn} doesn't parse alone`);
