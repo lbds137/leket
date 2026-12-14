@@ -37,43 +37,74 @@ export const UPLOAD_START_MS = 30 * 1000;
 const KIND_WORD = { purchase: "purchases", upload: "uploads", family: "family-shared books" };
 const KIND_ONE = { purchase: "purchase", upload: "upload", family: "family-shared book" };
 
-// A purchase or family-shared book through the ACSM endpoint: the EPUB first. Only an
-// answer that is no ACSM says the book has no EPUB, so only that moves on to the PDF; a
-// download that was refused, interrupted or never finished leaves the book failed, to be
-// tried again (EPUB first) on the next run.
-async function saveAcsm(deps, book, authuser) {
+// A purchase or family-shared book through the ACSM endpoint: the EPUB first. Only a
+// clean "no ACSM" answer (HTTP 404 or an HTML/non-ACSM page on books.google.com) moves
+// on to the PDF; when both EPUB and PDF answer with no ACSM (as DRM-free purchases do),
+// fall back to the book's own Export dialog and record it as kind "plain". A 404/HTML
+// answer never counts toward the five-failure sign-in stop (noCount: true). A download
+// that was refused, interrupted, timed out or returned another HTTP error leaves the
+// book failed (counting toward the streak) without trying PDF or the UI.
+async function saveAcsm(deps, book, authuser, { uiCut = false } = {}) {
   const errors = [];
+  let noAcsmFormats = 0;
   for (const format of ["epub", "pdf"]) {
     const req = { url: acsmUrl(book.id, format, book.title, authuser), filename: saveName(book.title, book.id, "acsm") };
     let got;
     try {
       got = await deps.downloadUrl(req);
     } catch (err) {
-      errors.push(`${format}: Chrome refused the download (${(err && err.message) || err})`);
+      errors.push(`${format}: the request failed (${(err && err.message) || err})`);
       break;
     }
     if (got && got.ok && isAcsm(got.item)) return { status: "downloaded", format: `acsm-${format}` };
-    if (got && got.ok) {
-      // a page or an error body, not an ACSM: no such file for this book (or the session
-      // lapsed); what was saved is no book, so it goes
-      if (got.item) await deps.discard(got.item);
-      errors.push(`${format}: Play Books answered with no ACSM (${describeDownload(got.item)})`);
+    if (got && (got.noAcsm || got.ok)) {
+      // 404 or a non-ACSM page on books.google.com: no such ACSM for this format. If a
+      // caller still saved a non-ACSM file (got.ok), discard it.
+      if (got.ok && got.item) await deps.discard(got.item);
+      noAcsmFormats += 1;
+      const detail = got.item && got.item.status === 404
+        ? `HTTP 404, ${describeDownload(got.item)}`
+        : describeDownload(got.item);
+      errors.push(`${format}: Play Books answered with no ACSM (${detail})`);
       continue;
     }
-    errors.push(`${format}: the download ${got && got.noWord ? "never finished" : "was interrupted"}`);
+    if (got && got.item && got.item.status && got.item.status !== 200) {
+      errors.push(`${format}: Play Books answered HTTP ${got.item.status} (${describeDownload(got.item)})`);
+    } else {
+      errors.push(`${format}: the download ${got && got.noWord ? "never finished" : "was interrupted"}`);
+    }
     break;
+  }
+  if (noAcsmFormats === 2) {
+    if (uiCut) {
+      return {
+        status: "failed",
+        noCount: true,
+        error: `${errors.join("; ")}; Export button skipped after an earlier unsure download`,
+      };
+    }
+    const plain = await saveViaExport(deps, book);
+    if (plain.status === "downloaded") {
+      return { status: "downloaded", kind: "plain", format: plain.format };
+    }
+    return {
+      status: "failed",
+      ...(plain.unsure ? { unsure: true } : {}),
+      noCount: true,
+      error: `${errors.join("; ")}; Export fallback: ${plain.error}`,
+    };
   }
   return { status: "failed", error: errors.join("; ") };
 }
 
-// An upload through its own Export button. When the press may have happened but no
-// download was claimed for it — the tab stopped answering mid-press, or no download
-// started in time — a late download could still arrive while the next upload's watcher
-// is armed and be taken for that book, so the run presses no more uploads (`unsure`).
-// Purchases and family-shared books follow their own downloads by id, so the run goes
-// on to them. The book is recorded failed: the next run retries it after the uploads
-// no run has tried yet.
-async function saveUpload(deps, book) {
+// A book exported through its card's own Export button (an upload, or a DRM-free
+// purchase whose ACSM URL 404ed). When the press may have happened but no download was
+// claimed for it — the tab stopped answering mid-press, or no download started in time —
+// a late download could still arrive while the next Export watcher is armed and be taken
+// for that book, so the run presses no more Export buttons (`unsure`). ACSM purchases
+// and family-shared books follow their own URLs, so they still run. The book is recorded
+// failed: the next run retries it after the books no run has tried yet.
+async function saveViaExport(deps, book) {
   let pressed;
   try {
     pressed = await deps.exportUpload(book);
@@ -111,11 +142,17 @@ export async function runExport(deps, { authuser = "0" } = {}) {
   const notes = [];
   let ended = "done";
   let uploadsCut = false;
+  let plainCut = false;
+  let uiCut = false;
 
   outer:
   for (const kind of deps.kinds) {
     if (deps.stopped()) { ended = "stopped"; break; }
     if (deps.limit != null && handled >= deps.limit) { ended = "limit"; break; }
+    if (kind === "upload" && uiCut) {
+      uploadsCut = true;
+      continue;
+    }
     deps.say(`Listing your ${KIND_WORD[kind]}…`);
     let got;
     try {
@@ -142,28 +179,39 @@ export async function runExport(deps, { authuser = "0" } = {}) {
       deps.say(`${KIND_WORD[kind]}: ${i + 1} of ${todo.length} — ${book.title || book.id}`);
       let out;
       try {
-        out = kind === "upload" ? await saveUpload(deps, book) : await saveAcsm(deps, book, authuser);
+        out = kind === "upload"
+          ? await saveViaExport(deps, book)
+          : await saveAcsm(deps, book, authuser, { uiCut });
       } catch (err) {
         out = { status: "failed", error: (err && err.message) || String(err) };
       }
-      const { unsure, ...result } = out;
+      const { unsure, noCount, ...result } = out;
       state = record(state, makeEntry({ ...book, kind, ...result, at: deps.now() }));
       await deps.save(state);
       handled += 1;
       thisRun[result.status] += 1;
       if (unsure) {
-        uploadsCut = true;
-        notes.push("One upload's Export didn't lead to a download Leket could follow, so no more uploads were pressed this run (a late file mustn't be taken for the next one). If Chrome asked whether Play Books may download several files, allow it; then start again");
-        break;
+        uiCut = true;
+        if (kind === "upload") {
+          uploadsCut = true;
+          notes.push("One upload's Export didn't lead to a download Leket could follow, so no more uploads were pressed this run (a late file mustn't be taken for the next one). If Chrome asked whether Play Books may download several files, allow it; then start again");
+          break;
+        }
+        plainCut = true;
+        notes.push("One book's Export button didn't lead to a download Leket could follow, so no more Export-button books were pressed this run (a late file mustn't be taken for the next one). If Chrome asked whether Play Books may download several files, allow it; then start again");
       }
-      // a book an earlier run failed failing again says nothing new about the session
+      // a book an earlier run failed failing again, or a 404/HTML non-ACSM answer, says
+      // nothing about whether the session is signed out
       if (result.status === "downloaded") failsInARow = 0;
-      else if (!isRetry) failsInARow += 1;
+      else if (!isRetry && !noCount) failsInARow += 1;
       if (failsInARow >= MAX_FAILS_IN_A_ROW) { ended = "fails"; break outer; }
       if (i < todo.length - 1) await deps.pause(PAUSE_MS);
     }
   }
-  if (uploadsCut && ended === "done") ended = "upload-unsure";
+  if (ended === "done") {
+    if (uploadsCut) ended = "upload-unsure";
+    else if (plainCut) ended = "export-unsure";
+  }
   return { ended, state, thisRun, listed, notes, counts: counts(state) };
 }
 
@@ -181,6 +229,7 @@ export function summary({ ended, thisRun, listed = {}, notes = [], counts: c }) 
     limit: "Stopped at the number of books you asked for.",
     fails: `Stopped after ${MAX_FAILS_IN_A_ROW} failures in a row — check that you're still signed in to Play Books and that Chrome isn't blocking downloads from it, then start again.`,
     "upload-unsure": "Finished, except the uploads.",
+    "export-unsure": "Finished, except some Export-button books.",
     "list-failed": "Stopped: the library couldn't be listed.",
   }[ended] || "Finished.";
   return [

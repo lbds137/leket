@@ -132,3 +132,24 @@ export function bookFormatOf(item) {
   if (mime.startsWith("text/") || mime === "application/xhtml+xml" || mime === "application/json") return null;
   return formatOfFile(item.filename);
 }
+
+// hosts Play Books' own Export button can serve or redirect a download from (uploads
+// from books.googleusercontent.com / sharded googleusercontent hosts, DRM-free purchases
+// from books.google.com or play.google.com). Checked against both finalUrl and url so a
+// download that started on books.google.com and redirected to a CDN is still claimed.
+const BOOK_HOSTS = new Set(["books.googleusercontent.com", "books.google.com", "play.google.com"]);
+function isBookHostUrl(url) {
+  try {
+    const u = new URL(url);
+    if (u.protocol !== "https:") return false;
+    const h = u.hostname.toLowerCase();
+    return BOOK_HOSTS.has(h)
+      || h.endsWith(".books.googleusercontent.com")
+      || /^doc-[a-z0-9-]+\.googleusercontent\.com$/i.test(h);
+  } catch {
+    return false;
+  }
+}
+export function fromBookHost(item) {
+  return !!item && (isBookHostUrl(item.finalUrl) || isBookHostUrl(item.url));
+}

@@ -457,6 +457,8 @@ const PB_FAMILY = "https://play.google.com/books?source=family-shared";
 const SMOKE_PB_TRAP = "https://play.google.com/smoke/pressed-what-it-must-not";
 // an upload's Export link: the content host, one per upload
 const SMOKE_PB_UPLOAD_BASE = "https://books.googleusercontent.com/books/content?req=smoke-";
+// a DRM-free purchase's Export link on books.google.com
+const SMOKE_PB_PLAIN_BASE = "https://books.google.com/books/download/plain-";
 const pbCard = (id, title) => `<div class="card ebook"><div id="title-${id}"></div><a class="card-link" href="/books/reader?id=${id}"></a>`
   + `<div class="below-cover"><div class="bottompanel"><div class="metadata"><a class="title">${title}</a><div class="author">Smoke Author</div>`
   + `<button class="overflow" aria-label="More options" aria-describedby="title-${id}"><span>more_vert</span></button></div></div></div></div>`;
@@ -484,6 +486,7 @@ const act = (what) => {
   if (what === "trap") trap();
   else if (what === "dialog") openDialog(current);
   else if (what === "download") { const a = document.createElement("a"); a.href = ${JSON.stringify(SMOKE_PB_UPLOAD_BASE)} + current; document.body.appendChild(a); a.click(); a.remove(); }
+  else if (what === "download-books") { const a = document.createElement("a"); a.href = ${JSON.stringify(SMOKE_PB_PLAIN_BASE)} + current + ".epub"; document.body.appendChild(a); a.click(); a.remove(); }
 };
 let current = null;
 const openDialog = (id) => {
@@ -533,11 +536,21 @@ document.addEventListener("click", (e) => {
 });
 </script></body></html>`;
 // the purchases page shows its first hundred (all saved by an earlier run, seeded by the
-// scenario) and three more behind "show all": one saves as an EPUB ACSM, one's EPUB
-// answers with a page (discarded) and its PDF saves, one has neither
+// scenario) and four more behind "show all": one saves as an EPUB ACSM, one's EPUB
+// answers with a page and its PDF saves, one has neither ACSM nor Export, and one's
+// ACSM URL 404s (DRM-free) and falls back to its Export dialog to save a plain EPUB
 const PB_FIRST_100 = Array.from({ length: 100 }, (_, i) => [`spd${String(i).padStart(3, "0")}`, `Smoke Done ${i}`]);
-const PB_MORE = [["spA", "Smoke Purchase A"], ["spB", "Smoke Purchase B"], ["spC", "Smoke Purchase C"]];
-const pbPurchases = pbLibrary("Smoke library purchases", PB_FIRST_100, { more: PB_MORE });
+const PB_MORE = [["spA", "Smoke Purchase A"], ["spB", "Smoke Purchase B"], ["spC", "Smoke Purchase C"], ["spD", "Smoke Purchase Plain"]];
+const pbPurchases = pbLibrary("Smoke library purchases", PB_FIRST_100, {
+  more: PB_MORE,
+  menus: {
+    spC: [["Read", "trap"]],
+    spD: [["Read", "trap"], ["Export", "dialog"]],
+  },
+  dialogs: {
+    spD: [["Export as EPUB", "download-books"], ["Export as PDF", "trap"]],
+  },
+});
 // uploads: su1 exports (Delete sits in its menu too); su2's menu is in a language Leket
 // doesn't know, its last item a trap; su3's "Export" opens a dialog with no PDF or EPUB
 // action — a primary trap, and a plain trap before its Cancel; su4 is a Hebrew menu and
@@ -653,6 +666,9 @@ const WEB = new Map([
   [pbAcsm("spB", "pdf", "Smoke Purchase B"), { type: "application/vnd.adobe.adept+xml", body: ACSM_BODY.replace("smoke", "smoke-pdf") }],
   [pbAcsm("spC", "epub", "Smoke Purchase C"), { type: "text/html", body: html("no EPUB for this book") }],
   [pbAcsm("spC", "pdf", "Smoke Purchase C"), { type: "text/html", body: html("no PDF for this book") }],
+  [pbAcsm("spD", "epub", "Smoke Purchase Plain"), { status: 404, type: "text/html", body: html("not found") }],
+  [pbAcsm("spD", "pdf", "Smoke Purchase Plain"), { status: 404, type: "text/html", body: html("not found") }],
+  [`${SMOKE_PB_PLAIN_BASE}spD.epub`, { type: "application/epub+zip", disposition: 'attachment; filename="Smoke Purchase Plain.epub"', body: "PK smoke plain epub" }],
   [pbAcsm("sf1", "epub", "Smoke Family One"), { type: "application/vnd.adobe.adept+xml", body: ACSM_BODY }],
   [`${SMOKE_PB_UPLOAD_BASE}su1`, { type: "application/pdf", disposition: 'attachment; filename="Smoke Upload One.pdf"', body: "%PDF-1.4 smoke" }],
   [`${SMOKE_PB_UPLOAD_BASE}su4`, { type: "application/epub+zip", disposition: 'attachment; filename="Smoke Upload Four.epub"', body: "PK smoke epub" }],
@@ -2360,11 +2376,13 @@ async function scenarios(cdp, downloads) {
     const folder = join(downloads, "Play Books");
     const files = existsSync(folder) ? readdirSync(folder).filter((f) => !f.endsWith(".crdownload")).sort() : [];
     const want = ["Smoke Family One (sf1).acsm", "Smoke Purchase A (spA).acsm", "Smoke Purchase B (spB).acsm",
-      "Smoke Upload Four (su4).epub", "Smoke Upload One (su1).pdf", "playbooks-manifest.json"];
+      "Smoke Purchase Plain (spD).epub", "Smoke Upload Four (su4).epub", "Smoke Upload One (su1).pdf", "playbooks-manifest.json"];
     check(JSON.stringify(files) === JSON.stringify(want),
       `playbooks: one file per saved book plus the manifest, the pages in place of an ACSM gone (found: ${files.join(", ")})`);
     const spB = join(folder, "Smoke Purchase B (spB).acsm");
     check(existsSync(spB) && readFileSync(spB, "utf8").includes("smoke-pdf"), "playbooks: a book whose EPUB answers with a page saves its PDF ACSM");
+    const spD = join(folder, "Smoke Purchase Plain (spD).epub");
+    check(existsSync(spD) && readFileSync(spD, "utf8").includes("smoke plain epub"), "playbooks: a DRM-free purchase (404 ACSM) falls back to Export UI and saves a plain EPUB");
     check(!requested.includes(SMOKE_PB_TRAP), "playbooks: nothing outside Export was pressed (no Delete, no unknown-language item, no non-PDF action, no plain dialog button)");
     check(requested.includes(pbAcsm("spC", "epub", "Smoke Purchase C")) && requested.includes(pbAcsm("spC", "pdf", "Smoke Purchase C")),
       "playbooks: a book whose EPUB answers with a page is asked for its PDF too");
@@ -2378,17 +2396,17 @@ async function scenarios(cdp, downloads) {
     const m = JSON.parse(readFileSync(mfile, "utf8"));
     const row = (id) => m.books.find((b) => b.id === id) || {};
     // a failed row carries its error, so an unexpected failure says why in the log
-    const got = ["spA", "spB", "spC", "su1", "su2", "su3", "su4", "sf1"].map((id) => `${id}:${row(id).status}/${row(id).format}`).join(" ");
-    const why = ["su1", "su4", "spA", "spB", "sf1"].filter((id) => row(id).status === "failed").map((id) => `${id}: ${row(id).error}`).join("; ");
-    check(got === "spA:downloaded/acsm-epub spB:downloaded/acsm-pdf spC:failed/null su1:downloaded/pdf su2:failed/null su3:failed/null su4:downloaded/epub sf1:downloaded/acsm-epub",
+    const got = ["spA", "spB", "spC", "spD", "su1", "su2", "su3", "su4", "sf1"].map((id) => `${id}:${row(id).status}/${row(id).format}`).join(" ");
+    const why = ["su1", "su4", "spA", "spB", "spD", "sf1"].filter((id) => row(id).status === "failed").map((id) => `${id}: ${row(id).error}`).join("; ");
+    check(got === "spA:downloaded/acsm-epub spB:downloaded/acsm-pdf spC:failed/null spD:downloaded/epub su1:downloaded/pdf su2:failed/null su3:failed/null su4:downloaded/epub sf1:downloaded/acsm-epub",
       `playbooks: the manifest records each book's outcome (${got})${why ? ` — ${why}` : ""}`);
-    check(m.counts.total === 108 && row("spA").title === "Smoke Purchase A" && row("spA").author === "Smoke Author" && row("su1").kind === "upload" && row("sf1").kind === "family",
+    check(m.counts.total === 109 && row("spA").title === "Smoke Purchase A" && row("spA").author === "Smoke Author" && row("spD").kind === "plain" && row("su1").kind === "upload" && row("sf1").kind === "family",
       `playbooks: the manifest has every book with its title, author and kind (${m.counts.total} books)`);
     check(/language Leket knows/.test(row("su2").error || "") && /no PDF or EPUB/.test(row("su3").error || ""),
       `playbooks: the refused uploads say why (${row("su2").error} / ${row("su3").error})`);
     check(/^epub: Play Books answered with no ACSM \(text\/html.*; pdf: Play Books answered with no ACSM \(text\/html/.test(row("spC").error || ""),
       `playbooks: a book with neither ACSM says what came back instead (${row("spC").error})`);
-    check(/Listed 103 purchases, 4 uploads, 1 family-shared book\./.test(end || ""), `playbooks: the end line says how many books each filter listed (${end})`);
+    check(/Listed 104 purchases, 4 uploads, 1 family-shared book\./.test(end || ""), `playbooks: the end line says how many books each filter listed (${end})`);
   }, async () => { await extEval(`chrome.storage.local.remove("playbooks.books").then(() => true)`); });
 
   // ---- youtube, the tab moves to another video while the driver waits for a
