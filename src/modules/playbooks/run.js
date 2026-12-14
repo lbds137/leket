@@ -14,9 +14,11 @@
 //                      unknown whether anything was pressed
 //   awaitUpload(ms)  → the finished download item the Export press started, or null
 //                      when none started within ms
-//   downloadUrl(req) → { ok, item, noWord } for a chrome.downloads download of req (url,
-//                      filename): ok once it completed, with Chrome's item for it; noWord
-//                      when Chrome said nothing before the timeout (the page cancels it)
+//   downloadUrl(req) → { ok, item, noWord, noAcsm, notAcsm, refused } for an ACSM fetch
+//                      + chrome.downloads save of req (url, filename): ok once saved,
+//                      noAcsm on a 404/non-ACSM page on books.google.com, notAcsm on a
+//                      non-ACSM 2xx off books.google.com, refused when Chrome rejected
+//                      downloads.download(), noWord on timeout (the page cancels it)
 //   discard(item)    drop a finished download that turned out to be no book
 //   pause(ms)        wait between books, in the Books tab (a background page's timers
 //                    are throttled)
@@ -44,7 +46,7 @@ const KIND_ONE = { purchase: "purchase", upload: "upload", family: "family-share
 // answer never counts toward the five-failure sign-in stop (noCount: true). A download
 // that was refused, interrupted, timed out or returned another HTTP error leaves the
 // book failed (counting toward the streak) without trying PDF or the UI.
-async function saveAcsm(deps, book, authuser, { uiCut = false } = {}) {
+async function saveAcsm(deps, book, authuser, { kind = "purchase", uiCut = "" } = {}) {
   const errors = [];
   let noAcsmFormats = 0;
   for (const format of ["epub", "pdf"]) {
@@ -68,8 +70,12 @@ async function saveAcsm(deps, book, authuser, { uiCut = false } = {}) {
       errors.push(`${format}: Play Books answered with no ACSM (${detail})`);
       continue;
     }
-    if (got && got.item && got.item.status && got.item.status !== 200) {
+    if (got && got.notAcsm) {
+      errors.push(`${format}: Play Books answered with no ACSM (${describeDownload(got.item)})`);
+    } else if (got && got.item && got.item.status && got.item.status !== 200) {
       errors.push(`${format}: Play Books answered HTTP ${got.item.status} (${describeDownload(got.item)})`);
+    } else if (got && got.refused) {
+      errors.push(`${format}: Chrome refused the download`);
     } else {
       errors.push(`${format}: the download ${got && got.noWord ? "never finished" : "was interrupted"}`);
     }
@@ -80,17 +86,23 @@ async function saveAcsm(deps, book, authuser, { uiCut = false } = {}) {
       return {
         status: "failed",
         noCount: true,
-        error: `${errors.join("; ")}; Export button skipped after an earlier unsure download`,
+        skippedUi: true,
+        error: `${errors.join("; ")}; Export button skipped after an earlier ${uiCut === "lang" ? "unknown UI language" : "unsure download"}`,
       };
     }
     const plain = await saveViaExport(deps, book);
     if (plain.status === "downloaded") {
-      return { status: "downloaded", kind: "plain", format: plain.format };
+      return { status: "downloaded", kind: "plain", source: kind, format: plain.format };
     }
+    // Only exempt per-book missing-Export and ui-cutting states from the streak; real
+    // Export-fallback errors (interrupted downloads, broken dialogs, HTML error pages)
+    // still count toward MAX_FAILS_IN_A_ROW.
+    const exempt = !!(plain.noExportLabel || plain.unknownLang || plain.unsure);
     return {
       status: "failed",
       ...(plain.unsure ? { unsure: true } : {}),
-      noCount: true,
+      ...(plain.unknownLang ? { unknownLang: true, ...(plain.lang ? { lang: plain.lang } : {}) } : {}),
+      ...(exempt ? { noCount: true } : {}),
       error: `${errors.join("; ")}; Export fallback: ${plain.error}`,
     };
   }
@@ -111,9 +123,17 @@ async function saveViaExport(deps, book) {
   } catch (err) {
     return { status: "failed", unsure: true, error: `the Play Books tab stopped answering while Export was being pressed (${(err && err.message) || err})` };
   }
-  if (!pressed || !pressed.ok) return { status: "failed", error: (pressed && pressed.reason) || "the Export button could not be pressed" };
+  if (!pressed || !pressed.ok) {
+    return {
+      status: "failed",
+      ...(pressed && pressed.noExportLabel ? { noExportLabel: true } : {}),
+      ...(pressed && pressed.unknownLang ? { unknownLang: true, ...(pressed.lang ? { lang: pressed.lang } : {}) } : {}),
+      error: (pressed && pressed.reason) || "the Export button could not be pressed",
+    };
+  }
   const item = await deps.awaitUpload(UPLOAD_START_MS);
   if (!item) return { status: "failed", unsure: true, error: "no download started after Export (did Chrome ask to allow several downloads?)" };
+  if (item.timedOut) return { status: "failed", error: "the download didn't finish within 30 minutes" };
   if (item.state !== "complete") return { status: "failed", error: "the download was interrupted" };
   const format = bookFormatOf(item);
   if (format) return { status: "downloaded", format };
@@ -143,7 +163,7 @@ export async function runExport(deps, { authuser = "0" } = {}) {
   let ended = "done";
   let uploadsCut = false;
   let plainCut = false;
-  let uiCut = false;
+  let uiCut = "";
 
   outer:
   for (const kind of deps.kinds) {
@@ -164,7 +184,7 @@ export async function runExport(deps, { authuser = "0" } = {}) {
     }
     const books = (got && got.books) || [];
     listed[kind] = books.length;
-    if (got && got.note === "show-all-no-growth") notes.push(`Play Books showed only the first ${plural(books.length, KIND_ONE[kind])} — if you have more, start again`);
+    if (got && got.note === "show-all-no-growth") notes.push(`Play Books showed ${plural(books.length, KIND_ONE[kind])} and “show all” added no more (that may be all of them; if you have more, press “Show all” on the Play Books tab before starting again)`);
     if (got && got.note === "show-all-stuck") notes.push(`Play Books' “show all” was already on and didn't come back to the full list, so this run listed only ${plural(books.length, KIND_ONE[kind])} — start again to take the rest`);
     // books no run has tried come first; ones an earlier run failed are retried last
     const fresh = books.filter((b) => !state[b.id]);
@@ -181,17 +201,18 @@ export async function runExport(deps, { authuser = "0" } = {}) {
       try {
         out = kind === "upload"
           ? await saveViaExport(deps, book)
-          : await saveAcsm(deps, book, authuser, { uiCut });
+          : await saveAcsm(deps, book, authuser, { kind, uiCut });
       } catch (err) {
         out = { status: "failed", error: (err && err.message) || String(err) };
       }
-      const { unsure, noCount, ...result } = out;
+      const { unsure, unknownLang, lang, noExportLabel, noCount, skippedUi, ...result } = out;
+      if (skippedUi) plainCut = true;
       state = record(state, makeEntry({ ...book, kind, ...result, at: deps.now() }));
       await deps.save(state);
       handled += 1;
       thisRun[result.status] += 1;
       if (unsure) {
-        uiCut = true;
+        uiCut = "unsure";
         if (kind === "upload") {
           uploadsCut = true;
           notes.push("One upload's Export didn't lead to a download Leket could follow, so no more uploads were pressed this run (a late file mustn't be taken for the next one). If Chrome asked whether Play Books may download several files, allow it; then start again");
@@ -199,18 +220,28 @@ export async function runExport(deps, { authuser = "0" } = {}) {
         }
         plainCut = true;
         notes.push("One book's Export button didn't lead to a download Leket could follow, so no more Export-button books were pressed this run (a late file mustn't be taken for the next one). If Chrome asked whether Play Books may download several files, allow it; then start again");
+      } else if (unknownLang) {
+        uiCut = "lang";
+        const langTag = lang ? ` (${lang})` : "";
+        if (kind === "upload") {
+          uploadsCut = true;
+          notes.push(`Play Books is in a language Leket doesn't know${langTag}, so no more uploads were pressed this run — switch Play Books to English or Hebrew, then start again`);
+          break;
+        }
+        plainCut = true;
+        notes.push(`Play Books is in a language Leket doesn't know${langTag}, so no more Export-button books were pressed this run — switch Play Books to English or Hebrew, then start again`);
       }
-      // a book an earlier run failed failing again, or a 404/HTML non-ACSM answer, says
-      // nothing about whether the session is signed out
+      // a book an earlier run failed failing again, a 404/HTML non-ACSM answer, or an
+      // unknown UI language says nothing about whether the session is signed out
       if (result.status === "downloaded") failsInARow = 0;
-      else if (!isRetry && !noCount) failsInARow += 1;
+      else if (!isRetry && !noCount && !unknownLang) failsInARow += 1;
       if (failsInARow >= MAX_FAILS_IN_A_ROW) { ended = "fails"; break outer; }
       if (i < todo.length - 1) await deps.pause(PAUSE_MS);
     }
   }
   if (ended === "done") {
-    if (uploadsCut) ended = "upload-unsure";
-    else if (plainCut) ended = "export-unsure";
+    if (plainCut) ended = "export-unsure";
+    else if (uploadsCut) ended = "upload-unsure";
   }
   return { ended, state, thisRun, listed, notes, counts: counts(state) };
 }

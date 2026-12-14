@@ -110,3 +110,46 @@ test("listLibrary returns no note when show-all grows the list, and show-all-no-
     assert.deepEqual(r.books.map((b) => b.id), ["b1", "b2"]);
   });
 });
+
+test("exportUpload flags unknownLang when the page language isn't known, and only noExportLabel when it is", async () => {
+  for (const { lang, labels, wantUnknown } of [
+    { lang: "fr", labels: ["Lire", "Exporter"], wantUnknown: true },
+    { lang: "", labels: ["Lire", "Exporter"], wantUnknown: true },
+    { lang: "en-US", labels: ["Read"], wantUnknown: false },
+    { lang: "he", labels: ["קריאה"], wantUnknown: false },
+  ]) {
+    const prevDoc = globalThis.document;
+    const prevKey = globalThis.KeyboardEvent;
+    let menuOpen = false;
+    const menu = {
+      getClientRects: () => [{}],
+      querySelectorAll: (sel) => (sel === '[role="menuitem"]' ? labels.map((textContent) => ({ textContent })) : []),
+    };
+    const trigger = {
+      scrollIntoView: () => {},
+      click: () => { menuOpen = true; },
+    };
+    const card = {
+      querySelector: (sel) => (sel === "button.overflow" ? trigger : null),
+    };
+    globalThis.KeyboardEvent = class KeyboardEvent { constructor(type, init) { this.type = type; Object.assign(this, init); } };
+    globalThis.document = {
+      documentElement: { lang },
+      body: { dispatchEvent: () => { menuOpen = false; } },
+      getElementById: (id) => (id === "title-b1" ? { closest: (sel) => (sel === "div.card" ? card : null) } : null),
+      querySelectorAll: (sel) => (menuOpen && sel.includes('[role="menu"]') ? [menu] : []),
+    };
+    try {
+      const r = await driver.exportUpload("b1", { stepMs: 1, menuMs: 50 });
+      assert.equal(r.ok, false);
+      assert.equal(r.noExportLabel, true);
+      assert.equal(Boolean(r.unknownLang), wantUnknown, `lang=${lang}`);
+      if (lang) assert.equal(r.lang, lang);
+    } finally {
+      if (prevDoc === undefined) delete globalThis.document;
+      else globalThis.document = prevDoc;
+      if (prevKey === undefined) delete globalThis.KeyboardEvent;
+      else globalThis.KeyboardEvent = prevKey;
+    }
+  }
+});

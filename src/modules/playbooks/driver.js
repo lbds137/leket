@@ -141,7 +141,15 @@ export async function exportUpload(id, opts) {
   const item = items.find((el) => exportLabels.has(clean(el.textContent)));
   if (!item) {
     escape();
-    return { ok: false, reason: `no menu item reads as Export in a language Leket knows (the last reads "${clean(items.length ? items[items.length - 1].textContent : "")}")` };
+    const lang = clean(document.documentElement && document.documentElement.lang);
+    const knownLang = /^(en|he|iw)(?:-|$)/i.test(lang);
+    return {
+      ok: false,
+      noExportLabel: true,
+      ...(lang ? { lang } : {}),
+      ...(!knownLang ? { unknownLang: true } : {}),
+      reason: `no menu item reads as Export in a language Leket knows (the last reads "${clean(items.length ? items[items.length - 1].textContent : "")}")`,
+    };
   }
   item.click();
 

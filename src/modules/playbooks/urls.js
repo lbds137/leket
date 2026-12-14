@@ -53,19 +53,26 @@ export const FOLDER = "Play Books";
 const UNSAFE = /[\u0000-\u001f\u007f<>:"/\\|?*\u200e\u200f\u202a-\u202e\u2066-\u2069]+/g;
 
 const utf8 = new TextEncoder();
-const NAME_MAX_BYTES = 255;
+// 255-byte NAME_MAX minus 11 bytes for Chrome's ".crdownload" temporary suffix
+const NAME_MAX_BYTES = 244;
 const TITLE_MAX_BYTES = 180;
+// also cap UTF-16 code units so ASCII titles keep Windows MAX_PATH headroom
+const TITLE_MAX_UNITS = 120;
 const ID_MAX_BYTES = 64;
 
-// cut a string to at most maxBytes of UTF-8 without splitting a surrogate pair
-function capBytes(s, maxBytes) {
+// cut a string to at most maxBytes of UTF-8 and maxUnits UTF-16 code units without
+// splitting a surrogate pair
+function capText(s, maxBytes, maxUnits = Infinity) {
   let out = "";
-  let used = 0;
+  let bytes = 0;
+  let units = 0;
   for (const ch of s) {
-    const n = utf8.encode(ch).length;
-    if (used + n > maxBytes) break;
+    const nb = utf8.encode(ch).length;
+    const nu = ch.length;
+    if (bytes + nb > maxBytes || units + nu > maxUnits) break;
     out += ch;
-    used += n;
+    bytes += nb;
+    units += nu;
   }
   return out;
 }
@@ -73,13 +80,14 @@ function capBytes(s, maxBytes) {
 // "Play Books/<title> (<id>).<ext>": the id keeps two books with one title apart, and
 // lets anyone match a file to its manifest row. The id comes off the page, so it is made
 // safe the same way as the title. Both are capped by UTF-8 bytes on a code-point boundary
-// so long Hebrew/CJK titles or astral characters stay inside the 255-byte NAME_MAX.
+// (leaving room for Chrome's .crdownload suffix within 255-byte NAME_MAX), and titles
+// also keep a 120-unit cap for Windows MAX_PATH room.
 export function saveName(title, id, ext) {
-  const safeId = capBytes(String(id || "").replace(UNSAFE, "_").replace(/^\.+/, "_"), ID_MAX_BYTES) || "unknown";
+  const safeId = capText(String(id || "").replace(UNSAFE, "_").replace(/^\.+/, "_"), ID_MAX_BYTES) || "unknown";
   const suffix = ` (${safeId}).${ext}`;
   const room = Math.min(TITLE_MAX_BYTES, Math.max(0, NAME_MAX_BYTES - utf8.encode(suffix).length));
   const raw = String(title || "").replace(UNSAFE, " ").replace(/\s+/g, " ").trim();
-  const t = capBytes(raw, room).replace(/[. ]+$/, "").trim() || "book";
+  const t = capText(raw, room, TITLE_MAX_UNITS).replace(/[. ]+$/, "").trim() || "book";
   return `${FOLDER}/${t}${suffix}`;
 }
 

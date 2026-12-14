@@ -46,45 +46,61 @@ test("saveName keeps the title readable, the id unique, and the path safe", () =
   assert.equal(saveName("T", "", "pdf"), "Play Books/T (unknown).pdf");
 });
 
-test("saveName caps long multi-byte titles and ids within 255 UTF-8 bytes on code-point boundaries", () => {
+test("saveName caps titles and ids within 244 UTF-8 bytes (.crdownload room) and 120 UTF-16 units on code-point boundaries", () => {
   const baseOf = (p) => {
     assert.ok(p.startsWith("Play Books/"));
     return p.slice("Play Books/".length);
   };
-  // long Hebrew title (2 bytes/char): 120 chars would be 240 B + suffix > 255 B under UTF-16 slice
+  // ASCII titles keep the 120-unit cap for Windows MAX_PATH room
+  const ascii = baseOf(saveName("a".repeat(150), "v1", "acsm"));
+  assert.equal(ascii, `${"a".repeat(120)} (v1).acsm`);
+
+  // long Hebrew title (2 bytes/char): 120 chars would be 240 B + suffix > 244 B under UTF-16 slice
   const hebrew = saveName("\u05e1".repeat(150), "abcdCQAAQBAJ", "acsm");
   const hebrewBase = baseOf(hebrew);
-  assert.ok(Buffer.byteLength(hebrewBase, "utf8") <= 255, `Hebrew base name ${Buffer.byteLength(hebrewBase, "utf8")} B > 255`);
+  assert.ok(Buffer.byteLength(hebrewBase, "utf8") <= 244, `Hebrew base name ${Buffer.byteLength(hebrewBase, "utf8")} B > 244`);
   assert.ok(hebrewBase.endsWith(" (abcdCQAAQBAJ).acsm"));
   assert.equal(hebrewBase, `${"\u05e1".repeat(90)} (abcdCQAAQBAJ).acsm`);
 
-  // long CJK title (3 bytes/char) with a long id still stays within 255 UTF-8 bytes
+  // long CJK title (3 bytes/char) with a long id still stays within 244 UTF-8 bytes
   const cjk = saveName("\u5b57".repeat(100), "x".repeat(80), "epub");
   const cjkBase = baseOf(cjk);
-  assert.ok(Buffer.byteLength(cjkBase, "utf8") <= 255, `CJK base name ${Buffer.byteLength(cjkBase, "utf8")} B > 255`);
+  assert.ok(Buffer.byteLength(cjkBase, "utf8") <= 244, `CJK base name ${Buffer.byteLength(cjkBase, "utf8")} B > 244`);
   assert.ok(cjkBase.endsWith(` (${"x".repeat(64)}).epub`));
-  assert.equal(cjkBase.slice(0, 60), "\u5b57".repeat(60));
+  assert.equal(cjkBase.slice(0, 57), "\u5b57".repeat(57));
 
-  // astral characters (4 bytes UTF-8, surrogate pair in UTF-16): never split at the byte cap
-  const exactAstral = saveName(`${"a".repeat(176)}\u{1f4d6}extra`, "v6", "acsm");
-  assert.ok(exactAstral.isWellFormed());
-  assert.equal(baseOf(exactAstral), `${"a".repeat(176)}\u{1f4d6} (v6).acsm`);
+  // astral characters (4 bytes UTF-8, 2 UTF-16 units): never split at the byte cap or unit cap
+  const exactByteAstral = saveName(`${"\u05e1".repeat(88)}\u{1f4d6}extra`, "v6", "acsm");
+  assert.ok(exactByteAstral.isWellFormed());
+  assert.equal(baseOf(exactByteAstral), `${"\u05e1".repeat(88)}\u{1f4d6} (v6).acsm`);
 
-  for (const pad of [177, 178, 179]) {
-    const straddle = saveName(`${"a".repeat(pad)}\u{1f4d6}tail`, "v7", "acsm");
-    assert.ok(straddle.isWellFormed(), `pad=${pad} split a surrogate pair`);
-    assert.equal(baseOf(straddle), `${"a".repeat(pad)} (v7).acsm`);
-    assert.ok(Buffer.byteLength(baseOf(straddle), "utf8") <= 255);
+  for (const extra of ["a", "ab", "abc"]) {
+    const straddle = saveName(`${"\u05e1".repeat(88)}${extra}\u{1f4d6}tail`, "v7", "acsm");
+    assert.ok(straddle.isWellFormed(), `extra=${extra} split a surrogate pair`);
+    assert.equal(baseOf(straddle), `${"\u05e1".repeat(88)}${extra} (v7).acsm`);
+    assert.ok(Buffer.byteLength(baseOf(straddle), "utf8") <= 244);
   }
+
+  const exactUnitAstral = saveName(`${"a".repeat(118)}\u{1f4d6}extra`, "v6u", "acsm");
+  assert.ok(exactUnitAstral.isWellFormed());
+  assert.equal(baseOf(exactUnitAstral), `${"a".repeat(118)}\u{1f4d6} (v6u).acsm`);
+  const straddleUnitAstral = saveName(`${"a".repeat(119)}\u{1f4d6}extra`, "v7u", "acsm");
+  assert.ok(straddleUnitAstral.isWellFormed());
+  assert.equal(baseOf(straddleUnitAstral), `${"a".repeat(119)} (v7u).acsm`);
 
   // multi-byte / astral id is also capped by UTF-8 bytes without splitting surrogates
   const astralId = saveName("\u05d0".repeat(120), `${"i".repeat(62)}\u{1f4d6}rest`, "pdf");
   assert.ok(astralId.isWellFormed());
-  assert.ok(Buffer.byteLength(baseOf(astralId), "utf8") <= 255);
+  assert.ok(Buffer.byteLength(baseOf(astralId), "utf8") <= 244);
   assert.ok(baseOf(astralId).endsWith(` (${"i".repeat(62)}).pdf`));
 
-  // trailing dot or space exposed by byte truncation is stripped cleanly
-  assert.equal(baseOf(saveName(`${"a".repeat(179)}. more`, "v8", "acsm")), `${"a".repeat(179)} (v8).acsm`);
+  // trailing dot or space exposed by truncation is stripped cleanly; all-dots falls back to "book"
+  assert.equal(baseOf(saveName(`${"a".repeat(119)}. more`, "v8", "acsm")), `${"a".repeat(119)} (v8).acsm`);
+  assert.equal(baseOf(saveName(`${".".repeat(130)}after`, "v9", "acsm")), "book (v9).acsm");
+
+  // long dot-leading ids collapse leading dots before byte capping
+  assert.equal(baseOf(saveName("T", `${".".repeat(80)}abc`, "pdf")), "T (_abc).pdf");
+  assert.equal(baseOf(saveName("T", `.${"x".repeat(80)}`, "pdf")), `T (_${"x".repeat(63)}).pdf`);
 });
 
 test("isAcsm passes the ACSM type, or a small XML or untyped file, and nothing else", () => {

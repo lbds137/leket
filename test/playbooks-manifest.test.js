@@ -10,11 +10,14 @@ test("downloaded is final; failed is retried", () => {
   assert.equal(isDone(undefined), false);
 });
 
-test("makeEntry normalizes whitespace and refuses ids, kinds, statuses and formats it doesn't know", () => {
+test("makeEntry normalizes whitespace and refuses ids, kinds, sources, statuses and formats it doesn't know", () => {
   const e = makeEntry({ id: "v1", title: "  A \n title ", author: "B\tC", kind: "upload", status: "downloaded", format: "pdf" });
   assert.deepEqual(e, { id: "v1", title: "A title", author: "B C", kind: "upload", format: "pdf", status: "downloaded" });
+  const p = makeEntry({ id: "v2", title: "Plain", author: "", kind: "plain", source: "family", status: "downloaded", format: "epub" });
+  assert.deepEqual(p, { id: "v2", title: "Plain", author: "", kind: "plain", source: "family", format: "epub", status: "downloaded" });
   assert.throws(() => makeEntry({ title: "x", kind: "upload", status: "failed" }), /volume id/);
   assert.throws(() => makeEntry({ id: "v", kind: "rental", status: "failed" }), /unknown kind/);
+  assert.throws(() => makeEntry({ id: "v", kind: "plain", source: "plain", status: "downloaded" }), /unknown source/);
   assert.throws(() => makeEntry({ id: "v", kind: "upload", status: "done" }), /unknown status/);
   assert.throws(() => makeEntry({ id: "v", kind: "upload", status: "downloaded", format: "mobi" }), /unknown format/);
 });
