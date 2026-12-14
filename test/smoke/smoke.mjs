@@ -2504,8 +2504,8 @@ async function scenarios(cdp, downloads) {
       `playbooks: the manifest records each book's outcome (${got})${why ? ` — ${why}` : ""}`);
     check(m.counts.total === 111 && row("spA").title === "Smoke Purchase A" && row("spA").author === "Smoke Author" && row("spA").kind === "purchase" && row("spD").kind === "plain" && row("spE").kind === "purchase" && row("su1").kind === "upload" && row("sf1").kind === "family",
       `playbooks: the manifest has every book with its title, author and kind (${m.counts.total} books, spA.kind=${row("spA").kind})`);
-    check(/Export opened a page \(books\.googleusercontent\.com\/smoke-nav-page\) instead of starting a download/.test(row("spF").error || "") && !/secret/.test(row("spF").error || ""),
-      `playbooks: Export tab navigation is reported without query and recovered so spD/spE/uploads succeed (${row("spF").error})`);
+    check(/Export opened another page \(outside Play Books\) instead of starting a download/.test(row("spF").error || "") && !/secret/.test(row("spF").error || ""),
+      `playbooks: Export tab navigation to non-permitted host is detected, reported cleanly without query, and recovered so spD/spE/uploads succeed (${row("spF").error})`);
     check(requested.filter((u) => u === pbAcsm("spA", "epub", "Smoke Purchase A")).length === 1,
       "playbooks: shared purchase spA listed under family is deduplicated and not re-downloaded");
     check(/language Leket knows/.test(row("su2").error || "") && /no PDF or EPUB/.test(row("su3").error || ""),

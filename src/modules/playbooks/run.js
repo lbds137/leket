@@ -42,6 +42,7 @@ import { plural } from "../../lib/plural.js";
 export const MAX_FAILS_IN_A_ROW = 5;
 export const MAX_NO_EXPORT_IN_A_ROW = 5;
 export const MAX_EXPORT_UNSURE_IN_A_ROW = 3;
+export const MAX_EXPORT_NAV_IN_A_ROW = 20;
 export const PAUSE_MS = 1500;
 export const DEFAULT_ACSM_PAUSE_MS = 12 * 1000;
 export const MAX_ACSM_PAUSE_SEC = 300;
@@ -100,7 +101,9 @@ async function saveAcsm(deps, book, authuser, { kind = "purchase", uiCut = "" } 
         ? "an earlier unknown UI language"
         : uiCut === "captcha"
           ? "a Google verification page"
-          : "earlier unsure downloads";
+          : uiCut === "nav"
+            ? "repeated non-download page navigations"
+            : "earlier unsure downloads";
       return {
         status: "failed",
         noCount: true,
@@ -123,6 +126,7 @@ async function saveAcsm(deps, book, authuser, { kind = "purchase", uiCut = "" } 
       status: "failed",
       triedExport: true,
       ...(plain.unsure ? { unsure: true } : {}),
+      ...(plain.navigated ? { navigated: true } : {}),
       ...(plain.signedOut ? { signedOut: true } : {}),
       ...(plain.captcha ? { captcha: true } : {}),
       ...(plain.needRecover ? { needRecover: true } : {}),
@@ -137,13 +141,15 @@ async function saveAcsm(deps, book, authuser, { kind = "purchase", uiCut = "" } 
 
 // A book exported through its card's own Export button (an upload, or a DRM-free
 // purchase whose ACSM URL 404ed). When a press navigates the tab to another page instead
-// of starting a download, the destination host/path is recorded (never query) and the tab
-// is restored to the library filter. When no download starts while still on Play Books,
-// up to MAX_EXPORT_UNSURE_IN_A_ROW consecutive timeouts are tolerated per kind before
-// cutting Export presses in that kind; books.google.com downloads carry ?id=<vol> so
-// armUploadWatch refuses late downloads belonging to another book.
+// of starting a download, the destination (host/path when visible, never query) is
+// recorded and the tab is restored to the library filter, up to MAX_EXPORT_NAV_IN_A_ROW
+// in a row per kind. When no download starts while still on Play Books, uploads stop
+// after one unsure result (upload URLs carry no volume id to guard against late claims),
+// while purchase/family Export fallbacks tolerate up to MAX_EXPORT_UNSURE_IN_A_ROW in a
+// row per kind (books.google.com downloads carry ?id=<vol> so armUploadWatch refuses
+// late downloads belonging to another book).
 function navigationOutcome(url) {
-  const navKind = classifyNavigationUrl(url);
+  const navKind = url ? classifyNavigationUrl(url) : "other";
   const where = describePageUrl(url);
   if (navKind === "signed-out") {
     return { status: "failed", signedOut: true, error: `Export redirected to sign-in (${where})` };
@@ -153,9 +159,12 @@ function navigationOutcome(url) {
   }
   return {
     status: "failed",
+    navigated: true,
     needRecover: true,
     noCount: true,
-    error: `Export opened a page (${where}) instead of starting a download`,
+    error: url
+      ? `Export opened a page (${where}) instead of starting a download`
+      : `Export opened ${where} instead of starting a download`,
   };
 }
 
@@ -167,7 +176,9 @@ async function saveViaExport(deps, book, { acceptAcsm = false } = {}) {
     return { status: "failed", unsure: true, needRecover: true, error: `the Play Books tab stopped answering while Export was being pressed (${(err && err.message) || err})` };
   }
   if (!pressed || !pressed.ok) {
-    if (pressed && pressed.navigatedTo) return navigationOutcome(pressed.navigatedTo);
+    if (pressed && (pressed.navigatedAway || pressed.navigatedTo)) {
+      return navigationOutcome(pressed.navigatedTo || "");
+    }
     return {
       status: "failed",
       ...(pressed && pressed.noExportLabel ? { noExportLabel: true } : {}),
@@ -177,9 +188,18 @@ async function saveViaExport(deps, book, { acceptAcsm = false } = {}) {
   }
   const item = await deps.awaitUpload(UPLOAD_START_MS);
   if (!item || item.noDownload) {
-    if (item && item.navigatedTo) return navigationOutcome(item.navigatedTo);
+    if (item && (item.navigatedAway || item.navigatedTo)) {
+      return navigationOutcome(item.navigatedTo || "");
+    }
     if (item && item.tabCrashed) {
       return { status: "failed", unsure: true, needRecover: true, error: "the Play Books tab stopped answering after Export" };
+    }
+    if (item && item.mismatchedId) {
+      return {
+        status: "failed",
+        unsure: true,
+        error: `no matching Play Books download started after Export (saw download for another book id ${item.mismatchedId})`,
+      };
     }
     const hosts = item && Array.isArray(item.unmatchedHosts) && item.unmatchedHosts.length
       ? ` (saw download from ${item.unmatchedHosts.join(", ")})`
@@ -304,6 +324,7 @@ export async function runExport(deps, { authuser = "0" } = {}) {
     }
     let noExportInARow = 0;
     let unsureInARow = 0;
+    let navInARow = 0;
     let kindUiCut = globalUiCut;
     for (let i = 0; i < todo.length; i += 1) {
       if (deps.stopped()) { ended = "stopped"; break outer; }
@@ -326,7 +347,7 @@ export async function runExport(deps, { authuser = "0" } = {}) {
       } catch (err) {
         out = { status: "failed", error: (err && err.message) || String(err) };
       }
-      const { unsure, signedOut, captcha, needRecover, unknownLang, lang, noExportLabel, noCount, skippedUi, triedExport, ...result } = out;
+      const { unsure, navigated, signedOut, captcha, needRecover, unknownLang, lang, noExportLabel, noCount, skippedUi, triedExport, ...result } = out;
       if (skippedUi) plainCut = true;
       // A failed opted-in expired-ACSM re-download intentionally replaces the prior
       // downloaded record with status "failed" so the error lands in the manifest and
@@ -362,19 +383,37 @@ export async function runExport(deps, { authuser = "0" } = {}) {
         }
         plainCut = true;
         notes.push(`Play Books is in a language Leket doesn't know${langTag}, so no more Export-button books were pressed this run — switch Play Books to English or Hebrew, then start again`);
-      } else if (unsure) {
-        unsureInARow += 1;
-        if (unsureInARow >= MAX_EXPORT_UNSURE_IN_A_ROW) {
-          kindUiCut = "unsure";
+      } else if (navigated) {
+        unsureInARow = 0;
+        noExportInARow = 0;
+        navInARow += 1;
+        if (navInARow >= MAX_EXPORT_NAV_IN_A_ROW) {
+          kindUiCut = "nav";
           if (kind === "upload") {
             uploadsCut = true;
-            notes.push(`${MAX_EXPORT_UNSURE_IN_A_ROW} uploads in a row didn't lead to a download Leket could follow, so no more uploads were pressed this run. If Chrome asked whether Play Books may download several files, allow it; then start again`);
+            notes.push(`${MAX_EXPORT_NAV_IN_A_ROW} uploads in a row opened another page instead of downloading, so no more uploads were pressed this run`);
             break;
           }
+          plainCut = true;
+          notes.push(`${MAX_EXPORT_NAV_IN_A_ROW} Export-button books in a row in ${KIND_WORD[kind]} opened another page instead of downloading, so no more Export-button books were pressed in ${KIND_WORD[kind]}`);
+        }
+      } else if (unsure) {
+        navInARow = 0;
+        unsureInARow += 1;
+        if (kind === "upload") {
+          kindUiCut = "unsure";
+          uploadsCut = true;
+          notes.push("One upload's Export didn't lead to a download Leket could follow, so no more uploads were pressed this run (a late file mustn't be taken for the next one). If Chrome asked whether Play Books may download several files, allow it; then start again");
+          break;
+        }
+        if (unsureInARow >= MAX_EXPORT_UNSURE_IN_A_ROW) {
+          kindUiCut = "unsure";
           plainCut = true;
           notes.push(`${MAX_EXPORT_UNSURE_IN_A_ROW} Export-button books in a row in ${KIND_WORD[kind]} didn't lead to a download Leket could follow, so no more Export-button books were pressed in ${KIND_WORD[kind]}. If Chrome asked whether Play Books may download several files, allow it; then start again`);
         }
       } else if (noExportLabel) {
+        navInARow = 0;
+        unsureInARow = 0;
         noExportInARow += 1;
         if (noExportInARow >= MAX_NO_EXPORT_IN_A_ROW) {
           if (kind === "upload") {
@@ -389,9 +428,10 @@ export async function runExport(deps, { authuser = "0" } = {}) {
         }
       } else if (kind === "upload" || triedExport) {
         noExportInARow = 0;
-        if (result.status === "downloaded") unsureInARow = 0;
+        unsureInARow = 0;
+        navInARow = 0;
       }
-      if (needRecover && i < todo.length - 1 && !deps.stopped()
+      if (needRecover && !kindUiCut && i < todo.length - 1 && !deps.stopped()
         && !(deps.limit != null && handled >= deps.limit)
         && typeof deps.recoverTab === "function") {
         deps.say(`Returning the Play Books tab to ${KIND_WORD[kind]}…`);

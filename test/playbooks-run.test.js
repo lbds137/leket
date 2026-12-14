@@ -2,7 +2,7 @@
 // the Books tab.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { runExport, summary, pauseWithFallback, MAX_FAILS_IN_A_ROW, MAX_NO_EXPORT_IN_A_ROW, MAX_EXPORT_UNSURE_IN_A_ROW, PAUSE_MS, DEFAULT_ACSM_PAUSE_MS } from "../src/modules/playbooks/run.js";
+import { runExport, summary, pauseWithFallback, MAX_FAILS_IN_A_ROW, MAX_NO_EXPORT_IN_A_ROW, MAX_EXPORT_UNSURE_IN_A_ROW, MAX_EXPORT_NAV_IN_A_ROW, PAUSE_MS, DEFAULT_ACSM_PAUSE_MS } from "../src/modules/playbooks/run.js";
 
 const ACSM = { mime: "application/vnd.adobe.adept+xml", fileSize: 900 };
 const HTML = { mime: "text/html", fileSize: 4000 };
@@ -169,25 +169,42 @@ test("isolated unsure Export timeouts continue past the book; MAX_EXPORT_UNSURE_
 test("Export tab navigation recovers the library tab on non-auth pages, cuts Exports on CAPTCHA, and stops on sign-in", async () => {
   const NOT_FOUND = { ok: false, noAcsm: true, item: { mime: "text/html", fileSize: -1, finalUrl: "https://books.google.com/books/download/x", status: 404 } };
 
-  // Navigation to another page (e.g. books.googleusercontent.com error) logs host+path without query, recovers tab, and keeps going
+  // Navigation to another page (e.g. books.google.com error, hidden non-permitted URL, or chrome-error) logs safely, recovers tab, and keeps going
   const hNav = harness({
-    library: { purchase: [book("p1"), book("p2"), book("p3")], upload: [book("u1")] },
+    library: { purchase: [book("p1"), book("p2"), book("p3"), book("p4")], upload: [book("u1")] },
     kinds: ["purchase", "upload"],
     acsm: () => NOT_FOUND,
     upload: (id) => {
-      if (id === "p1") return { press: { ok: true }, item: { noDownload: true, navigatedTo: "https://books.googleusercontent.com/err/page?token=secret" } };
-      if (id === "p2") return { press: { ok: false, navigatedTo: "chrome-error://chromewebdata/" }, item: null };
+      if (id === "p1") return { press: { ok: true }, item: { noDownload: true, navigatedTo: "https://books.google.com/err/page?token=secret" } };
+      if (id === "p2") return { press: { ok: false, navigatedAway: true }, item: null };
+      if (id === "p3") return { press: { ok: false, navigatedTo: "chrome-error://chromewebdata/" }, item: null };
       return { press: { ok: true }, item: { state: "complete", filename: `/d/Play Books/${id}.epub`, mime: "application/epub+zip", fileSize: 5000 } };
     },
   });
   const rNav = await runExport(hNav.deps);
   assert.equal(rNav.ended, "done");
-  assert.deepEqual(hNav.log.recovered, ["purchase", "purchase"], "recovers the purchase filter tab after each navigation");
-  assert.match(rNav.state.p1.error, /Export opened a page \(books\.googleusercontent\.com\/err\/page\) instead of starting a download/);
+  assert.deepEqual(hNav.log.recovered, ["purchase", "purchase", "purchase"], "recovers the purchase filter tab after each navigation");
+  assert.match(rNav.state.p1.error, /Export opened a page \(books\.google\.com\/err\/page\) instead of starting a download/);
   assert.doesNotMatch(rNav.state.p1.error, /secret/, "never logs query strings");
-  assert.match(rNav.state.p2.error, /Export opened a page \(chrome-error:\/\/chromewebdata\/\) instead of starting a download/);
-  assert.equal(rNav.state.p3.status, "downloaded", "subsequent DRM-free purchase still downloads after recovery");
+  assert.match(rNav.state.p2.error, /Export opened another page \(outside Play Books\) instead of starting a download/);
+  assert.match(rNav.state.p3.error, /Export opened a page \(chrome-error:\/\/chromewebdata\/\) instead of starting a download/);
+  assert.equal(rNav.state.p4.status, "downloaded", "subsequent DRM-free purchase still downloads after recovery");
   assert.equal(rNav.state.u1.status, "downloaded", "uploads still run");
+
+  // Consecutive non-download navigations cap at MAX_EXPORT_NAV_IN_A_ROW and skip wasted recovery on the capping book
+  const navBooks = Array.from({ length: MAX_EXPORT_NAV_IN_A_ROW + 2 }, (_, i) => book(`n${i}`));
+  const hNavCap = harness({
+    library: { purchase: navBooks, family: [book("f1")] },
+    kinds: ["purchase", "family"],
+    acsm: (id) => (id === "f1" ? { ok: true, item: ACSM } : NOT_FOUND),
+    upload: () => ({ press: { ok: true }, item: { noDownload: true, navigatedAway: true } }),
+  });
+  const rNavCap = await runExport(hNavCap.deps);
+  assert.equal(rNavCap.ended, "export-unsure");
+  assert.equal(hNavCap.log.pressed.length, MAX_EXPORT_NAV_IN_A_ROW);
+  assert.equal(hNavCap.log.recovered.length, MAX_EXPORT_NAV_IN_A_ROW - 1, "skips wasted recovery once nav cap trips");
+  assert.match(rNavCap.state[`n${MAX_EXPORT_NAV_IN_A_ROW}`].error, /Export button skipped after repeated non-download page navigations/);
+  assert.equal(rNavCap.state.f1.status, "downloaded");
 
   // Navigation to Google verification (/sorry) immediately cuts all further Exports and uploads
   const hCap = harness({
@@ -218,15 +235,18 @@ test("Export tab navigation recovers the library tab on non-auth pages, cuts Exp
   assert.match(rAuth.state.p1.error, /Export redirected to sign-in \(accounts\.google\.com\/ServiceLogin\)/);
   assert.match(summary(rAuth), /^Stopped: Play Books redirected to sign-in/);
 
-  // Unmatched download host diagnostic surfaces in failure error
+  // Unmatched Google download host and mismatched volume id diagnostics surface in failure error
   const hHost = harness({
-    library: { purchase: [book("p1")] },
+    library: { purchase: [book("p1"), book("p2")] },
     kinds: ["purchase"],
     acsm: () => NOT_FOUND,
-    upload: () => ({ press: { ok: true }, item: { noDownload: true, unmatchedHosts: ["cdn.example.com"] } }),
+    upload: (id) => (id === "p1"
+      ? { press: { ok: true }, item: { noDownload: true, unmatchedHosts: ["storage.googleapis.com"] } }
+      : { press: { ok: true }, item: { noDownload: true, mismatchedId: "otherVol" } }),
   });
   const rHost = await runExport(hHost.deps);
-  assert.match(rHost.state.p1.error, /no Play Books download started after Export \(saw download from cdn\.example\.com\)/);
+  assert.match(rHost.state.p1.error, /no Play Books download started after Export \(saw download from storage\.googleapis\.com\)/);
+  assert.match(rHost.state.p2.error, /no matching Play Books download started after Export \(saw download for another book id otherVol\)/);
 
   // Failed tab recovery cuts further Exports in that kind cleanly without crashing the run
   const hRecFail = harness({
@@ -837,24 +857,23 @@ test("uploads press their own Export and take the format from the file Chrome sa
   assert.equal(r.ended, "done");
 });
 
-test(`${MAX_EXPORT_UNSURE_IN_A_ROW} unsure uploads in a row stop uploads, not the run`, async () => {
+test("an upload whose press may have happened without a download stops the uploads, not the run", async () => {
   for (const failMode of [{ press: { ok: true }, item: null }, { throws: new Error("the Play Books tab stopped answering") }]) {
-    const uploads = [book("u1"), book("u2"), book("u3"), book("u4")];
-    const h = harness({ library: { upload: uploads, family: [book("f1")] }, kinds: ["upload", "family"] });
+    const h = harness({ library: { upload: [book("u1"), book("u2")], family: [book("f1")] }, kinds: ["upload", "family"] });
     h.deps.exportUpload = async (b) => {
       h.log.pressed.push(b.id);
-      if (failMode.throws) throw failMode.throws;
+      if (b.id === "u1" && failMode.throws) throw failMode.throws;
       return { ok: true };
     };
-    h.deps.awaitUpload = async () => failMode.item ?? null;
+    h.deps.awaitUpload = async () => (h.log.pressed.at(-1) === "u1" ? failMode.item ?? null : { state: "complete", filename: "x.pdf" });
     const r = await runExport(h.deps);
     assert.equal(r.ended, "upload-unsure");
-    assert.deepEqual(h.log.pressed, ["u1", "u2", "u3"], "stops uploads after 3 unsure in a row, never pressing u4");
-    assert.deepEqual(h.log.listed, ["upload", "family"], "family-shared books still run");
+    assert.deepEqual(h.log.pressed, ["u1"], "the next upload is never pressed");
+    assert.deepEqual(h.log.listed, ["upload", "family"], "family-shared books follow their downloads by id, so they still go");
     assert.equal(r.state.u1.status, "failed");
-    assert.equal(r.state.u4, undefined);
+    assert.equal(r.state.u2, undefined);
     assert.equal(r.state.f1.status, "downloaded");
-    assert.match(summary(r), /^Finished, except the uploads\..*3 uploads in a row.*no more uploads were pressed this run.*allow it; then start again\./);
+    assert.match(summary(r), /^Finished, except the uploads\..*no more uploads were pressed this run.*allow it; then start again\./);
   }
 });
 

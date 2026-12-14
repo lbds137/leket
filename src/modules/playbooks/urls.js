@@ -193,17 +193,31 @@ export function urlVolumeId(url) {
   }
 }
 
-// Host + path of a navigated-to page URL, never query or hash (which may carry tokens).
+// Host + path of a navigated-to page URL, never query, hash, or data: payloads.
+// Empty/undefined means Chrome withheld tab.url for an origin outside host_permissions.
 export function describePageUrl(url) {
+  if (!url) return "another page (outside Play Books)";
   try {
     const u = new URL(url);
     if (u.protocol === "http:" || u.protocol === "https:") {
       return `${u.hostname.toLowerCase()}${u.pathname || "/"}`;
     }
-    return u.hostname ? `${u.protocol}//${u.hostname}${u.pathname}` : `${u.protocol}${u.pathname}`;
+    if (u.protocol === "chrome-error:") return `${u.protocol}//${u.hostname}${u.pathname}`;
+    if (u.protocol === "about:") return `${u.protocol}${u.pathname}`;
+    return u.protocol;
   } catch {
     return "another page";
   }
+}
+
+// True for Google-owned hostnames (used to filter diagnostic unmatched download hosts so
+// unrelated downloads in other tabs are never recorded in the Play Books manifest).
+export function isGoogleHost(hostname) {
+  const h = String(hostname || "").toLowerCase();
+  return h === "google.com" || h.endsWith(".google.com")
+    || h === "googleusercontent.com" || h.endsWith(".googleusercontent.com")
+    || h === "googleapis.com" || h.endsWith(".googleapis.com")
+    || h === "gstatic.com" || h.endsWith(".gstatic.com");
 }
 
 // Classify a non-Play-Books page URL the tab navigated to after pressing Export:
