@@ -372,3 +372,39 @@ test("armUploadWatch gives .acsm extension when Export fallback serves an ACSM f
   assert.equal(item.state, "complete");
   assert.equal(item.mime, "application/vnd.adobe.adept+xml");
 });
+
+test("armUploadWatch keeps .pdf/.download for small octet-stream files instead of mistaking them for .acsm", async () => {
+  // Small application/octet-stream PDF must stay .pdf (not .acsm)
+  const dPdf = fakeDownloads();
+  const wPdf = armUploadWatch({ id: "u5", title: "Tiny PDF" }, { downloads: dPdf.api, finishMs: 500 });
+  const waitPdf = wPdf.wait(500);
+  dPdf.store[31] = {
+    id: 31,
+    state: "in_progress",
+    finalUrl: "https://books.googleusercontent.com/books/content?req=5",
+    mime: "application/octet-stream",
+    filename: "foo.pdf",
+    fileSize: 12000,
+  };
+  assert.deepEqual(dPdf.emitNaming(dPdf.store[31]), { filename: "Play Books/Tiny PDF (u5).pdf", conflictAction: "overwrite" });
+  dPdf.store[31] = { ...dPdf.store[31], state: "complete" };
+  dPdf.emitChanged({ id: 31, state: { current: "complete" } });
+  await waitPdf;
+
+  // Small application/octet-stream with unknown extension gets .download (not .acsm)
+  const dBin = fakeDownloads();
+  const wBin = armUploadWatch({ id: "u6", title: "Unknown Bin" }, { downloads: dBin.api, finishMs: 500 });
+  const waitBin = wBin.wait(500);
+  dBin.store[32] = {
+    id: 32,
+    state: "in_progress",
+    finalUrl: "https://books.googleusercontent.com/books/content?req=6",
+    mime: "application/octet-stream",
+    filename: "payload.bin",
+    fileSize: 12000,
+  };
+  assert.deepEqual(dBin.emitNaming(dBin.store[32]), { filename: "Play Books/Unknown Bin (u6).download", conflictAction: "overwrite" });
+  dBin.store[32] = { ...dBin.store[32], state: "complete" };
+  dBin.emitChanged({ id: 32, state: { current: "complete" } });
+  await waitBin;
+});

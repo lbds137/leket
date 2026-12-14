@@ -2,7 +2,7 @@
 // the Books tab.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { runExport, summary, MAX_FAILS_IN_A_ROW, MAX_NO_EXPORT_IN_A_ROW, PAUSE_MS, DEFAULT_ACSM_PAUSE_MS } from "../src/modules/playbooks/run.js";
+import { runExport, summary, pauseWithFallback, MAX_FAILS_IN_A_ROW, MAX_NO_EXPORT_IN_A_ROW, PAUSE_MS, DEFAULT_ACSM_PAUSE_MS } from "../src/modules/playbooks/run.js";
 
 const ACSM = { mime: "application/vnd.adobe.adept+xml", fileSize: 900 };
 const HTML = { mime: "text/html", fileSize: 4000 };
@@ -409,7 +409,7 @@ test("a purchase whose direct ACSM URLs 404 but Export button returns an ACSM sa
     acsm: (id) => (id === "p3" ? { ok: true, item: ACSM } : NOT_FOUND),
     upload: (id) => (id === "p1"
       ? { press: { ok: true, format: "epub" }, item: { state: "complete", filename: "/d/Play Books/p1 (p1).acsm", mime: "application/vnd.adobe.adept+xml", fileSize: 953 } }
-      : { press: { ok: true, format: "pdf" }, item: { state: "complete", filename: "/d/Play Books/p2 (p2).acsm", mime: "application/vnd.adobe.adept+xml", fileSize: 953 } }),
+      : { press: { ok: true }, item: { state: "complete", filename: "/d/Play Books/p2 (p2).acsm", finalUrl: "https://books.google.com/books/download/book-pdf.acsm?id=p2", mime: "application/vnd.adobe.adept+xml", fileSize: 953 } }),
   });
   const r = await runExport(h.deps);
   assert.equal(r.ended, "done");
@@ -417,6 +417,100 @@ test("a purchase whose direct ACSM URLs 404 but Export button returns an ACSM sa
   assert.deepEqual([r.state.p1.status, r.state.p1.kind, r.state.p1.format], ["downloaded", "purchase", "acsm-epub"]);
   assert.deepEqual([r.state.p2.status, r.state.p2.kind, r.state.p2.format], ["downloaded", "purchase", "acsm-pdf"]);
   assert.deepEqual(h.log.pauses, [DEFAULT_ACSM_PAUSE_MS, DEFAULT_ACSM_PAUSE_MS], "Export-button ACSMs get ACSM pacing");
+});
+
+test("an untyped small octet-stream .download on the Export fallback path is kept via sizeKnownBook, not misclassified as an ACSM", async () => {
+  const NOT_FOUND = { ok: false, noAcsm: true, item: { mime: "text/html", fileSize: -1, finalUrl: "https://books.google.com/books/download/x", status: 404 } };
+  const h = harness({
+    library: { purchase: [book("p1")] },
+    kinds: ["purchase"],
+    acsm: () => NOT_FOUND,
+    upload: () => ({
+      press: { ok: true },
+      item: { state: "complete", filename: "/d/Play Books/p1 (p1).download", mime: "application/octet-stream", fileSize: 5000 },
+    }),
+  });
+  const r = await runExport(h.deps);
+  assert.equal(r.state.p1.status, "failed");
+  assert.match(r.state.p1.error, /Export fallback: Chrome couldn't tell whether the download is a PDF or an EPUB .*kept as p1 \(p1\)\.download$/);
+  assert.equal(h.log.discarded.length, 0, "non-empty untyped download is kept, not discarded");
+});
+
+test("pauseWithFallback falls back on injection failure or early return, skips fallback when capped, and honours Stop", async () => {
+  const never = new Promise(() => {});
+
+  // 1. Rejecting injectPause triggers onFallback and sleeps the full remaining ms locally
+  {
+    let clock = 1000;
+    let fallbacks = 0;
+    const sleeps = [];
+    await pauseWithFallback(500, {
+      injectPause: async () => { throw new Error("tab gone"); },
+      stopWait: never,
+      onFallback: () => { fallbacks += 1; },
+      now: () => clock,
+      sleep: async (ms) => { sleeps.push(ms); clock += ms; },
+    });
+    assert.equal(fallbacks, 1);
+    assert.deepEqual(sleeps, [500]);
+  }
+
+  // 2. Early-returning uncapped injectPause triggers onFallback and finishes the remainder
+  {
+    let clock = 2000;
+    let fallbacks = 0;
+    const sleeps = [];
+    await pauseWithFallback(500, {
+      injectPause: async () => { clock += 20; return { waited: true, capped: false }; },
+      stopWait: never,
+      onFallback: () => { fallbacks += 1; },
+      now: () => clock,
+      sleep: async (ms) => { sleeps.push(ms); clock += ms; },
+    });
+    assert.equal(fallbacks, 1);
+    assert.deepEqual(sleeps, [480]);
+  }
+
+  // 3. Capped (smoke) return skips local fallback and does not increment onFallback
+  {
+    let clock = 3000;
+    let fallbacks = 0;
+    const sleeps = [];
+    await pauseWithFallback(12000, {
+      injectPause: async () => { clock += 20; return { waited: true, capped: true }; },
+      stopWait: never,
+      onFallback: () => { fallbacks += 1; },
+      now: () => clock,
+      sleep: async (ms) => { sleeps.push(ms); clock += ms; },
+    });
+    assert.equal(fallbacks, 0);
+    assert.deepEqual(sleeps, []);
+  }
+
+  // 4. stopWait interrupts local fallback sleep cleanly
+  {
+    let clock = 4000;
+    let stoppedFlag = false;
+    let triggerStop;
+    const stopWait = new Promise((r) => { triggerStop = r; });
+    let fallbacks = 0;
+    const sleeps = [];
+    await pauseWithFallback(60000, {
+      injectPause: async () => null,
+      stopWait,
+      stopped: () => stoppedFlag,
+      onFallback: () => { fallbacks += 1; },
+      now: () => clock,
+      sleep: async (ms, race) => {
+        sleeps.push(ms);
+        stoppedFlag = true;
+        triggerStop();
+        await race;
+      },
+    });
+    assert.equal(fallbacks, 1);
+    assert.deepEqual(sleeps, [60000]);
+  }
 });
 
 test("a 30-minute upload timeout reports the timeout and moves on to the next upload", async () => {
