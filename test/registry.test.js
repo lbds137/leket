@@ -250,6 +250,51 @@ test("the youtube save command without a tab opens the bare page and says so", a
   }
 });
 
+test("the Play Books library matches the playbooks module, with or without a filter", () => {
+  for (const url of [
+    "https://play.google.com/books",
+    "https://play.google.com/books/",
+    "https://play.google.com/books?source=purchases",
+    "https://play.google.com/books?source=uploads&hl=iw",
+  ]) {
+    const m = match(url);
+    assert.ok(m, `no match for ${url}`);
+    assert.equal(m.id, "playbooks");
+  }
+});
+
+test("the Play Books store, other paths, hosts and schemes do not match the playbooks module", () => {
+  for (const url of [
+    "https://play.google.com/store/books", // the store is not the library
+    "https://play.google.com/store/books/details?id=abc",
+    "https://play.google.com/booksX",
+    "https://play.google.com/",
+    "http://play.google.com/books", // https only: the host permission is https
+    "https://books.google.com/books",
+  ]) {
+    const m = match(url);
+    assert.ok(!m || m.id !== "playbooks", `${url} matched playbooks`);
+  }
+});
+
+test("the playbooks export command opens the module's own page inactive, with the tab id, and says so", async () => {
+  const created = [];
+  globalThis.chrome = {
+    runtime: { getURL: (p) => `chrome-extension://test-extension-id/${p}` },
+  };
+  const tabs = { create: async (o) => { created.push(o); return { id: 9 }; } };
+  try {
+    assert.equal(await COMMANDS.playbooks.export({ id: 7 }, { tabs }), "Opened the Play Books page.");
+    assert.equal(await COMMANDS.playbooks.export(undefined, { tabs }), "Opened the Play Books page.");
+    assert.deepEqual(created, [
+      { url: "chrome-extension://test-extension-id/src/modules/playbooks/page.html?tab=7", active: false },
+      { url: "chrome-extension://test-extension-id/src/modules/playbooks/page.html", active: false },
+    ]);
+  } finally {
+    delete globalThis.chrome; // the stub never leaks past this test
+  }
+});
+
 test("anything else is no match at all", () => {
   for (const url of [
     "https://discord.com/",

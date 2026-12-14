@@ -69,6 +69,17 @@ const openYouTubePage = async (tab, { tabs = chrome.tabs } = {}) => {
   return "Opened the YouTube page.";
 };
 
+// Like the YouTube page, the Play Books page drives the tab the popup matched (one
+// injected step per book), so the open carries its id and the new tab is INACTIVE: the
+// Books tab must stay in front while the run clicks through it. Tabless calls (the tests)
+// open the page bare — it refuses to run without a tab id.
+const openPlayBooksPage = async (tab, { tabs = chrome.tabs } = {}) => {
+  const page = chrome.runtime.getURL("src/modules/playbooks/page.html");
+  const url = tab && tab.id != null ? `${page}?tab=${tab.id}` : page;
+  await tabs.create({ url, active: false });
+  return "Opened the Play Books page.";
+};
+
 export const COMMANDS = {
   discord: discordCommands,
   messenger: messengerCommands,
@@ -90,5 +101,8 @@ export const COMMANDS = {
   },
   youtube: {
     save: openYouTubePage,
+  },
+  playbooks: {
+    export: openPlayBooksPage,
   },
 };

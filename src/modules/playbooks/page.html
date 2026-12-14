@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Leket: Google Play Books</title>
+<link rel="stylesheet" href="../../lib/leket.css">
+<style>
+main{max-width:720px;margin:0 auto;padding:24px 16px}
+section{border-top:1px solid var(--line);margin-top:24px;padding-top:16px}
+h1,h2{font-size:20px;margin:0 0 8px}
+.advice{color:var(--muted)}
+button{font:inherit;margin:4px 12px 4px 0}
+fieldset{border:1px solid var(--line);border-radius:var(--radius);margin:12px 0;padding:8px 12px}
+label{display:inline-flex;align-items:center;gap:6px;margin:4px 16px 4px 0;min-height:24px}
+input[type=number]{width:6em}
+#status{font-size:15px}
+</style>
+</head>
+<body>
+<main>
+<h1>Google Play Books export</h1>
+
+<section id="playbooks">
+<h2>Export the library</h2>
+<p class="advice">Goes through your library in the Play Books tab this page was opened from and presses each book's own Export, one book at a time: a purchase saves as an .acsm file (for EPUB when the book offers it, otherwise for PDF), an upload as its PDF or EPUB. The files land in Chrome's download folder. Keep both tabs open and the Play Books tab in front while it runs. Chrome may ask once whether this site may download several files: allow it.</p>
+<p class="advice">A run picks up where the last one stopped: books already saved are skipped. Leket does nothing to the files themselves.</p>
+<fieldset>
+<legend>Which books</legend>
+<label><input type="checkbox" id="kind-purchase" checked> Purchases</label>
+<label><input type="checkbox" id="kind-upload" checked> Uploads</label>
+<label><input type="checkbox" id="kind-family" checked> Shared with you by family</label>
+<br>
+<label>Stop after <input type="number" id="limit" min="1" step="1" placeholder="all"> books (leave empty for all; try 3 first)</label>
+</fieldset>
+<button id="run">Start export</button>
+<button id="stop" disabled>Stop</button>
+<button id="manifest">Save the manifest</button>
+<button id="forget">Forget past runs</button>
+<p id="status" role="status" aria-live="polite" hidden></p>
+</section>
+</main>
+<script type="module" src="page.js"></script>
+</body>
+</html>
