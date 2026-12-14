@@ -178,9 +178,11 @@ export async function exportUpload(id, opts) {
 // background tab, where Chrome throttles them
 // (the smoke harness serves its library with a leket-poll-ms hint, which can only shorten
 // the pause; a real page never carries it)
-export function pauseInTab(ms) {
+export async function pauseInTab(ms) {
+  const want = Math.max(0, Number(ms) || 0);
   const hint = typeof document !== "undefined"
     ? Number(document.querySelector('meta[name="leket-poll-ms"]')?.content) || Infinity : Infinity;
-  const wait = Math.min(Math.max(0, Number(ms) || 0), hint);
-  return new Promise((resolve) => setTimeout(() => resolve(true), wait));
+  const wait = Math.min(want, hint);
+  await new Promise((resolve) => setTimeout(resolve, wait));
+  return { waited: true, capped: wait < want };
 }

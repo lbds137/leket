@@ -465,8 +465,8 @@ const pbCard = (id, title) => `<div class="card ebook"><div id="title-${id}"></d
 // menus: id -> [label, what pressing it does]; dialogs: id -> [label, what pressing it does]
 // (the charset is declared: the route sends none, and the Hebrew labels would otherwise
 // be read as windows-1252, as the real UTF-8 page never is)
-const pbLibrary = (title, cards, { menus = {}, dialogs = {}, more = [] } = {}) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title>
-<meta name="leket-poll-ms" content="40"></head><body>
+const pbLibrary = (title, cards, { menus = {}, dialogs = {}, more = [], pollMs = 40 } = {}) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title>
+${pollMs != null ? `<meta name="leket-poll-ms" content="${pollMs}">` : ""}</head><body>
 <div class="grid">${cards.map(([id, t]) => pbCard(id, t)).join("")}</div>
 <div class="filter-row-buttons"></div>
 <div class="page-controls">${more.length ? '<button class="pagination-toggle-button pagination-button" mat-stroked-button>Show all</button>' : ""}</div>
@@ -551,6 +551,9 @@ const pbPurchases = pbLibrary("Smoke library purchases", PB_FIRST_100, {
     spD: [["Export as EPUB", "download-books"], ["Export as PDF", "trap"]],
   },
 });
+// uncapped purchases fixture (no leket-poll-ms) for real wall-clock ACSM pacing + Stop probes
+let pbUncapped = false;
+const pbPurchasesUncapped = pbLibrary("Smoke library purchases uncapped", [["spA", "Smoke Purchase A"], ["spB", "Smoke Purchase B"]], { pollMs: null });
 // uploads: su1 exports (Delete sits in its menu too); su2's menu is in a language Leket
 // doesn't know, its last item a trap; su3's "Export" opens a dialog with no PDF or EPUB
 // action — a primary trap, and a plain trap before its Cancel; su4 is a Hebrew menu and
@@ -659,7 +662,7 @@ const WEB = new Map([
   [YOUTUBE_WATCH_MOVES, { type: "text/html", body: youtubePage }],
   [YOUTUBE_WATCH_SUPERSEDED, { type: "text/html", body: youtubePage }],
   [PB_HOME, { type: "text/html", body: html("Smoke library") }],
-  [PB_PURCHASES, { type: "text/html", body: pbPurchases }],
+  [PB_PURCHASES, () => ({ type: "text/html", body: pbUncapped ? pbPurchasesUncapped : pbPurchases })],
   [PB_UPLOADS, { type: "text/html", body: pbUploads }],
   [PB_FAMILY, { type: "text/html", body: pbFamily }],
   [pbAcsm("spA", "epub", "Smoke Purchase A"), { type: "application/vnd.adobe.adept+xml", body: ACSM_BODY }],
@@ -787,6 +790,7 @@ const failures = [];
 const blocked = [];
 // every URL the browser asked for, served or not: proves a request was never made
 const requested = [];
+const requestedAt = [];
 // URLs parked forever: the paused request gets no answer and no fail, so the page's
 // fetch stays pending like a real CDN stall (Close-mid-flight smoke, #300 low). Only the
 // page's own fetch()/XHR calls park — the img element's load of the same URL is served
@@ -952,6 +956,7 @@ async function scenarios(cdp, downloads) {
     } else if (m.method === "Fetch.requestPaused") {
       const { requestId, request } = m.params;
       requested.push(request.url);
+      requestedAt.push({ url: request.url, at: Date.now() });
       // a parked hang: no answer and no fail, so the page's fetch stays pending. Only
       // fetch()/XHR parks — an img element's load of the same URL takes its route below
       if (HANGS.has(request.url) && (m.params.resourceType === "Fetch" || m.params.resourceType === "XHR")) {
@@ -2388,9 +2393,9 @@ async function scenarios(cdp, downloads) {
       return true;
     })()`);
     const badPaceStatus = await waitFor(() => evalIn(pp, `(() => { const p = document.getElementById("status");
-      return !p.hidden && p.className === "warn" && /Pause after each \.acsm download/.test(p.textContent) && [p.className, p.textContent].join(" | "); })()`),
+      return !p.hidden && p.className === "warn" && /Pause .* after each \.acsm download/.test(p.textContent) && [p.className, p.textContent].join(" | "); })()`),
     "playbooks invalid pace warning", 5000).catch(soft((e) => e.message));
-    check(/^warn \| .*Pause after each \.acsm download/.test(badPaceStatus || ""),
+    check(/^warn \| .*Pause … seconds after each \.acsm download/.test(badPaceStatus || ""),
       `playbooks: invalid ACSM pace warns instead of starting (${badPaceStatus})`);
     await evalIn(pp, `(() => {
       document.getElementById("acsm-pace").value = "12";
@@ -2423,6 +2428,9 @@ async function scenarios(cdp, downloads) {
       return;
     }
     const m = JSON.parse(readFileSync(mfile, "utf8"));
+    const extVer = JSON.parse(readFileSync(join(ROOT, "manifest.json"), "utf8")).version;
+    check(m.version === extVer && m.settings && m.settings.acsmPauseMs === 12000 && m.settings.redownloadExpired === false && m.settings.pauseFallbacks === 0,
+      `playbooks: manifest records extension version and effective settings (v=${m.version}, settings=${JSON.stringify(m.settings)})`);
     const row = (id) => m.books.find((b) => b.id === id) || {};
     // a failed row carries its error, so an unexpected failure says why in the log
     const got = ["spA", "spB", "spC", "spD", "su1", "su2", "su3", "su4", "sf1"].map((id) => `${id}:${row(id).status}/${row(id).format}`).join(" ");
@@ -2466,7 +2474,57 @@ async function scenarios(cdp, downloads) {
     const m2 = JSON.parse(readFileSync(mfile, "utf8"));
     const spA2 = m2.books.find((b) => b.id === "spA") || {};
     check(spA2.expiresAt === ACSM_EXPIRES, `playbooks: refreshed manifest carries new expiresAt (${spA2.expiresAt})`);
-  }, async () => { await extEval(`chrome.storage.local.remove("playbooks.books").then(() => true)`); });
+    check(m2.version === extVer && m2.settings && m2.settings.redownloadExpired === true,
+      `playbooks: rerun manifest records redownloadExpired=true (${JSON.stringify(m2.settings)})`);
+
+    // real wall-clock ACSM pacing probe (no leket-poll-ms cap): 2 s pace between spA and spB
+    pbUncapped = true;
+    await extEval(`chrome.storage.local.remove("playbooks.books").then(() => true)`);
+    const paceMark = requestedAt.length;
+    await evalIn(pp, `(() => {
+      document.getElementById("kind-upload").checked = false;
+      document.getElementById("kind-family").checked = false;
+      document.getElementById("redownload-expired").checked = false;
+      document.getElementById("acsm-pace").value = "2";
+      document.getElementById("status").textContent = "";
+      document.getElementById("run").click();
+      return true;
+    })()`);
+    const endPace = await waitFor(() => evalIn(pp, `(() => { const p = document.getElementById("status");
+      return !p.hidden && /^(Finished|Stopped)/.test(p.textContent) && [p.className, p.textContent].join(" | "); })()`),
+    "the playbooks paced run end line", 30000).catch(soft((e) => e.message));
+    const paceReqs = requestedAt.slice(paceMark);
+    const tA = (paceReqs.find((r) => r.url === pbAcsm("spA", "epub", "Smoke Purchase A")) || {}).at;
+    const tB = (paceReqs.find((r) => r.url === pbAcsm("spB", "epub", "Smoke Purchase B")) || {}).at;
+    const gapMs = tA && tB ? tB - tA : -1;
+    check(/^ok \| Finished\./.test(endPace || "") && gapMs >= 1800,
+      `playbooks: real uncapped ACSM run enforces configured 2s wall-clock gap between consecutive ACSMs (gap=${gapMs}ms, end=${endPace})`);
+
+    // Stop interrupts an active 60s ACSM pause instead of waiting out the full pace
+    await extEval(`chrome.storage.local.remove("playbooks.books").then(() => true)`);
+    await evalIn(pp, `(() => {
+      document.getElementById("acsm-pace").value = "60";
+      document.getElementById("status").textContent = "";
+      document.getElementById("run").click();
+      return true;
+    })()`);
+    const waitingLine = await waitFor(() => evalIn(pp, `(() => { const p = document.getElementById("status");
+      return !p.hidden && /waiting 60s before the next book/.test(p.textContent) && p.textContent; })()`),
+    "playbooks waiting 60s status", 15000).catch(soft((e) => e.message));
+    check(/waiting 60s before the next book/.test(waitingLine || ""),
+      `playbooks: status line reports active 60s ACSM pause (${waitingLine})`);
+    const stopClickedAt = Date.now();
+    await evalIn(pp, `document.getElementById("stop").click(), true`);
+    const endStop = await waitFor(() => evalIn(pp, `(() => { const p = document.getElementById("status");
+      return !p.hidden && /^Stopped\./.test(p.textContent) && [p.className, p.textContent].join(" | "); })()`),
+    "playbooks stopped end line", 10000).catch(soft((e) => e.message));
+    const stopElapsed = Date.now() - stopClickedAt;
+    check(/Stopped\. This run: 1 book saved\./.test(endStop || "") && stopElapsed < 5000,
+      `playbooks: Stop cuts an active 60s ACSM pause short (elapsed=${stopElapsed}ms, end=${endStop})`);
+  }, async () => {
+    pbUncapped = false;
+    await extEval(`chrome.storage.local.remove("playbooks.books").then(() => true)`);
+  });
 
   // ---- youtube, the tab moves to another video while the driver waits for a
   // transcript section: the overlay says the transcript was not read (not that the

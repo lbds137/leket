@@ -138,7 +138,10 @@ export function armUploadWatch(book, { downloads, finishMs = UPLOAD_FINISH_MS } 
   const naming = (item, suggest) => {
     if (downloadId == null && fromBookHost(item)) {
       downloadId = item.id;
-      const ext = bookFormatOf({ mime: item.mime, filename: item.filename, fileSize: -1 }) || "download";
+      const isAcsmItem = isAcsm(item) || /\.acsm$/i.test(String(item.filename || ""));
+      const ext = isAcsmItem
+        ? "acsm"
+        : (bookFormatOf({ mime: item.mime, filename: item.filename, fileSize: -1 }) || "download");
       suggest({ filename: saveName(book.title, book.id, ext), conflictAction: "overwrite" });
       resolveCreated(item.id);
       return;

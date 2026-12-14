@@ -393,6 +393,30 @@ test("ACSM downloads use acsmPauseMs (default 12s); plain exports, uploads, fail
   const rStop = await runExport(hStop.deps);
   assert.equal(rStop.ended, "stopped");
   assert.deepEqual(hStop.log.pauses, [], "no trailing pause after Stop");
+
+  // ACSM pacing carries across kind boundary (purchase ACSM -> family ACSM)
+  const hCross = harness({ library: { purchase: [book("p1")], family: [book("f1")] }, kinds: ["purchase", "family"] });
+  const rCross = await runExport(hCross.deps);
+  assert.equal(rCross.ended, "done");
+  assert.deepEqual(hCross.log.pauses, [DEFAULT_ACSM_PAUSE_MS], "pauses before family's first book after purchase ended on ACSM");
+});
+
+test("a purchase whose direct ACSM URLs 404 but Export button returns an ACSM saves as acsm-* and gets ACSM pacing", async () => {
+  const NOT_FOUND = { ok: false, noAcsm: true, item: { mime: "text/html", fileSize: -1, finalUrl: "https://books.google.com/books/download/x", status: 404 } };
+  const h = harness({
+    library: { purchase: [book("p1"), book("p2"), book("p3")] },
+    kinds: ["purchase"],
+    acsm: (id) => (id === "p3" ? { ok: true, item: ACSM } : NOT_FOUND),
+    upload: (id) => (id === "p1"
+      ? { press: { ok: true, format: "epub" }, item: { state: "complete", filename: "/d/Play Books/p1 (p1).acsm", mime: "application/vnd.adobe.adept+xml", fileSize: 953 } }
+      : { press: { ok: true, format: "pdf" }, item: { state: "complete", filename: "/d/Play Books/p2 (p2).acsm", mime: "application/vnd.adobe.adept+xml", fileSize: 953 } }),
+  });
+  const r = await runExport(h.deps);
+  assert.equal(r.ended, "done");
+  assert.equal(h.log.discarded.length, 0, "Export-button ACSM is kept, not discarded");
+  assert.deepEqual([r.state.p1.status, r.state.p1.kind, r.state.p1.format], ["downloaded", "purchase", "acsm-epub"]);
+  assert.deepEqual([r.state.p2.status, r.state.p2.kind, r.state.p2.format], ["downloaded", "purchase", "acsm-pdf"]);
+  assert.deepEqual(h.log.pauses, [DEFAULT_ACSM_PAUSE_MS, DEFAULT_ACSM_PAUSE_MS], "Export-button ACSMs get ACSM pacing");
 });
 
 test("a 30-minute upload timeout reports the timeout and moves on to the next upload", async () => {

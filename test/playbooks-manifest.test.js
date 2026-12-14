@@ -82,6 +82,16 @@ test("buildManifest orders books by kind, title, id and is stable across saves",
   const m = buildManifest(s, { exportedAt: "2026-01-01T00:00:00Z" });
   assert.equal(m.source, "leket-extension");
   assert.equal(m.exported_at, "2026-01-01T00:00:00Z");
+  assert.equal("version" in m, false);
+  assert.equal("settings" in m, false);
   assert.deepEqual(m.books.map((b) => b.id), ["c", "d", "p", "b", "a"]);
   assert.equal(JSON.stringify(buildManifest(s, { exportedAt: "x" })), JSON.stringify(buildManifest({ ...s }, { exportedAt: "x" })));
+
+  const withMeta = buildManifest(s, {
+    exportedAt: "2026-01-01T00:00:00Z",
+    version: "0.21.6",
+    settings: { kinds: ["purchase"], limit: null, redownloadExpired: true, acsmPauseMs: 12000, pauseFallbacks: 0 },
+  });
+  assert.equal(withMeta.version, "0.21.6");
+  assert.deepEqual(withMeta.settings, { kinds: ["purchase"], limit: null, redownloadExpired: true, acsmPauseMs: 12000, pauseFallbacks: 0 });
 });

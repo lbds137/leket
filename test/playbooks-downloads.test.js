@@ -349,3 +349,26 @@ test("armUploadWatch keeps a download that completed just as finishMs fired", as
   assert.equal(d.calls.cancel.length, 0, "already-complete download is not cancelled");
   assert.equal(d.calls.erase.length, 0);
 });
+
+test("armUploadWatch gives .acsm extension when Export fallback serves an ACSM file", async () => {
+  const d = fakeDownloads();
+  const watch = armUploadWatch({ id: "p9", title: "DRM via Export" }, { downloads: d.api, finishMs: 500 });
+  const waiting = watch.wait(500);
+
+  d.store[21] = {
+    id: 21,
+    state: "in_progress",
+    finalUrl: "https://books.google.com/books/download/book-epub.acsm?id=p9",
+    mime: "application/vnd.adobe.adept+xml",
+    filename: "book-epub.acsm",
+  };
+  const suggested = d.emitNaming(d.store[21]);
+  assert.deepEqual(suggested, { filename: "Play Books/DRM via Export (p9).acsm", conflictAction: "overwrite" });
+
+  d.store[21] = { ...d.store[21], state: "complete", filename: "/d/Play Books/DRM via Export (p9).acsm", fileSize: 953 };
+  d.emitChanged({ id: 21, state: { current: "complete" } });
+
+  const item = await waiting;
+  assert.equal(item.state, "complete");
+  assert.equal(item.mime, "application/vnd.adobe.adept+xml");
+});
