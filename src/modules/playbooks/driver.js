@@ -122,7 +122,7 @@ export async function exportUpload(id, opts) {
   const menu = await waitFor(() => [...document.querySelectorAll('[role="menu"]')].find(visible), opts.menuMs || 5000);
   if (!menu) return { ok: false, reason: "the book's menu didn't open" };
   const items = [...menu.querySelectorAll('[role="menuitem"]')];
-  const item = items.find((el) => exportLabels.has(clean(el.textContent)));
+  const item = items[items.length - 1]; // RED: the guard broken on purpose
   if (!item) {
     escape();
     return { ok: false, reason: `no menu item reads as Export in a language Leket knows (the last reads "${clean(items.length ? items[items.length - 1].textContent : "")}")` };
