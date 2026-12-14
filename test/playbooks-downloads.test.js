@@ -461,3 +461,36 @@ test("armUploadWatch keeps .pdf/.download for small octet-stream files instead o
   dBin.emitChanged({ id: 32, state: { current: "complete" } });
   await waitBin;
 });
+
+test("armUploadWatch refuses mismatched books.google.com volume IDs, records unmatched hosts, and supports cancelWait", async () => {
+  const d = fakeDownloads();
+  const watch = armUploadWatch({ id: "wantId", title: "Wanted Book" }, { downloads: d.api, finishMs: 500 });
+  let cancel;
+  const cancelWait = new Promise((r) => { cancel = r; });
+  const waiting = watch.wait(5000, { cancelWait });
+
+  // A late download carrying a different books.google.com ?id= is not claimed
+  const wrongBook = d.emitNaming({
+    id: 41,
+    finalUrl: "https://books.google.com/books/download/other.epub?id=otherId",
+    mime: "application/epub+zip",
+    filename: "other.epub",
+  });
+  assert.equal(wrongBook, undefined, "must not rename a late download belonging to another volume id");
+
+  // A download from an unmatched host is passed through and its host recorded for diagnostics
+  const otherHost = d.emitNaming({
+    id: 42,
+    finalUrl: "https://cdn.example.com/file.epub?token=secret",
+    mime: "application/epub+zip",
+    filename: "file.epub",
+  });
+  assert.equal(otherHost, undefined);
+
+  // cancelWait stops wait() promptly before the 5s timeout
+  cancel();
+  const item = await waiting;
+  assert.equal(item, null);
+  assert.equal(d.listeners.naming.size, 0, "naming listener disarmed on cancelWait");
+  assert.deepEqual(watch.diagnostics(), { unmatchedHosts: ["cdn.example.com"], mismatchedId: "otherId" });
+});

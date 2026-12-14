@@ -177,3 +177,48 @@ function isBookHostUrl(url) {
 export function fromBookHost(item) {
   return !!item && (isBookHostUrl(item.finalUrl) || isBookHostUrl(item.url));
 }
+
+// Volume id from a Play Books / Google Books download URL (?id=<vol>) when present on
+// books.google.com or play.google.com; null when absent or on another host.
+export function urlVolumeId(url) {
+  try {
+    const u = new URL(url);
+    if (u.protocol !== "https:") return null;
+    const h = u.hostname.toLowerCase();
+    if (h !== "books.google.com" && h !== "play.google.com") return null;
+    const id = u.searchParams.get("id");
+    return id && /^[A-Za-z0-9_-]+$/.test(id) ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+// Host + path of a navigated-to page URL, never query or hash (which may carry tokens).
+export function describePageUrl(url) {
+  try {
+    const u = new URL(url);
+    if (u.protocol === "http:" || u.protocol === "https:") {
+      return `${u.hostname.toLowerCase()}${u.pathname || "/"}`;
+    }
+    return u.hostname ? `${u.protocol}//${u.hostname}${u.pathname}` : `${u.protocol}${u.pathname}`;
+  } catch {
+    return "another page";
+  }
+}
+
+// Classify a non-Play-Books page URL the tab navigated to after pressing Export:
+// "signed-out" for accounts.google.com, "captcha" for *.google.com/sorry*, else "other".
+export function classifyNavigationUrl(url) {
+  try {
+    const u = new URL(url);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return "other";
+    const h = u.hostname.toLowerCase();
+    if (h === "accounts.google.com") return "signed-out";
+    if ((h === "google.com" || h.endsWith(".google.com")) && /^\/sorry(?:\/|$)/i.test(u.pathname)) {
+      return "captcha";
+    }
+    return "other";
+  } catch {
+    return "other";
+  }
+}
