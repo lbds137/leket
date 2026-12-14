@@ -53,6 +53,7 @@ import { postPage } from "../fixtures/reddit.js";
 import { MESSENGER_HANG_URL, messengerCollectorPage } from "../smoke-page.mjs";
 import { NO_WORD_MS } from "../../src/lib/download.js";
 import { baseName } from "../../src/modules/youtube/extract.js";
+import { acsmUrl } from "../../src/modules/playbooks/urls.js";
 
 // the extension folder the browser loads (the harness's own imports stay in this checkout)
 const ROOT = process.env.LEKET_EXTENSION ? resolve(process.env.LEKET_EXTENSION) : join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -443,6 +444,101 @@ const smokePhotoPng = (() => {
   ]);
 })();
 
+// playbooks: a synthetic Play Books library, its cards, menu and Export dialog built to
+// the shape a probed signed-in library showed: div.card holding an empty
+// div#title-<id>, a.title, div.author and button.overflow; the menu an overlay of
+// [role=menuitem]s; the dialog an overlay whose actions are button[mat-flat-button]
+// [color=primary]. Every title and id is made up. Traps: a menu item or dialog action
+// Leket must never press asks for a SMOKE_PB_TRAP URL, so the request log shows it.
+const PB_HOME = "https://play.google.com/books";
+const PB_PURCHASES = "https://play.google.com/books?source=purchases";
+const PB_UPLOADS = "https://play.google.com/books?source=uploads";
+const PB_FAMILY = "https://play.google.com/books?source=family-shared";
+const SMOKE_PB_TRAP = "https://play.google.com/smoke/pressed-what-it-must-not";
+const SMOKE_PB_UPLOAD = "https://books.googleusercontent.com/books/content?req=smoke-su1";
+const pbCard = (id, title) => `<div class="card ebook"><div id="title-${id}"></div><a class="card-link" href="/books/reader?id=${id}"></a>`
+  + `<div class="below-cover"><div class="bottompanel"><div class="metadata"><a class="title">${title}</a><div class="author">Smoke Author</div>`
+  + `<button class="overflow" aria-label="More options" aria-describedby="title-${id}"><span>more_vert</span></button></div></div></div></div>`;
+// menus: id -> [label, what pressing it does]; dialogs: id -> [label, what pressing it does]
+const pbLibrary = (title, cards, { menus = {}, dialogs = {}, more = [] } = {}) => `<!doctype html><html lang="en"><head><title>${title}</title>
+<meta name="leket-poll-ms" content="40"></head><body>
+<div class="grid">${cards.map(([id, t]) => pbCard(id, t)).join("")}</div>
+<div class="filter-row-buttons"></div>
+<div class="page-controls">${more.length ? '<button class="pagination-toggle-button pagination-button" mat-stroked-button>Show all</button>' : ""}</div>
+<div class="cdk-overlay-container"></div>
+<script>
+const menus = ${JSON.stringify(menus)};
+const dialogs = ${JSON.stringify(dialogs)};
+const moreHtml = ${JSON.stringify(more.map(([id, t]) => pbCard(id, t)).join("")).replace(/</g, "\\u003c")};
+const overlay = document.querySelector(".cdk-overlay-container");
+const trap = () => fetch(${JSON.stringify(SMOKE_PB_TRAP)}).catch(() => {});
+const close = () => overlay.replaceChildren();
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") close(); });
+const act = (what) => {
+  close();
+  if (what === "trap") trap();
+  else if (what === "dialog") openDialog(current);
+  else if (what === "download") { const a = document.createElement("a"); a.href = ${JSON.stringify(SMOKE_PB_UPLOAD)}; document.body.appendChild(a); a.click(); a.remove(); }
+};
+let current = null;
+const openDialog = (id) => {
+  const pane = document.createElement("div");
+  pane.className = "cdk-overlay-pane";
+  pane.innerHTML = "<h2>Export this book</h2>";
+  const cancel = document.createElement("button");
+  cancel.setAttribute("mat-button", ""); cancel.textContent = "Cancel"; cancel.onclick = close;
+  pane.appendChild(cancel);
+  for (const [label, what] of dialogs[id] || []) {
+    const b = document.createElement("button");
+    b.setAttribute("mat-flat-button", ""); b.setAttribute("color", "primary"); b.textContent = label;
+    b.onclick = () => act(what);
+    pane.appendChild(b);
+  }
+  overlay.appendChild(pane);
+};
+document.addEventListener("click", (e) => {
+  const trigger = e.target.closest("button.overflow");
+  if (trigger) {
+    current = trigger.getAttribute("aria-describedby").slice("title-".length);
+    const menu = document.createElement("div");
+    menu.setAttribute("role", "menu");
+    for (const [label, what] of menus[current] || []) {
+      const item = document.createElement("button");
+      item.setAttribute("role", "menuitem"); item.setAttribute("mat-menu-item", ""); item.textContent = label;
+      item.onclick = () => act(what);
+      menu.appendChild(item);
+    }
+    close();
+    overlay.appendChild(menu);
+    return;
+  }
+  if (e.target.closest("button.pagination-toggle-button")) {
+    e.target.closest("button.pagination-toggle-button").remove();
+    setTimeout(() => { document.querySelector(".grid").insertAdjacentHTML("beforeend", moreHtml); }, 100);
+  }
+});
+</script></body></html>`;
+// the purchases page shows its first hundred (all saved by an earlier run, seeded by the
+// scenario) and three more behind "show all": one saves as an EPUB ACSM, one's EPUB
+// answers with a page (discarded) and its PDF saves, one has neither
+const PB_FIRST_100 = Array.from({ length: 100 }, (_, i) => [`spd${String(i).padStart(3, "0")}`, `Smoke Done ${i}`]);
+const PB_MORE = [["spA", "Smoke Purchase A"], ["spB", "Smoke Purchase B"], ["spC", "Smoke Purchase C"]];
+const pbPurchases = pbLibrary("Smoke library purchases", PB_FIRST_100, { more: PB_MORE });
+// uploads: su1 exports (Delete sits in its menu too); su2's menu is in a language Leket
+// doesn't know, its last item a trap; su3's "Export" opens a dialog with no PDF or EPUB
+// action, only a trap
+const pbUploads = pbLibrary("Smoke library uploads", [["su1", "Smoke Upload One"], ["su2", "Smoke Upload Two"], ["su3", "Smoke Upload Three"]], {
+  menus: {
+    su1: [["Read", "trap"], ["Delete upload", "trap"], ["Add to shelves", "trap"], ["Export", "dialog"]],
+    su2: [["Lire", "trap"], ["Supprimer", "trap"], ["Exporter", "trap"]],
+    su3: [["Read", "trap"], ["Export", "dialog"]],
+  },
+  dialogs: { su1: [["Export as PDF", "download"]], su3: [["Delete", "trap"]] },
+});
+const pbFamily = pbLibrary("Smoke library family", [["sf1", "Smoke Family One"]]);
+const ACSM_BODY = '<?xml version="1.0"?><fulfillmentToken xmlns="http://ns.adobe.com/adept">smoke</fulfillmentToken>';
+const pbAcsm = (id, format, title) => acsmUrl(id, format, title, "0");
+
 const WEB = new Map([
   [REDDIT_POST, { type: "text/html", body: html("a reddit post") }],
   [REDDIT_JSON, { type: "application/json", body: redditBody }],
@@ -528,6 +624,18 @@ const WEB = new Map([
   [YOUTUBE_WATCH_OLD, { type: "text/html", body: youtubePage }],
   [YOUTUBE_WATCH_MOVES, { type: "text/html", body: youtubePage }],
   [YOUTUBE_WATCH_SUPERSEDED, { type: "text/html", body: youtubePage }],
+  [PB_HOME, { type: "text/html", body: html("Smoke library") }],
+  [PB_PURCHASES, { type: "text/html", body: pbPurchases }],
+  [PB_UPLOADS, { type: "text/html", body: pbUploads }],
+  [PB_FAMILY, { type: "text/html", body: pbFamily }],
+  [pbAcsm("spA", "epub", "Smoke Purchase A"), { type: "application/vnd.adobe.adept+xml", body: ACSM_BODY }],
+  [pbAcsm("spB", "epub", "Smoke Purchase B"), { type: "text/html", body: html("no EPUB for this book") }],
+  [pbAcsm("spB", "pdf", "Smoke Purchase B"), { type: "application/vnd.adobe.adept+xml", body: ACSM_BODY.replace("smoke", "smoke-pdf") }],
+  [pbAcsm("spC", "epub", "Smoke Purchase C"), { type: "text/html", body: html("no EPUB for this book") }],
+  [pbAcsm("spC", "pdf", "Smoke Purchase C"), { type: "text/html", body: html("no PDF for this book") }],
+  [pbAcsm("sf1", "epub", "Smoke Family One"), { type: "application/vnd.adobe.adept+xml", body: ACSM_BODY }],
+  [SMOKE_PB_UPLOAD, { type: "application/pdf", disposition: 'attachment; filename="Smoke Upload One.pdf"', body: "%PDF-1.4 smoke" }],
+  [SMOKE_PB_TRAP, { type: "text/plain", body: "" }],
   [REPLIKA_HOME, { type: "text/html", body: replikaPage }],
   // the diary: the list (newest first), the empty page after the oldest date, then each
   // day; the older day carries one picture, whose sign call is the fake below
@@ -814,7 +922,8 @@ async function scenarios(cdp, downloads) {
       if (page) {
         await cdp.send("Fetch.fulfillRequest", { requestId, responseCode: page.status || 200,
           responseHeaders: [{ name: "content-type", value: page.type }, { name: "content-length", value: String(page.length ?? Buffer.byteLength(page.body)) },
-            ...(page.location ? [{ name: "location", value: page.location }] : [])],
+            ...(page.location ? [{ name: "location", value: page.location }] : []),
+            ...(page.disposition ? [{ name: "content-disposition", value: page.disposition }] : [])],
           body: Buffer.from(page.body).toString("base64") }, m.sessionId).catch(() => {});
       } else if (/^(https?|wss?|ftp):/.test(request.url)) {
         blocked.push(request.url);
@@ -2198,6 +2307,53 @@ async function scenarios(cdp, downloads) {
     check(!!thread && JSON.stringify(thread.replies.map((r) => r.text)) === JSON.stringify(["the first reply", "the second reply"]),
       `youtube-old: a re-rendered reply without an lc= id is kept once (${thread ? JSON.stringify(thread.replies.map((r) => r.text)) : "thread not found"})`);
   });
+
+  // ---- playbooks: popup -> the module's page (opened inactive) -> per filter, the tab
+  // navigates there and listLibrary lists it ("show all" pressed on the full first page);
+  // purchases and family books download their ACSM by URL (EPUB, else PDF; a page in
+  // place of an ACSM is discarded), uploads press their own Export — and only an Export
+  // labelled in a known language, and only a PDF/EPUB action. A seeded earlier run's
+  // hundred books are skipped ----
+  await scenario("playbooks", async () => {
+    console.log("smoke: playbooks export");
+    await open(PB_HOME);
+    const seeded = Object.fromEntries(PB_FIRST_100.map(([id, title]) => [id,
+      { id, title, author: "Smoke Author", kind: "purchase", format: "acsm-epub", status: "downloaded" }]));
+    await extEval(`chrome.storage.local.set({ "playbooks.books": ${JSON.stringify(seeded)} }).then(() => true)`);
+    await clickPopup("Export the library");
+    const pp = (await target((s) => s.type === "page" && /\/src\/modules\/playbooks\/page\.html\?tab=\d+$/.test(s.url), "the playbooks page (with its tab id)")).sessionId;
+    await wired(pp, "run", "playbooks");
+    await evalIn(pp, `document.getElementById("run").click(), true`);
+    const end = await waitFor(() => evalIn(pp, `(() => { const p = document.getElementById("status");
+      return !p.hidden && /^(Finished|Stopped)/.test(p.textContent) && [p.className, p.textContent].join(" | "); })()`),
+    "the playbooks page's end line", 90000).catch(soft((e) => e.message));
+    check(/^ok \| Finished\./.test(end), `playbooks: the run finishes (it said: ${end})`);
+    const folder = join(downloads, "Play Books");
+    const files = existsSync(folder) ? readdirSync(folder).filter((f) => !f.endsWith(".crdownload")).sort() : [];
+    const want = ["Smoke Family One (sf1).acsm", "Smoke Purchase A (spA).acsm", "Smoke Purchase B (spB).acsm",
+      "Smoke Upload One (su1).pdf", "playbooks-manifest.json"];
+    check(JSON.stringify(files) === JSON.stringify(want),
+      `playbooks: one file per saved book plus the manifest, the pages in place of an ACSM gone (found: ${files.join(", ")})`);
+    const spB = join(folder, "Smoke Purchase B (spB).acsm");
+    check(existsSync(spB) && readFileSync(spB, "utf8").includes("smoke-pdf"), "playbooks: a book whose EPUB answers with a page saves its PDF ACSM");
+    check(!requested.includes(SMOKE_PB_TRAP), "playbooks: nothing outside Export was pressed (no Delete, no unknown-language item, no non-PDF action)");
+    check(!requested.some((u) => /books\/download\/.*[?&]id=spd/.test(u)), "playbooks: the earlier run's hundred books are skipped");
+    check([PB_PURCHASES, PB_UPLOADS, PB_FAMILY].every((u) => requested.includes(u)), "playbooks: the run visits each filter");
+    const mfile = join(folder, "playbooks-manifest.json");
+    if (!existsSync(mfile)) {
+      check(false, "playbooks: the manifest is on disk (missing)");
+      return;
+    }
+    const m = JSON.parse(readFileSync(mfile, "utf8"));
+    const row = (id) => m.books.find((b) => b.id === id) || {};
+    const got = ["spA", "spB", "spC", "su1", "su2", "su3", "sf1"].map((id) => `${id}:${row(id).status}/${row(id).format}`).join(" ");
+    check(got === "spA:downloaded/acsm-epub spB:downloaded/acsm-pdf spC:failed/null su1:downloaded/pdf su2:failed/null su3:failed/null sf1:downloaded/acsm-epub",
+      `playbooks: the manifest records each book's outcome (${got})`);
+    check(m.counts.total === 107 && row("spA").title === "Smoke Purchase A" && row("spA").author === "Smoke Author" && row("su1").kind === "upload" && row("sf1").kind === "family",
+      `playbooks: the manifest has every book with its title, author and kind (${m.counts.total} books)`);
+    check(/language Leket knows/.test(row("su2").error || "") && /no PDF or EPUB/.test(row("su3").error || ""),
+      `playbooks: the refused uploads say why (${row("su2").error} / ${row("su3").error})`);
+  }, async () => { await extEval(`chrome.storage.local.remove("playbooks.books").then(() => true)`); });
 
   // ---- youtube, the tab moves to another video while the driver waits for a
   // transcript section: the overlay says the transcript was not read (not that the

@@ -37,6 +37,11 @@ export const FACEBOOK_MESSAGES_PATHNAME = new RegExp(
   String.raw`^\/messages\/(e2ee\/)?t\/\d+\/?$`,
 );
 
+// The Play Books library: the pathname must START with /books and then end, or run on
+// into / — built like CODE_PATHNAME. /booksX is another path, and the store sits under
+// /store/books, which never starts with /books.
+export const BOOKS_PATHNAME = new RegExp(String.raw`^\/books(?=$|\/)`);
+
 export const MODULES = [
   {
     id: "discord",
@@ -176,6 +181,26 @@ export const MODULES = [
     title: "YouTube",
     blurb: "Save this video's transcript and comments, replies included, as Markdown with JSON alongside.",
     commands: [{ id: "save", label: "Save transcript and comments" }],
+  },
+  {
+    id: "playbooks",
+    // the signed-in library at play.google.com/books (any filter or query). The store
+    // lives under /store/books and is nobody's territory. Like YouTube's, the command
+    // opens the module's own page INACTIVE: the run clicks through each book's Export in
+    // the Books tab, which must stay in front (Chrome throttles a background tab's timers).
+    matches: (url) => {
+      try {
+        const u = new URL(url);
+        // https only: the manifest's host permission is https
+        if (u.protocol !== "https:") return false;
+        return u.hostname === "play.google.com" && BOOKS_PATHNAME.test(u.pathname);
+      } catch {
+        return false;
+      }
+    },
+    title: "Google Play Books",
+    blurb: "Export every book in your library through Play Books' own Export, one download per book, with a manifest of what was saved.",
+    commands: [{ id: "export", label: "Export the library" }],
   },
 ];
 

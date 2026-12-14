@@ -130,6 +130,18 @@ The zip holds the whole chat with both sides labelled by name, the diary entries
 
 **Updating from before 0.6.0:** 0.6.0 added permission to fetch Replika's diary pictures from their Amazon S3 file hosts (`s3-us-west-1.amazonaws.com` and `luka-user-media.s3.us-west-1.amazonaws.com`). If Chrome turns Leket off after the update or asks about the new permission, accept it, or open `chrome://extensions` and switch Leket back on.
 
+## Export your Google Play Books library
+
+1. Open [play.google.com/books](https://play.google.com/books) in Chrome, signed in, and let your library load.
+2. Click the **Leket** button in the toolbar, then **Export the library**. Leket's Play Books page opens in a tab behind the library.
+3. Choose which books (purchases, uploads, shared with you by family), and for a first try put 3 in **Stop after … books**. Click **Start export** and keep the Play Books tab in front: Leket goes through each filter of the library, shows all its books, and exports them one at a time with a short pause between books.
+
+Each book goes out through Play Books' own Export: a purchase (or a family-shared book) saves as an `.acsm` file, for EPUB when the book has one, otherwise for PDF; an upload saves as its PDF or EPUB. Everything lands in a `Play Books` folder in your downloads, named `<title> (<book id>).<ext>`, with `playbooks-manifest.json` beside it listing every book's title, author, kind, format and whether it saved. Leket does nothing to the files themselves. The first time, Chrome may ask whether play.google.com may download several files: allow it.
+
+A run remembers what it saved: **Start export** again later skips those books and retries the ones that failed. **Stop** stops after the current book. After five failures in a row the run stops by itself (usually a lapsed sign-in, or Chrome blocking the downloads). **Forget past runs** (pressed twice) makes the next run start over. For uploads Leket presses the book's menu and its Export item, and it presses only an item labelled Export in English or Hebrew and only a dialog button that names PDF or EPUB — in another language an upload is marked failed and nothing is pressed.
+
+**Updating from before 0.21.0:** 0.21.0 added permission to run on `play.google.com`. If Chrome turns Leket off after the update or asks about the new permission, accept it, or open `chrome://extensions` and switch Leket back on.
+
 ## From the command line
 
 `bin/leket.js` runs saves from a shell, with no browser, and turns saves into readable Markdown.
