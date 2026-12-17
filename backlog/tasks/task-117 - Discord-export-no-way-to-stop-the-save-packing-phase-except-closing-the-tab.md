@@ -1,9 +1,10 @@
 ---
 id: TASK-117
 title: 'Discord export: no way to stop the save/packing phase except closing the tab'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-15T14:44:44Z'
+updated_date: '2026-12-17T21:45:35Z'
 labels:
   - ux
 dependencies: []
@@ -21,3 +22,9 @@ Lila's own run (12-14 night): once the save/export was packing attachments, noth
 <!-- AC:BEGIN -->
 - [ ] #1 A visible Stop works during the save/packing phase and says what was kept
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Shipped: PR #363 (Stop button, review rounds 1-3), merged to main (rebase of cfd6956).
+<!-- SECTION:NOTES:END -->
