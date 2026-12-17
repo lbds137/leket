@@ -8,6 +8,10 @@
   window.__leketBridgeAlive = () => { try { return !!chrome.runtime.id; } catch { return false; } };
   // a mark both worlds can see, so the collector knows to hand its export over
   document.documentElement.dataset.leketBridge = "1";
+  // Leket's version, for the save's provenance block: the collector, in the page's
+  // world, can't ask chrome.runtime itself
+  try { document.documentElement.dataset.leketVersion = chrome.runtime.getManifest().version; }
+  catch { /* a stale context can still hand the export over; the save just says no version */ }
   const CHUNK = 8 * 1024 * 1024;
   // a few saves are kept until their export tab is done with them (it may be reloaded)
   const KEEP = 3;

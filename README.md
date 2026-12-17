@@ -38,6 +38,8 @@ If you only want the messages, untick **save attachments too** before clicking S
 
 **What a Discord save leaves out**: stickers, polls and reactions aren't saved, and videos, GIFs and Tenor embeds are kept as a link rather than downloaded.
 
+**How the save collects**: the collector reads Discord's own data, not screenshots — each message's text, author, time (from the message id), replies, forwards, embed text and attachments come from the page's React message objects, and a server's nicknames and roles come from Discord's own member stores as they were at the save. The few rows only the rendered page could supply are marked `from_dom` in the JSON. The JSON also records its own provenance: the Leket version (`leket_version`), when it was collected (`extracted_at`), the channel and server ids, the date bounds the run used (`start_at`, `reached_until` and the other `reached_*` fields), a plain-language `method` sentence, and the gaps it saw (`hidden_groups`, `forwards_without_snapshot`).
+
 **A conversation too big to save at once**: save it in chunks. Find where the last chunk stopped with a Discord search like `before:2024-01-01`, click **Jump** on one of the results, then click the Leket button and **Save this conversation**, pick that same date in **start at**, and the date this chunk should reach back to in **stop at**, and auto-scroll. **Start at** clips nothing: it records the chunk's newest edge (`reached_until`), any messages on or after that date only overlap the previous chunk, and Save warns if the newest message is more than a day older than that date, because messages in between may be missing — click **Jump** on the newest search result and save again. Chunks may overlap slightly where they meet; the message ids in the JSON say what's what when merging them.
 
 ## When something goes wrong
@@ -54,7 +56,7 @@ If you only want the messages, untick **save attachments too** before clicking S
 | File | What it is |
 |---|---|
 | `index.html` | The conversation, readable in any browser, with images, video and audio inline |
-| `discord-<name>-<channel>.json` | Everything that was collected: each message's text, author, time, replies, forwards, embeds, attachments; in a server, each person's server nickname and roles |
+| `discord-<name>-<channel>.json` | Everything that was collected: each message's text, author, time, replies, forwards, embeds, attachments; in a server, each person's server nickname and roles; plus how and when the save was collected (see "How the save collects" above) |
 | `discord-attachments/` | The attachments, named `<date>_<message id>_<n>_<filename>` |
 | `discord-attachments.json` | Which message each attachment belongs to, and any that failed |
 

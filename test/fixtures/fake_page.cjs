@@ -522,7 +522,7 @@ const document = {
     return e;
   },
   createTextNode: (text) => ({ textContent: text }),
-  documentElement: { dataset: process.env.BRIDGE === "1" ? { leketBridge: "1" } : {} },
+  documentElement: { dataset: process.env.BRIDGE === "1" ? { leketBridge: "1", leketVersion: "9.9.9" } : {} },
 };
 let posted = null;
 let postCount = 0;
