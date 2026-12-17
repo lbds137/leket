@@ -763,7 +763,7 @@
     panel.appendChild(label);
     return input;
   };
-  // the climb's direction in one line (12-15 feedback, TASK-114: a first-time user reads
+  // the climb's direction in a short note (12-15 feedback, TASK-114: a first-time user reads
   // "start at" as the oldest day and typed their oldest bound there). The truth it must
   // carry (review round 1): the climb starts wherever the view is; "start at" only
   // records a chunk's newest edge, and chunking begins with a jump
@@ -1143,6 +1143,9 @@
         guild_id: IS_DM ? null : GUILD,
         guild_name: GUILD_NAME,
         extracted_at: new Date().toISOString(),
+        // Leket's version, from the bridge's mark: the page's world has no chrome.runtime
+        // to ask itself, and an older bridge (or the console path) leaves no mark, so null
+        leket_version: document.documentElement.dataset.leketVersion || null,
         // false: Discord's start-of-conversation header was never seen, so older messages
         // may be missing, unless reached_since says the run meant to stop at that day
         reached_start: reachedStart,

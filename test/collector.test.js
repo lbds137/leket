@@ -241,6 +241,15 @@ test("a DM has no member data", async () => {
   assert.ok(d.participants.every((p) => p.nick === null && p.roles === null && p.member_found === null));
 });
 
+test("the save records Leket's version from the bridge's mark", async () => {
+  // the bridge stamps its mark only in the extension flow, where it rides into the
+  // save; the console path has no bridge, so the save says no version
+  const page = await runPage("dm", [], { BRIDGE: "1" });
+  assert.equal(page.export.leket_version, "9.9.9");
+  const [d] = await exportOf("dm");
+  assert.equal(d.leket_version, null);
+});
+
 test("blocked and ignored bars are opened and their messages kept", async () => {
   const page = await runPage("guild-hidden");
   const d = page.export;
@@ -346,7 +355,7 @@ test("the date fields are date pickers, each in a visible label naming it", asyn
   // it by its id (round 2): the climb starts wherever the view is, chunking begins with a
   // jump, "start at" records the chunk's newest edge without clipping, and "stop at" is
   // the oldest day the chunk keeps
-  const note = page.panelNotes.find((t) => /Auto-scroll/.test(t));
+  const note = page.panelNotes[0];
   assert.ok(note, `the panel carries the direction note (found by id); notes were: ${JSON.stringify(page.panelNotes)}`);
   assert.match(note, /climbs from wherever the conversation view is/);
   assert.match(note, /jump to a search result first/);
