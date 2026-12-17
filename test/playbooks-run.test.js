@@ -9,8 +9,8 @@ const HTML = { mime: "text/html", fileSize: 4000 };
 
 // a run's deps: `library` maps kind → books; `acsm(id, format)` → what the URL download
 // gives; `upload(id)` → { press, item }
-function harness({ library = {}, acsm = () => ({ ok: true, item: ACSM }), upload = () => ({ press: { ok: true }, item: { state: "complete", filename: "x.pdf" } }), recoverTab, stored = {}, kinds = ["purchase", "upload", "family"], limit = null, redownloadExpired = false, acsmPauseMs, now = () => "T", stopAfter = Infinity } = {}) {
-  const log = { downloads: [], discarded: [], saves: 0, listed: [], recovered: [], pressed: [], pauses: [], said: [] };
+function harness({ library = {}, acsm = () => ({ ok: true, item: ACSM }), upload = () => ({ press: { ok: true }, item: { state: "complete", filename: "x.pdf" } }), recoverTab, stored = {}, kinds = ["purchase", "upload", "family"], limit = null, redownloadExpired = false, acsmPauseMs, bookTimeoutMs, now = () => "T", stopAfter = Infinity } = {}) {
+  const log = { downloads: [], discarded: [], saves: 0, listed: [], recovered: [], pressed: [], pressOpts: [], pauses: [], said: [], aborted: 0 };
   let state = stored;
   let pending = null;
   const deps = {
@@ -18,17 +18,19 @@ function harness({ library = {}, acsm = () => ({ ok: true, item: ACSM }), upload
     limit,
     redownloadExpired,
     acsmPauseMs,
+    ...(bookTimeoutMs != null ? { bookTimeoutMs } : {}),
     load: async () => state,
     save: async (s) => { state = s; log.saves += 1; },
     listBooks: async (kind) => { log.listed.push(kind); return { books: library[kind] || [] }; },
     recoverTab: async (kind) => { log.recovered.push(kind); if (recoverTab) return recoverTab(kind); return { books: library[kind] || [] }; },
+    abortBook: async () => { log.aborted += 1; },
     downloadUrl: async (req) => {
       log.downloads.push(req);
       const u = new URL(req.url);
       return acsm(u.searchParams.get("id"), u.searchParams.get("format"));
     },
     discard: async (item) => { log.discarded.push(item); },
-    exportUpload: async (b) => { log.pressed.push(b.id); const r = upload(b.id); pending = r.item; return r.press; },
+    exportUpload: async (b, opts = {}) => { log.pressed.push(b.id); log.pressOpts.push({ id: b.id, ...(opts.requireId ? { requireId: true } : {}) }); const r = upload(b.id); pending = r.item; return r.press; },
     awaitUpload: async () => pending,
     pause: async (ms) => { log.pauses.push(ms); },
     stopped: () => log.downloads.length + log.pressed.length >= stopAfter,
@@ -246,7 +248,7 @@ test("Export tab navigation recovers the library tab on non-auth pages, cuts Exp
   });
   const rHost = await runExport(hHost.deps);
   assert.match(rHost.state.p1.error, /no Play Books download started after Export \(saw download from storage\.googleapis\.com\)/);
-  assert.match(rHost.state.p2.error, /no matching Play Books download started after Export \(saw download for another book id otherVol\)/);
+  assert.match(rHost.state.p2.error, /no matching Play Books download started after Export \(saw download for another book id otherVol; Chrome may have saved it in your Downloads folder\)/);
 
   // Failed tab recovery cuts further Exports in that kind cleanly without crashing the run
   const hRecFail = harness({
@@ -1032,4 +1034,95 @@ test("unsure Export results do not count toward the consecutive sign-out failure
   assert.equal(r.ended, "done");
   assert.equal(r.state.ok.status, "downloaded");
   assert.equal(r.state.f5.status, "failed");
+});
+
+test("a book stuck past the wall-clock deadline fails with its phase, is cleaned up through abortBook, and the run advances", async () => {
+  // p1's ACSM fetch never answers; p2 exports normally
+  const h = harness({
+    library: { purchase: [book("p1"), book("p2")] },
+    kinds: ["purchase"],
+    bookTimeoutMs: 50,
+    acsm: (id) => (id === "p1" ? new Promise(() => {}) : { ok: true, item: ACSM }),
+  });
+  const r = await runExport(h.deps);
+  assert.equal(r.ended, "done", "the run moves on to the next book after the deadline");
+  assert.equal(r.state.p1.status, "failed");
+  assert.match(r.state.p1.error, /made no progress for 1 minute \(fetching the epub ACSM download\) — its downloads were cancelled and the run moved on/);
+  assert.equal(h.log.aborted, 1, "abortBook disarmed/cancelled the stuck attempt once");
+  assert.deepEqual(h.log.recovered, ["purchase"], "needRecover from the deadline reloads the library filter");
+  assert.equal(r.state.p2.status, "downloaded");
+  assert.ok(h.state().p1, "the failed record was saved before advancing");
+});
+
+test("a book stuck waiting for the Export download fails at the deadline and the stuck attempt is dropped", async () => {
+  const NOT_FOUND = { ok: false, noAcsm: true, item: { mime: "text/html", fileSize: -1, finalUrl: "https://books.google.com/books/download/x.acsm", status: 404 } };
+  const h = harness({
+    library: { purchase: [book("p1"), book("p2")] },
+    kinds: ["purchase"],
+    bookTimeoutMs: 50,
+    acsm: (id) => (id === "p1" ? NOT_FOUND : { ok: true, item: ACSM }),
+  });
+  // the Export press succeeds but awaitUpload never answers: the download may be in flight
+  h.deps.awaitUpload = () => new Promise(() => {});
+  const r = await runExport(h.deps);
+  assert.equal(r.ended, "done");
+  assert.equal(h.log.aborted, 1, "the watcher was cancelled so a late file can't be claimed by a later book");
+  assert.deepEqual(h.log.pressed, ["p1"]);
+  assert.match(r.state.p1.error, /made no progress for 1 minute \(waiting for the Export download\)/);
+  assert.equal(r.state.p2.status, "downloaded", "the next book still exports after the deadline");
+});
+
+test("a deadline failure counts as a real failure toward the five-in-a-row stop", async () => {
+  const h = harness({
+    library: { purchase: Array.from({ length: MAX_FAILS_IN_A_ROW }, (_, i) => book(`p${i}`)) },
+    kinds: ["purchase"],
+    bookTimeoutMs: 20,
+    acsm: () => new Promise(() => {}),
+  });
+  const r = await runExport(h.deps);
+  assert.equal(r.ended, "fails", "five stuck books in a row mean something systemic: stop");
+  assert.equal(h.log.aborted, MAX_FAILS_IN_A_ROW);
+});
+
+test("a crashed tab after Export is failed unsure with recovery, guards later Exports with ?id=, and skips uploads", async () => {
+  const h = harness({
+    library: { purchase: [book("p1"), book("p2")], upload: [book("u1")] },
+    kinds: ["purchase", "upload"],
+    acsm: () => ({ ok: false, noAcsm: true, item: { mime: "text/html", fileSize: -1, finalUrl: "https://books.google.com/books/download/x.acsm", status: 404 } }),
+    upload: (id) => (id === "p1"
+      ? { press: { ok: true }, item: { noDownload: true, tabCrashed: true } }
+      : { press: { ok: true }, item: { state: "complete", mime: "application/epub+zip", filename: `/d/Play Books/${id}.epub`, fileSize: 1000 } }),
+  });
+  const r = await runExport(h.deps);
+  assert.equal(r.ended, "upload-unsure");
+  assert.equal(r.state.p1.status, "failed");
+  assert.match(r.state.p1.error, /tab stopped answering after Export/);
+  assert.deepEqual(h.log.recovered, ["purchase"], "needRecover from the crashed tab reloads the filter");
+  assert.deepEqual(h.log.pressOpts, [{ id: "p1" }, { id: "p2", requireId: true }],
+    "the unsure crash turns on the ?id= guard for later Export fallbacks");
+  assert.equal(r.state.u1, undefined, "uploads are skipped while the ?id= guard is on");
+  assert.equal(r.state.p2.status, "downloaded");
+});
+
+test("one upload Export navigating away cuts the uploads immediately, without touching purchase Exports", async () => {
+  const h = harness({
+    library: { purchase: [book("p1"), book("p2")], upload: [book("u1"), book("u2")] },
+    kinds: ["purchase", "upload"],
+    acsm: (id) => (id === "p1"
+      ? { ok: false, noAcsm: true, item: { mime: "text/html", fileSize: -1, finalUrl: "https://books.google.com/books/download/x.acsm", status: 404 } }
+      : { ok: true, item: ACSM }),
+    upload: (id) => (id === "u1"
+      ? { press: { ok: true }, item: { noDownload: true, navigatedTo: "https://books.google.com/err/page?token=secret" } }
+      : { press: { ok: true }, item: { state: "complete", mime: "application/epub+zip", filename: `/d/Play Books/${id}.epub`, fileSize: 1000 } }),
+  });
+  const r = await runExport(h.deps);
+  assert.equal(r.ended, "upload-unsure");
+  // p1 (a purchase) navigated first, yet the uploads were still listed: a purchase
+  // navigation never cuts uploads
+  assert.deepEqual(h.log.pressed, ["p1", "u1"], "u2 is never pressed after u1's navigation");
+  assert.equal(h.log.pressOpts[0].requireId, undefined, "a purchase navigation does not turn on the ?id= guard");
+  assert.match(r.state.u1.error, /Export opened a page \(books\.google\.com\/err\/page\) instead of starting a download/);
+  assert.doesNotMatch(r.state.u1.error, /secret/, "never logs query strings");
+  assert.ok(r.notes.some((n) => /One upload's Export opened another page instead of downloading/.test(n)));
+  assert.equal(r.state.p2.status, "downloaded", "purchases continue after the upload cut");
 });

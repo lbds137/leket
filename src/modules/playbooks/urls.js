@@ -213,26 +213,32 @@ export function describePageUrl(url) {
 }
 
 // True for Google-owned hostnames (used to filter diagnostic unmatched download hosts so
-// non-Google downloads in other tabs are excluded from the Play Books manifest).
+// non-Google downloads in other tabs are excluded from the Play Books manifest). Country
+// domains count too — google.de, google.co.uk and their subdomains — since Play Books
+// serves them wherever a locale points.
+const COUNTRY_GOOGLE = /^(?:[a-z0-9-]+\.)*google\.[a-z]{2,}$|^(?:[a-z0-9-]+\.)*google\.co\.[a-z]{2}$/;
 export function isGoogleHost(hostname) {
   const h = String(hostname || "").toLowerCase();
   return h === "google.com" || h.endsWith(".google.com")
     || h === "googleusercontent.com" || h.endsWith(".googleusercontent.com")
     || h === "googleapis.com" || h.endsWith(".googleapis.com")
-    || h === "gstatic.com" || h.endsWith(".gstatic.com");
+    || h === "gstatic.com" || h.endsWith(".gstatic.com")
+    || COUNTRY_GOOGLE.test(h);
 }
 
 // Classify a non-Play-Books page URL the tab navigated to after pressing Export:
-// "signed-out" for accounts.google.com, "captcha" for *.google.com/sorry*, else "other".
+// "signed-out" for accounts.google.com (country domains included), "captcha" for
+// *.google.com/sorry* (again country domains included), else "other".
 export function classifyNavigationUrl(url) {
   try {
     const u = new URL(url);
     if (u.protocol !== "http:" && u.protocol !== "https:") return "other";
     const h = u.hostname.toLowerCase();
-    if (h === "accounts.google.com") return "signed-out";
-    if ((h === "google.com" || h.endsWith(".google.com")) && /^\/sorry(?:\/|$)/i.test(u.pathname)) {
-      return "captcha";
-    }
+    const core = h.startsWith("accounts.") ? h.slice("accounts.".length) : h;
+    const isGoogle = core === "google.com" || core.endsWith(".google.com") || COUNTRY_GOOGLE.test(core);
+    if (!isGoogle) return "other";
+    if (h.startsWith("accounts.")) return "signed-out";
+    if (/^\/sorry(?:\/|$)/i.test(u.pathname)) return "captcha";
     return "other";
   } catch {
     return "other";

@@ -578,3 +578,56 @@ test("armUploadWatch with requireId refuses id-less Play Books downloads and sti
   assert.equal(matched.id, 64);
   assert.equal(matched.state, "complete");
 });
+
+test("armUploadWatch.cancel stops following the book: a claimed download is cancelled and erased, naming disarmed", async () => {
+  const d = fakeDownloads();
+  const watch = armUploadWatch({ id: "u9", title: "Doomed" }, { downloads: d.api, finishMs: 60 * 60 * 1000 });
+  const waiting = watch.wait(30 * 60 * 1000);
+
+  // the download is claimed and named, still in flight when the deadline hits
+  d.store[21] = { id: 21, state: "in_progress", finalUrl: "https://books.googleusercontent.com/books/content?req=9", mime: "application/pdf", filename: "big.pdf" };
+  d.emitNaming(d.store[21]);
+
+  await watch.cancel();
+  assert.deepEqual(d.calls.cancel, [21], "the in-flight download is cancelled");
+  assert.deepEqual(d.calls.erase, [{ id: 21 }]);
+  assert.equal(d.listeners.naming.size, 0, "the naming listener is disarmed");
+
+  // the cancellation ends the pending wait (interrupted), whose result the run drops
+  d.store[21] = { ...d.store[21], state: "interrupted" };
+  d.emitChanged({ id: 21, state: { current: "interrupted" } });
+  const item = await waiting;
+  assert.equal(item.state, "interrupted");
+});
+
+test("armUploadWatch.cancel with no download yet only disarms and cancels nothing", async () => {
+  const d = fakeDownloads();
+  const watch = armUploadWatch({ id: "u10", title: "Empty" }, { downloads: d.api, finishMs: 60 * 60 * 1000 });
+  const waiting = watch.wait(20);
+
+  await watch.cancel();
+  assert.deepEqual(d.calls.cancel, []);
+  assert.deepEqual(d.calls.erase, []);
+  assert.equal(d.listeners.naming.size, 0);
+
+  // the start timer resolves the abandoned wait with null; nobody is listening
+  const item = await waiting;
+  assert.equal(item, null);
+  assert.equal(d.listeners.changed.size, 0, "wait's onChanged listener was never armed (no download started)");
+});
+
+test("a downloads.search that never answers cannot hang the watcher: the bounded search falls back", async () => {
+  const d = fakeDownloads();
+  // a search that hangs: the timed-out branch must still cancel + erase and resolve
+  d.api.search = () => new Promise(() => {});
+  const watch = armUploadWatch({ id: "u11", title: "Wedged" }, { downloads: d.api, finishMs: 30, searchBoundMs: 30 });
+  const waiting = watch.wait(30 * 60 * 1000);
+
+  d.store[31] = { id: 31, state: "in_progress", finalUrl: "https://books.googleusercontent.com/books/content?req=11", mime: "application/pdf", filename: "stuck.pdf" };
+  d.emitNaming(d.store[31]);
+
+  const item = await waiting;
+  assert.deepEqual(item, { id: 31, state: "interrupted", timedOut: true }, "the search hang falls back to the cancel+erase path within the bound");
+  assert.deepEqual(d.calls.cancel, [31]);
+  assert.deepEqual(d.calls.erase, [{ id: 31 }]);
+});

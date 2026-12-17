@@ -5,7 +5,18 @@ import { saveName, isAcsm, isExplicitAcsm, bookFormatOf, fromBookHost, urlVolume
 
 export const ACSM_TIMEOUT_MS = 3 * 60 * 1000;
 export const UPLOAD_FINISH_MS = 30 * 60 * 1000;
+// how long downloads.search may take to answer inside the watcher: a rejection is
+// already caught, but a wedged downloads service would otherwise hang the run until the
+// per-book deadline (BOOK_TIMEOUT_MS) — this bounds the wait and falls back to "unknown"
+const SEARCH_BOUND_MS = 10 * 1000;
 const ACSM_PARSE_MAX_BYTES = 256 * 1024;
+
+// resolve with fallback when promise neither resolves nor rejects within ms
+function bounded(promise, ms, fallback) {
+  let timer;
+  const cap = new Promise((resolve) => { timer = setTimeout(() => resolve(fallback), ms); });
+  return Promise.race([promise, cap]).finally(() => clearTimeout(timer));
+}
 
 // Extract the <expiration> timestamp from an Adobe ADEPT ACSM XML document and normalize
 // it to an ISO-8601 UTC string, or null when missing/unparseable.
@@ -131,7 +142,7 @@ export async function downloadAcsm(req, {
 // through untouched. Its size isn't known yet when it is named, so the name takes the
 // type, then the file name, and anything else gets a neutral extension: the run checks
 // the finished file and discards it if it is no book.
-export function armUploadWatch(book, { downloads, finishMs = UPLOAD_FINISH_MS, acceptAcsm = false, requireId = false } = {}) {
+export function armUploadWatch(book, { downloads, finishMs = UPLOAD_FINISH_MS, searchBoundMs = SEARCH_BOUND_MS, acceptAcsm = false, requireId = false } = {}) {
   let downloadId = null;
   let originalFilename = "";
   const unmatchedHosts = new Set();
@@ -206,17 +217,29 @@ export function armUploadWatch(book, { downloads, finishMs = UPLOAD_FINISH_MS, a
       }, () => {});
     });
     if (timedOut) {
-      const [current] = await downloads.search({ id }).catch(() => []);
+      const [current] = await bounded(downloads.search({ id }), searchBoundMs, []).catch(() => []);
       if (current && current.state === "complete") return withOriginal(current);
       // still running after 30 minutes (Play Books uploads cap at 100 MB, so a 30-min
       // hang is stalled): cancel and erase it, matching downloadAcsm, so a late file
-      // doesn't land under this book's name after it was recorded failed
+      // doesn't land under this book's name after it was recorded failed. When the
+      // search never answers, cancelling is still the right call: the file may be
+      // complete but unverifiable, and it must not sit under this book's name.
       try { await downloads.cancel(id); } catch { /* already ended */ }
       try { await downloads.erase({ id }); } catch { /* already gone */ }
       return { id, state: "interrupted", timedOut: true };
     }
-    const [item] = await downloads.search({ id }).catch(() => []);
+    const [item] = await bounded(downloads.search({ id }), searchBoundMs, []).catch(() => []);
     return withOriginal(item || null);
   };
-  return { wait, disarm, diagnostics };
+  // stop following this book: drop the naming listener and, if a download was claimed,
+  // cancel and erase it, so a late file can't land under this book's name after the run
+  // gave up on it (the per-book deadline in run.js calls this through the page)
+  const cancel = async () => {
+    disarm();
+    if (downloadId != null) {
+      try { await downloads.cancel(downloadId); } catch { /* already ended */ }
+      try { await downloads.erase({ id: downloadId }); } catch { /* already gone */ }
+    }
+  };
+  return { wait, disarm, cancel, diagnostics };
 }
