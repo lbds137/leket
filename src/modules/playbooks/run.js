@@ -29,7 +29,9 @@
 //                        saved (with expiresAt when <expiration> was parsed), noAcsm on a
 //                        404/non-ACSM page on books.google.com, notAcsm on a non-ACSM 2xx
 //                        off books.google.com, refused when Chrome rejected
-//                        downloads.download(), noWord on timeout (the page cancels it)
+//                        downloads.download(), noWord on timeout (the page cancels it).
+//                        A second { signal } argument aborts the in-flight fetch when the
+//                        book's deadline fires.
 //   discard(item)    drop a finished download that turned out to be no book
 //   pause(ms)        wait between books, in the Books tab (a background page's timers
 //                    are throttled)
@@ -65,6 +67,18 @@ export const BOOK_TIMEOUT_MS = 60 * 60 * 1000;
 const KIND_WORD = { purchase: "purchases", upload: "uploads", family: "family-shared books" };
 const KIND_ONE = { purchase: "purchase", upload: "upload", family: "family-shared book" };
 
+// Thrown by an attempt the moment it notices its deadline has fired (the wrapper aborts
+// the signal and every later dep call checks it), so a detached attempt stops before its
+// next step instead of pressing Export or saving files for a book already being failed.
+// An in-flight call can still land — a submitted menu click cannot be retracted, and the
+// tab is re-navigated by the needRecover recovery before the next book — but nothing
+// further is started for the old book. Inner catches rethrow this; the wrapper never
+// sees it (the deadline's own record is the book's outcome).
+class DeadlineAbort extends Error {
+  constructor() { super("the book's deadline fired"); }
+}
+const DEADLINE_ABORT = new DeadlineAbort();
+
 // A purchase or family-shared book through the ACSM endpoint: the EPUB first. Only a
 // clean "no ACSM" answer (HTTP 404 or an HTML/non-ACSM page on books.google.com) moves
 // on to the PDF; when both EPUB and PDF answer with no ACSM (as DRM-free purchases do),
@@ -72,26 +86,34 @@ const KIND_ONE = { purchase: "purchase", upload: "upload", family: "family-share
 // answer never counts toward the five-failure sign-in stop (noCount: true). A download
 // that was refused, interrupted, timed out or returned another HTTP error leaves the
 // book failed (counting toward the streak) without trying PDF or the UI.
-async function saveAcsm(deps, book, authuser, { kind = "purchase", uiCut = "", requireId = false, setPhase = () => {} } = {}) {
+async function saveAcsm(deps, book, authuser, { kind = "purchase", uiCut = "", requireId = false, setPhase = () => {}, signal = null } = {}) {
+  // an attempt whose deadline has fired stops before its next side effect, not after it
+  const deadlineHit = () => signal && signal.aborted;
   const errors = [];
   let noAcsmFormats = 0;
   for (const format of ["epub", "pdf"]) {
     const req = { url: acsmUrl(book.id, format, book.title, authuser), filename: saveName(book.title, book.id, "acsm") };
     let got;
+    if (deadlineHit()) throw DEADLINE_ABORT;
     setPhase(`fetching the ${format} ACSM download`);
     try {
-      got = await deps.downloadUrl(req);
+      got = await deps.downloadUrl(req, { signal });
     } catch (err) {
+      if (deadlineHit()) throw DEADLINE_ABORT;
       errors.push(`${format}: the request failed (${(err && err.message) || err})`);
       break;
     }
+    if (deadlineHit()) throw DEADLINE_ABORT;
     if (got && got.ok && isAcsm(got.item)) {
       return { status: "downloaded", format: `acsm-${format}`, ...(got.expiresAt ? { expiresAt: got.expiresAt } : {}) };
     }
     if (got && (got.noAcsm || got.ok)) {
       // 404 or a non-ACSM page on books.google.com: no such ACSM for this format. If a
       // caller still saved a non-ACSM file (got.ok), discard it.
-      if (got.ok && got.item) await deps.discard(got.item);
+      if (got.ok && got.item) {
+        if (deadlineHit()) throw DEADLINE_ABORT;
+        await deps.discard(got.item);
+      }
       noAcsmFormats += 1;
       const detail = got.item && got.item.status === 404
         ? `HTTP 404, ${describeDownload(got.item)}`
@@ -126,7 +148,8 @@ async function saveAcsm(deps, book, authuser, { kind = "purchase", uiCut = "", r
         error: `${errors.join("; ")}; Export button skipped after ${cutReason}`,
       };
     }
-    const plain = await saveViaExport(deps, book, { acceptAcsm: true, requireId, setPhase });
+    if (deadlineHit()) throw DEADLINE_ABORT;
+    const plain = await saveViaExport(deps, book, { acceptAcsm: true, requireId, setPhase, signal });
     if (plain.status === "downloaded") {
       const recover = plain.needRecover ? { needRecover: true } : {};
       if (plain.format === "acsm-epub" || plain.format === "acsm-pdf") {
@@ -188,14 +211,18 @@ function navigationOutcome(url) {
   };
 }
 
-async function saveViaExport(deps, book, { acceptAcsm = false, requireId = false, setPhase = () => {} } = {}) {
+async function saveViaExport(deps, book, { acceptAcsm = false, requireId = false, setPhase = () => {}, signal = null } = {}) {
+  const deadlineHit = () => signal && signal.aborted;
   let pressed;
+  if (deadlineHit()) throw DEADLINE_ABORT;
   setPhase("pressing Export");
   try {
     pressed = await deps.exportUpload(book, { acceptAcsm, ...(requireId ? { requireId: true } : {}) });
   } catch (err) {
+    if (deadlineHit()) throw DEADLINE_ABORT;
     return { status: "failed", unsure: true, needRecover: true, error: `the Play Books tab stopped answering while Export was being pressed (${(err && err.message) || err})` };
   }
+  if (deadlineHit()) throw DEADLINE_ABORT;
   if (!pressed || !pressed.ok) {
     if (pressed && (pressed.navigatedAway || pressed.navigatedTo)) {
       return navigationOutcome(pressed.navigatedTo || "");
@@ -207,8 +234,10 @@ async function saveViaExport(deps, book, { acceptAcsm = false, requireId = false
       error: (pressed && pressed.reason) || "the Export button could not be pressed",
     };
   }
+  if (deadlineHit()) throw DEADLINE_ABORT;
   setPhase("waiting for the Export download");
   const item = await deps.awaitUpload(UPLOAD_START_MS);
+  if (deadlineHit()) throw DEADLINE_ABORT;
   if (!item || item.noDownload) {
     if (item && (item.navigatedAway || item.navigatedTo)) {
       return navigationOutcome(item.navigatedTo || "");
@@ -264,6 +293,7 @@ async function saveViaExport(deps, book, { acceptAcsm = false, requireId = false
   if (sizeKnownBook(item)) {
     return { status: "failed", ...recover, error: `Chrome couldn't tell whether the download is a PDF or an EPUB (${describeDownload(item)}); it was kept as ${String(item.filename || "").split(/[\\/]/).pop()}` };
   }
+  if (deadlineHit()) throw DEADLINE_ABORT;
   await deps.discard(item);
   return { status: "failed", ...recover, error: `the download was neither a PDF nor an EPUB (${describeDownload(item)})` };
 }
@@ -282,13 +312,20 @@ function runTally(thisRun) {
 }
 
 // One book's attempt under a wall-clock deadline: whichever of the attempt and the
-// deadline settles first wins. When the deadline does, the page cancels any in-flight
-// download and disarms its watchers through deps.abortBook (so a late file can't be
-// taken for a later book), and the book is failed with the phase it was stuck in.
-// The losing attempt keeps running detached: its eventual result is dropped here (it
-// touches no run state on its own) and a late rejection is consumed by the catch
-// attached before the race.
-async function attemptWithinDeadline(deps, timeoutMs, attempt, phase) {
+// deadline settles first wins. `startAttempt(signal)` builds the attempt so the wrapper
+// owns its abort signal. When the deadline does fire, the signal is aborted BEFORE the
+// cleanup — every later dep call inside the attempt checks it and stops at
+// DeadlineAbort, so the detached attempt never presses Export, starts a download or
+// discards a file for a book already being failed (the loop is quiescent during this,
+// so the page's watchers still belong to this attempt when deps.abortBook runs). The
+// book is failed with the phase it was stuck in and what the cleanup actually did: a
+// download that already completed is retained (it may be the book itself — its history
+// entry and file stay, and the next run's retry overwrites it), never claimed as
+// cancelled. A late rejection of the losing attempt is consumed by the catch attached
+// before the race.
+async function attemptWithinDeadline(deps, timeoutMs, startAttempt, phase) {
+  const ctrl = new AbortController();
+  const attempt = startAttempt(ctrl.signal);
   attempt.catch(() => {});
   let timer;
   const deadline = new Promise((resolve) => {
@@ -301,16 +338,24 @@ async function attemptWithinDeadline(deps, timeoutMs, attempt, phase) {
     clearTimeout(timer);
   }
   if (!out || !out.bookDeadline) return out;
+  const stuckAt = phase();
+  ctrl.abort();
+  let cleanup = {};
   if (typeof deps.abortBook === "function") {
     try {
-      await deps.abortBook();
+      cleanup = (await deps.abortBook()) || {};
     } catch { /* the watches disarm all the same */ }
   }
   const mins = Math.max(1, Math.round(timeoutMs / 60000));
+  const did = cleanup.cancelled
+    ? "its download was cancelled"
+    : cleanup.retainedComplete
+      ? "a finished download was left in your Downloads folder"
+      : "";
   return {
     status: "failed",
     needRecover: true,
-    error: `the book made no progress for ${plural(mins, "minute")} (${phase()}) — its downloads were cancelled and the run moved on`,
+    error: `the book didn't finish within ${plural(mins, "minute")} (${stuckAt})${did ? ` — ${did}` : ""} and the run moved on`,
   };
 }
 
@@ -417,9 +462,9 @@ export async function runExport(deps, { authuser = "0" } = {}) {
         out = await attemptWithinDeadline(
           deps,
           timeoutMs,
-          kind === "upload"
-            ? saveViaExport(deps, book, { setPhase })
-            : saveAcsm(deps, book, authuser, { kind: entryKind, uiCut: kindUiCut, requireId: requireExportId, setPhase }),
+          (signal) => (kind === "upload"
+            ? saveViaExport(deps, book, { setPhase, signal })
+            : saveAcsm(deps, book, authuser, { kind: entryKind, uiCut: kindUiCut, requireId: requireExportId, setPhase, signal })),
           () => bookPhase.label,
         );
       } catch (err) {
@@ -475,12 +520,8 @@ export async function runExport(deps, { authuser = "0" } = {}) {
           break;
         }
         if (navInARow >= MAX_EXPORT_NAV_IN_A_ROW) {
+          // uploads never get here: their first nav already cut them above
           kindUiCut = "nav";
-          if (kind === "upload") {
-            uploadsCut = true;
-            notes.push(`${MAX_EXPORT_NAV_IN_A_ROW} uploads in a row opened another page instead of downloading, so no more uploads were pressed this run`);
-            break;
-          }
           plainCut = true;
           notes.push(`${MAX_EXPORT_NAV_IN_A_ROW} Export-button books in a row in ${KIND_WORD[kind]} opened another page instead of downloading, so no more Export-button books were pressed in ${KIND_WORD[kind]}`);
         }

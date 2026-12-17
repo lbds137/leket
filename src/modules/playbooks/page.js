@@ -204,16 +204,21 @@ async function start() {
       save,
       listBooks: loadFilter,
       recoverTab: loadFilter,
-      downloadUrl: (req) => downloadAcsm(req, { downloads: chrome.downloads }),
+      downloadUrl: (req, { signal = null } = {}) => downloadAcsm(req, { downloads: chrome.downloads, signal }),
       discard: async (item) => {
         if (!item || item.id == null) return;
         try { await bounded(chrome.downloads.removeFile(item.id), 10 * 1000, "removing a refused download's file"); } catch { /* already gone */ }
         try { await bounded(chrome.downloads.erase({ id: item.id }), 10 * 1000, "forgetting a refused download"); } catch { /* already gone */ }
       },
       abortBook: async () => {
+        // the loop is quiescent here, so `watch` still belongs to the timed-out attempt;
+        // cancel reports what it did (cancelled / retainedComplete) for the record
         const w = watch;
-        if (w && typeof w.cancel === "function") await w.cancel().catch(() => { /* best effort: the listeners disarm all the same */ });
+        const outcome = w && typeof w.cancel === "function"
+          ? await w.cancel().catch(() => null)
+          : null;
         disarmExportWatches();
+        return outcome || {};
       },
       exportUpload: async (book, { acceptAcsm = false, requireId = false } = {}) => {
         disarmExportWatches();

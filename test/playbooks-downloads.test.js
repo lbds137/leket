@@ -27,7 +27,11 @@ function fakeDownloads({ onDownload, items = {} } = {}) {
         return onDownload(req, store);
       },
       search: async ({ id }) => (store[id] ? [store[id]] : []),
-      cancel: async (id) => { calls.cancel.push(id); },
+      cancel: async (id) => {
+        calls.cancel.push(id);
+        // Chrome's cancel leaves the entry interrupted
+        if (store[id]) store[id] = { ...store[id], state: "interrupted" };
+      },
       erase: async (q) => { calls.erase.push(q); },
     },
     emitNaming(item) {
@@ -588,7 +592,8 @@ test("armUploadWatch.cancel stops following the book: a claimed download is canc
   d.store[21] = { id: 21, state: "in_progress", finalUrl: "https://books.googleusercontent.com/books/content?req=9", mime: "application/pdf", filename: "big.pdf" };
   d.emitNaming(d.store[21]);
 
-  await watch.cancel();
+  const outcome = await watch.cancel();
+  assert.deepEqual(outcome, { cancelled: true }, "the deadline's record learns the download was cancelled");
   assert.deepEqual(d.calls.cancel, [21], "the in-flight download is cancelled");
   assert.deepEqual(d.calls.erase, [{ id: 21 }]);
   assert.equal(d.listeners.naming.size, 0, "the naming listener is disarmed");
@@ -598,6 +603,23 @@ test("armUploadWatch.cancel stops following the book: a claimed download is canc
   d.emitChanged({ id: 21, state: { current: "interrupted" } });
   const item = await waiting;
   assert.equal(item.state, "interrupted");
+});
+
+test("armUploadWatch.cancel retains a download that already finished: it may be the book itself", async () => {
+  const d = fakeDownloads();
+  const watch = armUploadWatch({ id: "u12", title: "Finished" }, { downloads: d.api, finishMs: 60 * 60 * 1000 });
+  const waiting = watch.wait(30 * 60 * 1000);
+
+  d.store[41] = { id: 41, state: "in_progress", finalUrl: "https://books.googleusercontent.com/books/content?req=12", mime: "application/pdf", filename: "done.pdf" };
+  d.emitNaming(d.store[41]);
+  // the download completes just before the deadline's cancel arrives
+  d.store[41] = { ...d.store[41], state: "complete", filename: "/d/Play Books/Finished (u12).pdf", fileSize: 900 };
+
+  const outcome = await watch.cancel();
+  assert.deepEqual(outcome, { cancelled: false, retainedComplete: true });
+  assert.deepEqual(d.calls.cancel, [], "a complete download is not cancelled");
+  assert.deepEqual(d.calls.erase, [], "its history entry stays; the next retry overwrites the file");
+  assert.equal(d.listeners.naming.size, 0, "the naming listener is disarmed all the same");
 });
 
 test("armUploadWatch.cancel with no download yet only disarms and cancels nothing", async () => {

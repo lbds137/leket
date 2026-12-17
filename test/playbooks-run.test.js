@@ -9,7 +9,7 @@ const HTML = { mime: "text/html", fileSize: 4000 };
 
 // a run's deps: `library` maps kind → books; `acsm(id, format)` → what the URL download
 // gives; `upload(id)` → { press, item }
-function harness({ library = {}, acsm = () => ({ ok: true, item: ACSM }), upload = () => ({ press: { ok: true }, item: { state: "complete", filename: "x.pdf" } }), recoverTab, stored = {}, kinds = ["purchase", "upload", "family"], limit = null, redownloadExpired = false, acsmPauseMs, bookTimeoutMs, now = () => "T", stopAfter = Infinity } = {}) {
+function harness({ library = {}, acsm = () => ({ ok: true, item: ACSM }), upload = () => ({ press: { ok: true }, item: { state: "complete", filename: "x.pdf" } }), recoverTab, abortOutcome, stored = {}, kinds = ["purchase", "upload", "family"], limit = null, redownloadExpired = false, acsmPauseMs, bookTimeoutMs, now = () => "T", stopAfter = Infinity } = {}) {
   const log = { downloads: [], discarded: [], saves: 0, listed: [], recovered: [], pressed: [], pressOpts: [], pauses: [], said: [], aborted: 0 };
   let state = stored;
   let pending = null;
@@ -23,7 +23,7 @@ function harness({ library = {}, acsm = () => ({ ok: true, item: ACSM }), upload
     save: async (s) => { state = s; log.saves += 1; },
     listBooks: async (kind) => { log.listed.push(kind); return { books: library[kind] || [] }; },
     recoverTab: async (kind) => { log.recovered.push(kind); if (recoverTab) return recoverTab(kind); return { books: library[kind] || [] }; },
-    abortBook: async () => { log.aborted += 1; },
+    abortBook: async () => { log.aborted += 1; return abortOutcome; },
     downloadUrl: async (req) => {
       log.downloads.push(req);
       const u = new URL(req.url);
@@ -1047,7 +1047,7 @@ test("a book stuck past the wall-clock deadline fails with its phase, is cleaned
   const r = await runExport(h.deps);
   assert.equal(r.ended, "done", "the run moves on to the next book after the deadline");
   assert.equal(r.state.p1.status, "failed");
-  assert.match(r.state.p1.error, /made no progress for 1 minute \(fetching the epub ACSM download\) — its downloads were cancelled and the run moved on/);
+  assert.match(r.state.p1.error, /didn't finish within 1 minute \(fetching the epub ACSM download\) and the run moved on/);
   assert.equal(h.log.aborted, 1, "abortBook disarmed/cancelled the stuck attempt once");
   assert.deepEqual(h.log.recovered, ["purchase"], "needRecover from the deadline reloads the library filter");
   assert.equal(r.state.p2.status, "downloaded");
@@ -1068,8 +1068,52 @@ test("a book stuck waiting for the Export download fails at the deadline and the
   assert.equal(r.ended, "done");
   assert.equal(h.log.aborted, 1, "the watcher was cancelled so a late file can't be claimed by a later book");
   assert.deepEqual(h.log.pressed, ["p1"]);
-  assert.match(r.state.p1.error, /made no progress for 1 minute \(waiting for the Export download\)/);
+  assert.match(r.state.p1.error, /didn't finish within 1 minute \(waiting for the Export download\)/);
   assert.equal(r.state.p2.status, "downloaded", "the next book still exports after the deadline");
+});
+
+test("a deadline that wins stops the detached attempt before its next step", async () => {
+  // p1's ACSM fetch is parked; the deadline fires while it hangs; p2 exports. Only then
+  // does p1's fetch answer with a good ACSM — the attempt must drop it on the floor:
+  // no retry, no Export fallback, no discard, and the record stays the deadline's.
+  let release;
+  const parked = new Promise((resolve) => { release = resolve; });
+  const h = harness({
+    library: { purchase: [book("p1"), book("p2")] },
+    kinds: ["purchase"],
+    bookTimeoutMs: 50,
+    acsm: (id) => (id === "p1" ? parked : { ok: true, item: ACSM }),
+  });
+  const r = await runExport(h.deps);
+  assert.equal(r.state.p2.status, "downloaded", "p2 is already done when the parked fetch answers");
+  const p1Calls = () => h.log.downloads.filter((req) => req.url.includes("id=p1")).length;
+  assert.equal(p1Calls(), 1);
+  release({ ok: true, item: ACSM });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(p1Calls(), 1, "the resumed attempt does not retry the download");
+  assert.deepEqual(h.log.pressed, [], "the resumed attempt does not fall back to Export for p1");
+  assert.deepEqual(h.log.discarded, [], "the resumed attempt does not discard anything");
+  assert.match(r.state.p1.error, /didn't finish within 1 minute \(fetching the epub ACSM download\)/, "the record stays the deadline's");
+  assert.equal(h.log.aborted, 1);
+});
+
+test("the deadline's record reports what the cleanup actually did", async () => {
+  const stuck = (abortOutcome) => {
+    const h = harness({
+      library: { purchase: [book("p1")] },
+      kinds: ["purchase"],
+      bookTimeoutMs: 50,
+      acsm: () => new Promise(() => {}),
+      abortOutcome,
+    });
+    return runExport(h.deps);
+  };
+  const cancelled = await stuck({ cancelled: true });
+  assert.match(cancelled.state.p1.error, /— its download was cancelled and the run moved on/);
+  const kept = await stuck({ retainedComplete: true });
+  assert.match(kept.state.p1.error, /— a finished download was left in your Downloads folder and the run moved on/);
+  const silent = await stuck(undefined);
+  assert.doesNotMatch(silent.state.p1.error, /—/, "no outcome, no claim about one");
 });
 
 test("a deadline failure counts as a real failure toward the five-in-a-row stop", async () => {

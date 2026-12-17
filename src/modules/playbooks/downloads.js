@@ -71,12 +71,17 @@ export async function downloadAcsm(req, {
   createObjectURL = URL.createObjectURL,
   revokeObjectURL = URL.revokeObjectURL,
   timeoutMs = ACSM_TIMEOUT_MS,
+  signal = null,
 } = {}) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  // an aborted attempt cancels the in-flight fetch too (a stray .acsm token must not
+  // land for a book the run already gave up on); the deadline wrapper's own checks
+  // guard everything after the fetch
+  const fetchSignal = signal ? AbortSignal.any([ctrl.signal, signal]) : ctrl.signal;
   let res;
   try {
-    res = await fetchImpl(req.url, { credentials: "include", signal: ctrl.signal });
+    res = await fetchImpl(req.url, { credentials: "include", signal: fetchSignal });
   } catch (err) {
     clearTimeout(timer);
     if (err && err.name === "AbortError") return { ok: false, item: null, noWord: true };
@@ -231,15 +236,28 @@ export function armUploadWatch(book, { downloads, finishMs = UPLOAD_FINISH_MS, s
     const [item] = await bounded(downloads.search({ id }), searchBoundMs, []).catch(() => []);
     return withOriginal(item || null);
   };
-  // stop following this book: drop the naming listener and, if a download was claimed,
-  // cancel and erase it, so a late file can't land under this book's name after the run
-  // gave up on it (the per-book deadline in run.js calls this through the page)
+  // stop following this book (the per-book deadline in run.js calls this through the
+  // page): drop the naming listener and, if a download was claimed, stop it. A completed
+  // download is RETAINED — its file and history stay, since it may be the book itself,
+  // and a failed record's next retry overwrites it — while only a confirmed interrupted
+  // download is erased, so nothing unfinished lands under this book's name after the run
+  // gave up on it. An unknown state (the search never answered) is left alone: erasing
+  // an unknown download could erase a completed book. Returns what it did, for the
+  // deadline's failure record.
   const cancel = async () => {
     disarm();
-    if (downloadId != null) {
-      try { await downloads.cancel(downloadId); } catch { /* already ended */ }
+    if (downloadId == null) return { cancelled: false };
+    const [current] = await bounded(downloads.search({ id: downloadId }), searchBoundMs, []).catch(() => []);
+    if (current && current.state === "complete") return { cancelled: false, retainedComplete: true };
+    try { await downloads.cancel(downloadId); } catch { /* already ended */ }
+    // re-read before erasing: the download can finish between the first look and the
+    // cancel, and only a confirmed non-complete terminal state loses its history
+    const [after] = await bounded(downloads.search({ id: downloadId }), searchBoundMs, []).catch(() => []);
+    if (after && after.state === "interrupted") {
       try { await downloads.erase({ id: downloadId }); } catch { /* already gone */ }
+      return { cancelled: true };
     }
+    return after && after.state === "complete" ? { cancelled: false, retainedComplete: true } : { cancelled: false };
   };
   return { wait, disarm, cancel, diagnostics };
 }
