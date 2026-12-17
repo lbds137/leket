@@ -763,9 +763,15 @@
     panel.appendChild(label);
     return input;
   };
-  const startAt = dateField("start-at", "start at (optional, a UTC day)");
+  // the walk's direction in one line (12-15 feedback, TASK-114: a first-time user reads
+  // "start at" as the oldest day and typed their oldest bound there)
+  const direction = document.createElement("div");
+  direction.style.cssText = "margin-top:6px";
+  direction.textContent = "Auto-scroll walks from your newest messages toward the oldest: “start at” is where the climb begins (this save’s newest edge) and “stop at” is the oldest day it keeps.";
+  panel.appendChild(direction);
+  const startAt = dateField("start-at", "start at (optional, a UTC day) — this save’s newest edge");
   // "stop at": in a busy server channel, scroll back only as far as this day
-  const since = dateField("stop-at", "stop at (optional, a UTC day)");
+  const since = dateField("stop-at", "stop at (optional, a UTC day) — the oldest day kept");
   // why a field can't be read: words, not colour, and spoken as it appears
   const dateError = document.createElement("div");
   dateError.id = "leket-date-error";
