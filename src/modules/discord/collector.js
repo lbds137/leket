@@ -770,7 +770,7 @@
   const direction = document.createElement("div");
   direction.id = "leket-direction-note";
   direction.style.cssText = "margin-top:6px";
-  direction.textContent = "Auto-scroll climbs from wherever the conversation view is toward older messages. For a chunked save, jump to a search result first and enter its day under “start at” — it records that chunk’s newest edge, and nothing is clipped. “stop at” is the oldest day the chunk keeps.";
+  direction.textContent = "Auto-scroll climbs from wherever the conversation view is toward older messages. For a chunked save, jump to a search result first: paste its message link into “jump to” — the view moves there and “start at” gets its day — or enter the day yourself; it records that chunk’s newest edge, and nothing is clipped. “stop at” is the oldest day the chunk keeps.";
   panel.appendChild(direction);
   const startAt = dateField("start-at", "start at (optional, a UTC day) — a chunk’s newest edge");
   // "stop at": in a busy server channel, scroll back only as far as this day
@@ -866,16 +866,21 @@
       const t = armedTarget;
       jumpArmed = 0; armedTarget = "";
       jumpBtn.textContent = "Jump";
-      location.assign(`https://discord.com${t}`);
+      // the intent is rewritten here so its 10-minute window runs from this press —
+      // an offer that stood a while must still read as fresh in the reloaded panel
+      try { sessionStorage.setItem("leket-jump", JSON.stringify({ channel: CHANNEL, day: startAt.value, at: Date.now() })); }
+      catch { /* the reload then just finds nothing */ }
+      location.assign(`${location.origin}${t}`); // origin, not a hardcoded host: ptb./canary tabs reload onto themselves
       return;
     }
     const m = jumpBox.value.trim().match(JUMP_LINK);
-    if (!m) { jumpError.textContent = "Paste a message link: right-click a message, then Copy Link (discord.com/channels/…)."; jumpSay(true); jumpBox.focus(); return; }
-    if (m[2] !== CHANNEL) { jumpError.textContent = "The link points at another conversation — open it in this tab, then paste it here."; jumpSay(true); jumpBox.focus(); return; }
+    if (!m) { clearJump(); jumpError.textContent = "Paste a message link: right-click a message, then Copy Link (discord.com/channels/…)."; jumpSay(true); jumpBox.focus(); return; }
+    if (m[2] !== CHANNEL) { clearJump(); jumpError.textContent = "The link points at another conversation — open it in this tab, then paste it here."; jumpSay(true); jumpBox.focus(); return; }
     jumpError.textContent = "";
     jumpSay(false);
     const day = isoFromSnowflake(m[3]).slice(0, 10);
     startAt.value = day;
+    dateCheck(); // the fill goes through the one writer, clearing a stale "start at" error
     // only the reload fallback reads it back; the in-place path clears it once the climb starts
     try { sessionStorage.setItem("leket-jump", JSON.stringify({ channel: CHANNEL, day, at: Date.now() })); }
     catch { /* the reload path then just won't fill the field */ }
@@ -883,13 +888,14 @@
     const started = Date.now();
     const giveUp = () => {
       const n = unsaved();
-      if (n === 0) { location.assign(`https://discord.com${target}`); return; } // nothing collected to lose
+      if (n === 0) { location.assign(`${location.origin}${target}`); return; } // nothing collected to lose
       jumpArmed = n;
       armedTarget = target;
       jumpBtn.textContent = `Jump and discard ${n} ${n === 1 ? "message" : "messages"}?`;
-      announce("Auto-scroll didn't reach the jump target. Press Jump again to reload the page there — collected messages would be discarded; edit the field to stay.");
-      // the intent stays: the armed press reloads onto it; the 10-minute freshness
-      // window bounds what a later, unrelated panel would announce
+      announce("Discord didn't move to that message. Press Jump again to reload the page there — collected messages would be discarded; edit the field to stay.");
+      // the intent lives exactly as long as the offer: it rides the armed press's
+      // reload, and dies with the offer — edited away or closed — so a later panel
+      // in this tab (no reload) finds nothing to announce
     };
     // in place: the route changes, the message renders (the observer sees it), the climb
     // starts from it — the jump was the press. A climb already running stops first (the
@@ -913,7 +919,7 @@
   });
   jumpBox.addEventListener("input", () => {
     if (jumpError.textContent) { jumpError.textContent = ""; jumpSay(false); }
-    if (jumpArmed) { jumpArmed = 0; armedTarget = ""; jumpBtn.textContent = "Jump"; } // a new link disarms the offer
+    if (jumpArmed) { jumpArmed = 0; armedTarget = ""; jumpBtn.textContent = "Jump"; clearJump(); } // a new link disarms the offer, and its reload intent with it
   });
   // whether the export tab downloads the attachments into the zip too
   const withFiles = document.createElement("label");
@@ -1360,6 +1366,7 @@
     closed = true;
     stopAuto();
     cancelJumpSettle(); // a pending jump settles nothing on a removed panel
+    clearJump(); // nor does its reload intent: a reopened panel must not announce a jump that never happened
     if (typeof document.removeEventListener === "function") {
       document.removeEventListener("visibilitychange", onVisibilityChange);
     }

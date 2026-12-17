@@ -432,6 +432,7 @@ test("closing the panel mid-settle ends the settle with it", async () => {
   assert.equal(page.removed, true);
   assert.equal(page.autoLabel, "Auto-scroll", "nothing started a climb on the removed panel");
   assert.equal(page.spoken, "", "nothing was announced after the close");
+  assert.equal(page.intentAfter, null, "the reload intent dies with the panel");
 });
 
 test("when the route never lands, the reload is offered armed like a Close", async () => {

@@ -851,6 +851,7 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
         armedClose, removed: !!panelEl.removed,
         autoLabel: autoButton() ? autoButton().textContent : null,
         spoken: statusLiveEl() ? statusLiveEl().textContent : null, routed: routed.length,
+        intentAfter: intent(),
       }));
     }
     // fallback: the route never lands and the clock jumps past settle's 20 s cap — with
