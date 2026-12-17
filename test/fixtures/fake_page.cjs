@@ -827,9 +827,10 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
       return { words, name: input.name, type: input.type, min: input.min, max: input.max,
         describedby: input.getAttribute("aria-describedby") };
     });
-  // text-only divs the panel built (notes like the climb-direction line); the date-error
-  // alert is excluded (asserted separately, by its id)
-  const panelNotes = created.filter((e) => e.tag === "div" && e.id !== "leket-date-error" && e.textContent).map((e) => e.textContent);
+  // the climb-direction note by its id (review round 2: an exact lookup pins the id the
+  // aria-describedby wiring depends on, unlike a text match over every text div)
+  const directionNote = created.find((e) => e.id === "leket-direction-note");
+  const panelNotes = directionNote ? [directionNote.textContent] : [];
   if (CLOSE === "saved") {
     out.saveOffDuringSave = saveOffDuringSave;
     out.saves = created.filter((e) => e.tag === "a").length + postCount;

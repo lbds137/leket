@@ -339,14 +339,15 @@ test("the date fields are date pickers, each in a visible label naming it", asyn
   const page = await runPage("dm", [], { START_AT: "2021-01-04" });
   const picker = { type: "date", min: "2015-01-01", max: "9999-12-31" };
   assert.deepEqual(page.fieldLabels, [
-    { words: "start at (optional, a UTC day) — records a chunk’s newest edge", name: "start-at", describedby: "leket-direction-note", ...picker },
+    { words: "start at (optional, a UTC day) — a chunk’s newest edge", name: "start-at", describedby: "leket-direction-note", ...picker },
     { words: "stop at (optional, a UTC day) — the oldest day kept", name: "stop-at", describedby: "leket-direction-note", ...picker },
   ]);
-  // the note states the mechanics, not one phrase (review round 1): the climb starts
-  // wherever the view is, chunking begins with a jump, "start at" records the chunk's
-  // newest edge without clipping, and "stop at" is the oldest day the chunk keeps
+  // the note states the mechanics, not one phrase (review round 1), and the fixture finds
+  // it by its id (round 2): the climb starts wherever the view is, chunking begins with a
+  // jump, "start at" records the chunk's newest edge without clipping, and "stop at" is
+  // the oldest day the chunk keeps
   const note = page.panelNotes.find((t) => /Auto-scroll/.test(t));
-  assert.ok(note, `the panel carries the direction note; notes were: ${JSON.stringify(page.panelNotes)}`);
+  assert.ok(note, `the panel carries the direction note (found by id); notes were: ${JSON.stringify(page.panelNotes)}`);
   assert.match(note, /climbs from wherever the conversation view is/);
   assert.match(note, /jump to a search result first/);
   assert.match(note, /newest edge/);

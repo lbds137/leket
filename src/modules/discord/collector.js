@@ -770,14 +770,11 @@
   const direction = document.createElement("div");
   direction.id = "leket-direction-note";
   direction.style.cssText = "margin-top:6px";
-  direction.textContent = "Auto-scroll climbs from wherever the conversation view is toward older messages, whatever “start at” holds. For a chunked save, jump to a search result first and enter its day under “start at”: it records the chunk’s newest edge — nothing is clipped, messages that overlap just overlap the chunk before. “stop at” is the oldest day the chunk keeps.";
+  direction.textContent = "Auto-scroll climbs from wherever the conversation view is toward older messages. For a chunked save, jump to a search result first and enter its day under “start at” — it records that chunk’s newest edge, and nothing is clipped. “stop at” is the oldest day the chunk keeps.";
   panel.appendChild(direction);
-  const startAt = dateField("start-at", "start at (optional, a UTC day) — records a chunk’s newest edge");
+  const startAt = dateField("start-at", "start at (optional, a UTC day) — a chunk’s newest edge");
   // "stop at": in a busy server channel, scroll back only as far as this day
   const since = dateField("stop-at", "stop at (optional, a UTC day) — the oldest day kept");
-  // both fields are described by the direction note (the date error below is appended
-  // while a field is unreadable, in dateCheck)
-  for (const input of [startAt, since]) input.setAttribute("aria-describedby", direction.id);
   // why a field can't be read: words, not colour, and spoken as it appears
   const dateError = document.createElement("div");
   dateError.id = "leket-date-error";
@@ -807,6 +804,9 @@
   const dateProblem = () => dateCheck().problem;
   // fixed is cleared at once; a new problem shows when Auto-scroll or Save meets it
   for (const input of [startAt, since]) input.addEventListener("input", () => { if (dateError.textContent) dateProblem(); });
+  // the fields start described by the note alone (review round 2: one writer, not a loop
+  // beside dateCheck); it also marks both readable
+  dateCheck();
   // whether the export tab downloads the attachments into the zip too
   const withFiles = document.createElement("label");
   withFiles.style.cssText = "display:block;margin-top:6px";
