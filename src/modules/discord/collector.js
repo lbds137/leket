@@ -763,15 +763,21 @@
     panel.appendChild(label);
     return input;
   };
-  // the walk's direction in one line (12-15 feedback, TASK-114: a first-time user reads
-  // "start at" as the oldest day and typed their oldest bound there)
+  // the climb's direction in one line (12-15 feedback, TASK-114: a first-time user reads
+  // "start at" as the oldest day and typed their oldest bound there). The truth it must
+  // carry (review round 1): the climb starts wherever the view is; "start at" only
+  // records a chunk's newest edge, and chunking begins with a jump
   const direction = document.createElement("div");
+  direction.id = "leket-direction-note";
   direction.style.cssText = "margin-top:6px";
-  direction.textContent = "Auto-scroll walks from your newest messages toward the oldest: “start at” is where the climb begins (this save’s newest edge) and “stop at” is the oldest day it keeps.";
+  direction.textContent = "Auto-scroll climbs from wherever the conversation view is toward older messages, whatever “start at” holds. For a chunked save, jump to a search result first and enter its day under “start at”: it records the chunk’s newest edge — nothing is clipped, messages that overlap just overlap the chunk before. “stop at” is the oldest day the chunk keeps.";
   panel.appendChild(direction);
-  const startAt = dateField("start-at", "start at (optional, a UTC day) — this save’s newest edge");
+  const startAt = dateField("start-at", "start at (optional, a UTC day) — records a chunk’s newest edge");
   // "stop at": in a busy server channel, scroll back only as far as this day
   const since = dateField("stop-at", "stop at (optional, a UTC day) — the oldest day kept");
+  // both fields are described by the direction note (the date error below is appended
+  // while a field is unreadable, in dateCheck)
+  for (const input of [startAt, since]) input.setAttribute("aria-describedby", direction.id);
   // why a field can't be read: words, not colour, and spoken as it appears
   const dateError = document.createElement("div");
   dateError.id = "leket-date-error";
@@ -789,8 +795,8 @@
     for (const [input, name] of [[startAt, "start at"], [since, "stop at"]]) {
       const isBad = unreadable(input);
       input.setAttribute("aria-invalid", isBad ? "true" : "false");
-      if (isBad) { input.setAttribute("aria-describedby", dateError.id); bad.push([input, name]); }
-      else input.removeAttribute("aria-describedby");
+      if (isBad) { input.setAttribute("aria-describedby", direction.id + " " + dateError.id); bad.push([input, name]); }
+      else input.setAttribute("aria-describedby", direction.id);
     }
     const problem = !bad.length ? ""
       : `The ${bad.map(([, n]) => `"${n}"`).join(" and ")} date${bad.length > 1 ? "s" : ""} can't be read: `

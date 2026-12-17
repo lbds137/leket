@@ -151,6 +151,7 @@ const el = (props = {}) => {
       return this.onclick ? this.onclick() : undefined;
     },
     attrs: {}, setAttribute(k, v) { this.attrs = { ...this.attrs, [k]: String(v) }; },
+    getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; },
     focus() { this.focused = true; },
     removeAttribute(k) { const { [k]: _, ...rest } = this.attrs; this.attrs = rest; },
     listeners: {}, addEventListener(type, fn) { this.listeners = { ...this.listeners, [type]: [...(this.listeners[type] || []), fn] }; },
@@ -187,9 +188,11 @@ const fixDate = (name, val = process.env.DATE_FIX_VAL || "") => {
   const box = Object.assign(dateBox(name), { value: val, validity: { valid: true, badInput: false } });
   for (const fn of box.listeners.input || []) fn({ type: "input" });
 };
-// the reason line under the fields, each field's aria-invalid, and the fields given focus
+// the reason line under the fields, each field's aria-invalid and aria-describedby,
+// and the fields given focus
 const dateReport = () => ({ dateError: created.find((e) => e.id === "leket-date-error").textContent,
   invalid: ["start-at", "stop-at"].map((n) => dateBox(n).attrs["aria-invalid"] || null),
+  describedby: ["start-at", "stop-at"].map((n) => dateBox(n).attrs["aria-describedby"] || null),
   focused: ["start-at", "stop-at"].filter((n) => dateBox(n).focused) });
 // the panel's status line and live region
 let statusEl = null;
@@ -821,11 +824,12 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
     .map((l) => {
       const input = l.children.find((c) => c.tag === "input" && c.type !== "checkbox");
       const words = l.children.filter((c) => !c.tag).map((c) => c.textContent).join("");
-      return { words, name: input.name, type: input.type, min: input.min, max: input.max };
+      return { words, name: input.name, type: input.type, min: input.min, max: input.max,
+        describedby: input.getAttribute("aria-describedby") };
     });
-  // text-only divs the panel built (notes like the climb-direction line), excluding
-  // named elements (the date-error alert is asserted separately)
-  const panelNotes = created.filter((e) => e.tag === "div" && !e.id && e.textContent).map((e) => e.textContent);
+  // text-only divs the panel built (notes like the climb-direction line); the date-error
+  // alert is excluded (asserted separately, by its id)
+  const panelNotes = created.filter((e) => e.tag === "div" && e.id !== "leket-date-error" && e.textContent).map((e) => e.textContent);
   if (CLOSE === "saved") {
     out.saveOffDuringSave = saveOffDuringSave;
     out.saves = created.filter((e) => e.tag === "a").length + postCount;
