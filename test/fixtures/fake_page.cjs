@@ -823,6 +823,9 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
       const words = l.children.filter((c) => !c.tag).map((c) => c.textContent).join("");
       return { words, name: input.name, type: input.type, min: input.min, max: input.max };
     });
+  // text-only divs the panel built (notes like the climb-direction line), excluding
+  // named elements (the date-error alert is asserted separately)
+  const panelNotes = created.filter((e) => e.tag === "div" && !e.id && e.textContent).map((e) => e.textContent);
   if (CLOSE === "saved") {
     out.saveOffDuringSave = saveOffDuringSave;
     out.saves = created.filter((e) => e.tag === "a").length + postCount;
@@ -911,5 +914,5 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
     const statusAfterSwap = status.textContent;
     out.swapReport = { statusAfterSwap };
   }
-  process.stdout.write(JSON.stringify({ ...out, status: status.textContent, panel, downloaded: !!link, fieldLabels, ...dateReport(), ...liveReport() }));
+  process.stdout.write(JSON.stringify({ ...out, status: status.textContent, panel, downloaded: !!link, fieldLabels, panelNotes, ...dateReport(), ...liveReport() }));
 })();
