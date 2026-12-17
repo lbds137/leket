@@ -885,3 +885,70 @@ test("a Discord notice with nothing to show says what it is instead of an empty 
     assert.doesNotMatch(render(e, [], { timeZone: "UTC" }), /a Discord notice/, String(type));
   }
 });
+
+test("an abort signal stops the stream save after the part in flight: the rest is leftBehind, the manifest still goes out", async () => {
+  const big = "x".repeat(40000);
+  const three = exp();
+  three.messages = [1, 2, 3].map((k) => ({ id: String(k), datetime: `2021-01-01T10:0${k - 1}:00.000Z`,
+    attachments: [{ filename: `f${k}.bin`, url: `${CDN}/${k}/f.bin` }] }));
+  // the abort lands inside the first attachment part's hand-off: that part returns true
+  // (it downloads fine and counts saved), then the save stops — the part being filled is
+  // discarded, nothing more is fetched, and the manifest goes out on its own. Part 1 is
+  // the text part, handed off before any fetch starts, so part 2 is the first attachment
+  // part (and aborting at part 1 would stop the save before a single file was fetched).
+  const ctrl = new AbortController();
+  const blobs = [], handed = [];
+  const r = await build(three, { file: "d.json", wait: 0, gap: 0, partLimit: 60000,
+    fetchFn: fakeFetch({ [`${CDN}/1/f.bin`]: big, [`${CDN}/2/f.bin`]: big, [`${CDN}/3/f.bin`]: big }),
+    signal: ctrl.signal,
+    onPart: async (p) => { blobs.push(p.blob); handed.push(p.index); if (p.index === 2) ctrl.abort(); return true; } });
+  // text, the attachment part in flight when the abort landed, then the manifest — no gaps
+  assert.deepEqual(r.parts.map((p) => [p.name, p.index]),
+    [["d-part1.zip", 1], ["d-part2.zip", 2], ["d-part3.zip", 3]]);
+  const [text, attachmentPart, manifestPart] = await unzip(blobs.map((blob) => ({ blob })));
+  assert.deepEqual(Object.keys(text), ["d.json", "index.html"]);
+  assert.equal(Object.keys(attachmentPart).length, 1, "the in-flight part carries its one file");
+  assert.deepEqual(Object.keys(manifestPart), ["discord-attachments.json"]);
+  const manifest = JSON.parse(manifestPart["discord-attachments.json"]);
+  assert.equal(manifest.filter((m) => (m.error || "").startsWith("not saved")).length, 2,
+    "everything that never reached a downloaded part is listed unsaved");
+  assert.equal(r.saved, 1);
+  assert.ok(r.leftBehind > 0);
+  assert.equal(r.leftBehind, 2);
+  assert.equal(r.failed.length, 2, "the returned failed counts the left-behind records");
+  assert.equal(r.failed.length, r.records.filter((m) => m.error).length);
+});
+
+test("an abort during a small save keeps the readable save and lists every attachment unsaved", async () => {
+  const ctrl = new AbortController();
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const asked = [];
+  const fetchFn = async (url) => {
+    const u = url.split("?")[0];
+    asked.push(u);
+    // the first file resolves; everything after parks until the test has aborted
+    if (u === `${CDN}/10/cat.png`) return new Response("PNGDATA", { status: 200, headers: { "content-length": "7" } });
+    await gate;
+    return new Response("data", { status: 200, headers: { "content-length": "4" } });
+  };
+  const until = async (cond, what) => {
+    for (let i = 0; i < 1000 && !cond(); i++) await new Promise((res) => setImmediate(res));
+    assert.ok(cond(), `never got to: ${what}`);
+  };
+  const building = build(exp(), { file: "d.json", fetchFn, wait: 0, gap: 0, concurrency: 1, signal: ctrl.signal });
+  await until(() => asked.length === 2, "the first file fetched, the second parked at the gate");
+  ctrl.abort();
+  release();
+  const r = await building;
+  // the fetched file the manifest was about to list unsaved is not re-added either
+  const [files] = await unzip(r.parts);
+  assert.equal(JSON.parse(files["d.json"]).channel, "general", "the readable save is in the part");
+  assert.ok(Object.keys(files).every((n) => !n.startsWith(`${FOLDER}/`)), "no attachment files are in any part");
+  const manifest = JSON.parse(files["discord-attachments.json"]);
+  assert.equal(manifest.length, 4);
+  for (const m of manifest) assert.ok((m.error || "").startsWith("not saved"), `${m.filename} is listed unsaved`);
+  assert.equal(r.saved, 0);
+  assert.equal(r.failed.length, 4);
+  assert.equal(r.leftBehind, 0);
+});
