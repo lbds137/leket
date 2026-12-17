@@ -214,9 +214,11 @@ export function describePageUrl(url) {
 
 // True for Google-owned hostnames (used to filter diagnostic unmatched download hosts so
 // non-Google downloads in other tabs are excluded from the Play Books manifest). Country
-// domains count too — google.de, google.co.uk and their subdomains — since Play Books
-// serves them wherever a locale points.
-const COUNTRY_GOOGLE = /^(?:[a-z0-9-]+\.)*google\.[a-z]{2,}$|^(?:[a-z0-9-]+\.)*google\.co\.[a-z]{2}$/;
+// domains count too — google.de, google.co.uk, google.com.au and their subdomains — since
+// Play Books serves them wherever a locale points. The TLD is capped at two letters so a
+// made-up "google.ninja" stays out (Google's real ccTLDs are two-letter); the .co.<cc> and
+// .com.<cc> forms cover registry second levels like the UK, Brazil and Australia.
+const COUNTRY_GOOGLE = /^(?:[a-z0-9-]+\.)*google\.[a-z]{2}$|^(?:[a-z0-9-]+\.)*google\.co\.[a-z]{2}$|^(?:[a-z0-9-]+\.)*google\.com\.[a-z]{2}$/;
 export function isGoogleHost(hostname) {
   const h = String(hostname || "").toLowerCase();
   return h === "google.com" || h.endsWith(".google.com")
