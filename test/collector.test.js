@@ -120,6 +120,12 @@ const WARM = [
   ["guild-hidden", [], { AUTO_DURING_BAR_WAIT: "1" }],
   ["guild-hidden", [], { AUTO_DURING_BAR_WAIT: "1", STOP_AT: "2022-01-01" }],
   ["auto", [], { AUTO_LOADS_COUNT: "45" }],
+  ["dm", [], { BRIDGE: "1", JUMP: "e2e" }],
+  ["dm", [], { JUMP: "bad" }],
+  ["dm", [], { JUMP: "other" }],
+  ["dm", [], { JUMP: "intent", JUMP_INTENT: "1" }],
+  ["dm", [], { JUMP: "intent", JUMP_INTENT: "foreign" }],
+  ["dm", [], { JUMP: "intent", JUMP_INTENT: "stale" }],
 ];
 const POOL = 8;
 const warmQueue = [...WARM];
@@ -344,12 +350,13 @@ test("attachment sizes are kept, the newest edge is in the export, and the panel
   assert.equal(d.reached_until, d.messages[d.messages.length - 1].datetime);
 });
 
-test("the date fields are date pickers, each in a visible label naming it", async () => {
+test("the panel's fields are labelled, the dates as date pickers", async () => {
   const page = await runPage("dm", [], { START_AT: "2021-01-04" });
   const picker = { type: "date", min: "2015-01-01", max: "9999-12-31" };
   assert.deepEqual(page.fieldLabels, [
     { words: "start at (optional, a UTC day) — a chunk’s newest edge", name: "start-at", describedby: "leket-direction-note", ...picker },
     { words: "stop at (optional, a UTC day) — the oldest day kept", name: "stop-at", describedby: "leket-direction-note", ...picker },
+    { words: "jump to (optional, a message link) — jumps the view there, fills “start at” with its day, and starts Auto-scroll", name: "jump-to", type: "text", describedby: null },
   ]);
   // the note states the mechanics, not one phrase (review round 1), and the fixture finds
   // it by its id (round 2): the climb starts wherever the view is, chunking begins with a
@@ -366,6 +373,54 @@ test("the date fields are date pickers, each in a visible label naming it", asyn
   assert.equal(page.export.start_at, "2021-01-04");
   assert.equal(page.dateError, "");
   assert.deepEqual(page.invalid, ["false", "false"]);
+});
+
+test("a pasted message link jumps there, fills “start at”, and starts the climb", async () => {
+  // the whole flow in one page: paste, Jump, the route moves in place, the anchor
+  // message renders, the climb the jump started runs, and the save carries its day
+  const page = await runPage("dm", [], { BRIDGE: "1", JUMP: "e2e" });
+  assert.equal(page.sawRun, true);
+  assert.equal(page.pathname, "/channels/@me/600/797253304320000000");
+  assert.equal(page.startAt, "2021-01-09");
+  assert.equal(page.start_at, "2021-01-09");
+  assert.equal(page.intentAfter, null, "the in-place path consumes the intent once the climb starts");
+  assert.equal(page.jumpError, "");
+  assert.match(page.status, /Handed to the export tab/);
+  assert.match(page.status, /\b33 messages\b/, "the climb collected the loaded history plus the anchor message");
+  assert.match(page.status, /newest 2021-01-09/);
+});
+
+test("a link that is not a message link says what to paste instead", async () => {
+  const page = await runPage("dm", [], { JUMP: "bad" });
+  assert.equal(page.jumpError, "Paste a message link: right-click a message, then Copy Link (discord.com/channels/…).");
+  assert.equal(page.pathname, "/channels/@me/600", "the view stays put");
+  assert.equal(page.startAt, "");
+  assert.equal(page.intentAfter, null);
+});
+
+test("a link to another conversation is refused", async () => {
+  const page = await runPage("dm", [], { JUMP: "other" });
+  assert.equal(page.jumpError, "The link points at another conversation — open it in this tab, then paste it here.");
+  assert.equal(page.pathname, "/channels/@me/600");
+  assert.equal(page.startAt, "");
+  assert.equal(page.intentAfter, null);
+});
+
+test("a reload after the jump fills “start at” from the intent and waits for the press", async () => {
+  const page = await runPage("dm", [], { JUMP: "intent", JUMP_INTENT: "1" });
+  assert.equal(page.startAt, "2021-01-09");
+  assert.equal(page.autoLabel, "Auto-scroll", "the climb stays the user's press on the reload path");
+  assert.equal(page.intentAfter, null, "the intent is consumed, not reused");
+  assert.equal(page.spoken, "Jumped to 2021-01-09: “start at” is filled — press Auto-scroll to climb from there.");
+});
+
+test("a stale or foreign jump intent is dropped", async () => {
+  for (const kind of ["foreign", "stale"]) {
+    const page = await runPage("dm", [], { JUMP: "intent", JUMP_INTENT: kind });
+    assert.equal(page.startAt, "", `${kind}: the field stays empty`);
+    assert.equal(page.spoken, "", `${kind}: nothing announced`);
+    assert.equal(page.intentAfter, null, `${kind}: the intent is consumed anyway`);
+  }
 });
 
 test("a half-typed stop-at date blocks Auto-scroll and says why, instead of climbing to the start", async () => {

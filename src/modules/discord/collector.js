@@ -807,6 +807,67 @@
   // the fields start described by the note alone (review round 2: one writer, not a loop
   // beside dateCheck); it also marks both readable
   dateCheck();
+  // TASK-115: paste a message link and press Jump — the view moves to that message and
+  // the climb starts from it, the chunked save's "jump to a search result first" step in
+  // one press. The link's message id fills "start at" with its UTC day (the chunk's
+  // newest edge). Discord either routes in place — the panel survives, and the climb
+  // starts once the route and the message are there — or reloads the tab; the intent
+  // then sits in sessionStorage and the next panel here fills the field and says so,
+  // with one press of Auto-scroll left to the user.
+  const JUMP_LINK = /^https?:\/\/(?:ptb\.|canary\.)?discord\.com\/channels\/(@me|\d+)\/(\d+)\/(\d+)\/?$/;
+  const jumpError = document.createElement("div");
+  jumpError.id = "leket-jump-error";
+  jumpError.setAttribute("role", "alert");
+  jumpError.style.cssText = "margin-top:4px;color:#F3C969";
+  panel.appendChild(jumpError);
+  const jumpLabel = document.createElement("label");
+  jumpLabel.style.cssText = "display:block;margin-top:6px";
+  jumpLabel.appendChild(document.createTextNode(
+    "jump to (optional, a message link) — jumps the view there, fills “start at” with its day, and starts Auto-scroll"));
+  const jumpBox = document.createElement("input");
+  jumpBox.type = "text";
+  jumpBox.name = "jump-to";
+  jumpBox.style.cssText = "display:block;margin-top:2px;width:210px;" + fieldStyle;
+  jumpLabel.appendChild(jumpBox);
+  panel.appendChild(jumpLabel);
+  const jumpIntent = () => {
+    try { return JSON.parse(sessionStorage.getItem("leket-jump") || "null"); } catch { return null; }
+  };
+  const clearJump = () => { try { sessionStorage.removeItem("leket-jump"); } catch { /* nothing to clear */ } };
+  // the reload path: a panel booting after the jump reloaded the tab consumes the intent —
+  // the field is filled and said; the climb itself stays the user's press (a fresh panel
+  // doesn't start a minutes-long run on its own). A stale or foreign intent is dropped.
+  const pendingJump = jumpIntent();
+  if (pendingJump && pendingJump.channel === CHANNEL && Date.now() - pendingJump.at < 600000) {
+    startAt.value = pendingJump.day;
+    announce(`Jumped to ${pendingJump.day}: “start at” is filled — press Auto-scroll to climb from there.`);
+  }
+  clearJump();
+  const jumpBtn = btn("Jump", () => {
+    const m = jumpBox.value.trim().match(JUMP_LINK);
+    if (!m) { jumpError.textContent = "Paste a message link: right-click a message, then Copy Link (discord.com/channels/…)."; return; }
+    if (m[2] !== CHANNEL) { jumpError.textContent = "The link points at another conversation — open it in this tab, then paste it here."; jumpBox.focus(); return; }
+    jumpError.textContent = "";
+    const day = isoFromSnowflake(m[3]).slice(0, 10);
+    startAt.value = day;
+    // only the reload path reads it back; the in-place path clears it once the climb starts
+    try { sessionStorage.setItem("leket-jump", JSON.stringify({ channel: CHANNEL, day, at: Date.now() })); }
+    catch { /* the reload path then just won't fill the field */ }
+    const target = `/channels/${GUILD}/${CHANNEL}/${m[3]}`;
+    const started = Date.now();
+    // in place: the route changes, the message renders (the observer sees it), the climb
+    // starts — the jump was the press. If neither happens within 20 s, the tab reloaded or
+    // Discord didn't route; the intent answers at the next panel instead.
+    const settle = () => {
+      if (Date.now() - started > 20000) return;
+      if (location.pathname !== target || !seen.has(m[3])) return setTimeout(settle, 250);
+      clearJump();
+      autoBtn.click();
+    };
+    location.assign(`https://discord.com${target}`);
+    settle();
+  });
+  jumpBox.addEventListener("input", () => { if (jumpError.textContent) jumpError.textContent = ""; });
   // whether the export tab downloads the attachments into the zip too
   const withFiles = document.createElement("label");
   withFiles.style.cssText = "display:block;margin-top:6px";
