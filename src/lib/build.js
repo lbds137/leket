@@ -104,7 +104,7 @@ export async function fetchFile(url, { fetchFn = fetch, tries = 5, wait = 3000, 
 // end, in both cases. Parts are named <base>-partN.zip: the total isn't known until the
 // last one seals.
 export async function build(exp, { file, attachments = true, timeZone = "UTC", partLimit, fetchFn, wait, idle,
-  concurrency = 2, gap = restBetweenFiles, onProgress = () => {}, onPart } = {}) {
+  concurrency = 2, gap = restBetweenFiles, onProgress = () => {}, onPart, signal = null } = {}) {
   const records = attachments ? attachmentList(exp) : [];
   const stream = !!onPart && records.length > 0;
   const STOP_ERROR = "not saved — the save stopped early";
@@ -127,6 +127,14 @@ export async function build(exp, { file, attachments = true, timeZone = "UTC", p
   // the stop as a signal, for the fetches: a worker retrying a 503 stops at once
   // instead of holding the manifest back through its back-off
   const halt = new AbortController();
+  // a user stop from the export tab: the same stop as a failed part, minus the
+  // failed-part marking — the part in flight downloads fine and counts saved
+  signal?.addEventListener("abort", () => {
+    if (stopped) return;
+    stopped = true;
+    halt.abort();
+    sealedParts.length = 0;
+  }, { once: true });
   let draining = null;
   // hands every sealed part over, one drain at a time; a caller arriving mid-drain waits
   // for it, which also covers anything sealed since it started. onPart false stops it —
@@ -260,7 +268,7 @@ export async function build(exp, { file, attachments = true, timeZone = "UTC", p
       ({ message_id, filename, file: f, ...(forwarded !== undefined ? { forwarded } : {}), ...(error ? { error } : {}) }));
     zip.add(MANIFEST, enc.encode(JSON.stringify(manifest, null, 1)));
   }
-  if (got) {
+  if (got && !stopped) {
     for (let i = 0; i < records.length; i++) {
       if (!got[i]) continue;
       // which part the file is in: the export tab downloads the parts after the build,

@@ -1392,6 +1392,99 @@ async function scenarios(cdp, downloads) {
     if (self.smokeNaming) chrome.downloads.onDeterminingFilename.removeListener(self.smokeNaming);
     return true; })()`));
 
+  // ---- discord-save-stop: the export page's Stop button ends a long pack cleanly.
+  // A streamed save (records whose claimed sizes stream) hangs forever on one
+  // attachment fetch; Stop must end the build, keep whatever parts already downloaded,
+  // list the attachments the stop kept out as unsaved in the manifest, and hold the
+  // save for a retry (the export tab stays open; the Discord tab keeps holding it).
+  // Reddened by unwiring the signal: the build then never stops and the end line
+  // never lands. ----
+  await scenario("discord-save-stop", async () => {
+    console.log("smoke: discord save stop");
+    const HANG_URL = "https://cdn.discordapp.com/attachments/9/9/hang.bin";
+    const SERVED = (i) => `https://cdn.discordapp.com/attachments/3/4/f${i}.bin`;
+    HANGS.add(HANG_URL);
+    for (let i = 1; i < 8; i++) {
+      WEB.set(SERVED(i), { type: "application/octet-stream", body: `part${i}` });
+    }
+    // eight attachments claiming 300 MB each: the projection streams, the bodies are tiny
+    const stopExport = { channel: "smoke", guild_name: null,
+      messages: Array.from({ length: 8 }, (_, i) => ({
+        id: String(20 + i), datetime: "2021-01-02T10:00:00.000Z", author: "Alice", author_id: "1", nick: null,
+        text: `message ${i}`, reply_to: null, embeds: [],
+        attachments: [{ filename: i === 0 ? "hang.bin" : `f${i}.bin`, url: i === 0 ? HANG_URL : SERVED(i),
+          size: 300 * 1024 * 1024 }] })) };
+    const dm = await open(DISCORD_DM);
+    const launcher = await clickPopup("Save this conversation");
+    const launched = await waitFor(async () => {
+      if (!(await cdp.send("Target.getTargets")).targetInfos.some((t) => t.targetId === launcher.targetId)) return "closed";
+      const warn = await evalIn(launcher.sessionId, `document.querySelector("#card p.warn")?.textContent || ""`).catch(() => "");
+      return warn && `warned: ${warn}`;
+    }, "the popup to close (launched) or warn", 30000).catch(soft((e) => e.message));
+    check(launched === "closed", `discord-save-stop: the popup launches the save (${launched})`);
+    await waitFor(() => evalIn(dm.sessionId, `document.documentElement.dataset.leketBridge === "1"`), "the bridge on the Discord tab");
+    await evalIn(dm.sessionId, `window.postMessage({ type: "leket:export", id: 1, file: "discord-smoke-stop-42.json",
+      attachments: true, json: ${JSON.stringify(JSON.stringify(stopExport))} }, location.origin), true`);
+    const tab = await target((s) => s.type === "page" && s.url.includes("/src/modules/discord/export.html"), "the stop scenario's export tab");
+    const stopBtn = `[...document.querySelectorAll("button")].find((b) => b.textContent.startsWith("Stop"))`;
+    // the premise the rest stands on: streaming really began — at least one attachment
+    // fetched and packed, the button present, and the hang holding the rest
+    const ready = await waitFor(() => evalIn(tab.sessionId, `(() => {
+      const d = document.getElementById("detail").textContent || "";
+      const b = ${stopBtn};
+      return /Attachment [1-7] of 8/.test(d) && b && b.textContent === "Stop saving" ? "ready" : false;
+    })()`), "the streamed save to sit mid-pack with its stop button", 30000);
+    if (!check(ready === "ready", `discord-save-stop: the save is streaming before the stop (${ready})`)) {
+      throw new Error("the streamed save never sat mid-pack");
+    }
+    await evalIn(tab.sessionId, `${stopBtn}.click(), true`);
+    const stopping = await evalIn(tab.sessionId, `document.getElementById("status").textContent`);
+    check(stopping === "Stopping — the part being saved finishes; the rest is listed as unsaved.",
+      `discord-save-stop: the press says what a stop does (${stopping})`);
+    const end = await waitFor(() => evalIn(tab.sessionId, `(() => {
+      const s = document.getElementById("status");
+      const b = ${stopBtn};
+      // the stop with no failed part lands in the summary's lost branch: the status names
+      // the stop, the count, and the retry path (and the tab stays open to show it)
+      const t = s.textContent || "";
+      return t.includes("The save stopped early") && t.includes("save again from the Discord tab")
+        && t + " | button " + (b.hidden ? "hidden" : "visible");
+    })()`), "the stopped summary", 60000);
+    check(end.includes("button hidden"), `discord-save-stop: the build ended with the stopped summary (${end})`);
+    // whatever landed: the readable part always (it downloads before the workers start),
+    // possibly an attachment part the stop let finish; the manifest part is always last.
+    // the parts download through chrome.downloads asynchronously, so wait for Chrome to
+    // finish them before reading the disk (the reddit scenario waits the same way)
+    const done = await waitFor(() => evalIn(tab.sessionId,
+      `chrome.downloads.search({ filenameRegex: "discord-smoke-stop", state: "complete" }).then((d) => d.length)`)
+      .then((n) => (n >= 2 ? n : false)), "the readable and manifest parts to finish downloading", 30000).catch(soft((e) => e.message));
+    check(done >= 2, `discord-save-stop: Chrome finished the readable and manifest parts (${done})`);
+    const zips = landed().filter((f) => f.startsWith("discord-smoke-stop"));
+    check(zips.length >= 2 && zips[zips.length - 1].includes("part"), `discord-save-stop: the readable part and the manifest part landed (${zips.join(", ") || "none"})`);
+    const manifestZip = join(downloads, zips[zips.length - 1]);
+    const manifest = JSON.parse(execFileSync("python3", ["-I", "-c",
+      "import json,sys,zipfile; print(zipfile.ZipFile(sys.argv[1]).read(sys.argv[2]).decode())",
+      manifestZip, "discord-attachments.json"], { encoding: "utf8" }));
+    const stoppedCount = manifest.filter((r) => r.error === "not saved — the save stopped early").length;
+    // the hang is always among the unsaved; a fast click lands before any attachment
+    // part seals, so all 8 can be there
+    check(stoppedCount >= 1 && stoppedCount <= 8,
+      `discord-save-stop: the manifest lists the kept-out attachments unsaved (${stoppedCount} of 8; the hung one is always among them)`);
+    const firstZip = join(downloads, zips[0]);
+    const names = JSON.parse(execFileSync("python3", ["-I", "-c",
+      "import json,sys,zipfile; print(json.dumps(zipfile.ZipFile(sys.argv[1]).namelist()))", firstZip], { encoding: "utf8" }));
+    check(names.includes("discord-smoke-stop-42.json"), `discord-save-stop: the readable part holds the messages json (names: ${names.join(", ")})`);
+    // the save is held for a retry: the export tab stays open (it closes only once
+    // everything is saved and nothing was kept out)
+    check(!!sessions.get(tab.targetId), "discord-save-stop: the export tab stays open (the save is held)");
+  }, async () => {
+    HANGS.delete("https://cdn.discordapp.com/attachments/9/9/hang.bin");
+    for (let i = 1; i < 8; i++) WEB.delete(`https://cdn.discordapp.com/attachments/3/4/f${i}.bin`);
+    for (const f of landed().filter((f) => f.startsWith("discord-smoke-stop"))) {
+      rmSync(join(downloads, f));
+    }
+  });
+
   // ---- claude sessions: popup -> the module's page -> a real export whose one part gets
   // no word from Chrome, stops the run, then lands late and rebuilds the resume line ----
   await scenario("sessions", async () => {

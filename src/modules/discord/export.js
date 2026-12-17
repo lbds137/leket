@@ -13,6 +13,9 @@ const say = (text, cls = "") => { $("status").textContent = text; $("status").cl
 const params = new URLSearchParams(location.search);
 const tabId = Number(params.get("tab"));
 const key = params.get("key");
+// TASK-117: a user stop for a long pack; the build's signal sees it, the button below shows it
+const stopCtrl = new AbortController();
+let stopAsked = null;
 
 const ask = (msg) => chrome.tabs.sendMessage(tabId, { ...msg, key });
 
@@ -58,6 +61,22 @@ const humanSize = (b) => b >= 1073741824 ? `${(b / 1073741824).toFixed(1)} GB`
     // too big to hold twice (build every part, then download them all): stream instead, a
     // part at a time. Either way each part is downloaded the moment it is built.
     const stream = needsParts(records, PART_LIMIT);
+    // TASK-117: the only way out of a long pack used to be closing the tab. This asks the
+    // build to stop at once; the part being downloaded finishes (a cut-off part is a broken
+    // zip), and everything that never reached a downloaded part is listed as unsaved.
+    if (stream) {
+      stopAsked = document.createElement("button");
+      stopAsked.type = "button";
+      stopAsked.textContent = "Stop saving";
+      stopAsked.style.cssText = "margin-top:12px;padding:8px 16px;font-size:16px;cursor:pointer";
+      stopAsked.addEventListener("click", () => {
+        stopAsked.disabled = true;
+        stopAsked.textContent = "Stopping…";
+        stopCtrl.abort();
+        say("Stopping — the part being saved finishes; the rest is listed as unsaved.");
+      });
+      $("detail").insertAdjacentElement("afterend", stopAsked);
+    }
     const bar = $("bar");
     bar.hidden = !records.length;
     bar.max = records.length || 1;
@@ -165,7 +184,9 @@ const humanSize = (b) => b >= 1073741824 ? `${(b / 1073741824).toFixed(1)} GB`
         progress();
       },
       onPart,
+      signal: stopCtrl.signal,
     });
+    if (stopAsked) stopAsked.hidden = true;
     if (!stream) {
       // a small save: the parts come back as Blobs and download here
       if (parts.length > 1) ensureNote();
