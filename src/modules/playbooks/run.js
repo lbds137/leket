@@ -20,6 +20,10 @@
 //                        tabCrashed?, unmatchedHosts? } with timeout diagnostics
 //   recoverTab(kind)   → optional: reload the Play Books filter page + full card list
 //                        after an Export press navigated or crashed the tab
+//   abortBook()        → optional: cancel the current attempt's in-flight download and
+//                        disarm its upload/navigation watchers, called once when a book
+//                        hits the wall-clock deadline (BOOK_TIMEOUT_MS, overridable per
+//                        run with bookTimeoutMs) so a late file can't be claimed later
 //   downloadUrl(req)   → { ok, item, expiresAt, noWord, noAcsm, notAcsm, refused } for an
 //                        ACSM fetch + chrome.downloads save of req (url, filename): ok once
 //                        saved (with expiresAt when <expiration> was parsed), noAcsm on a
@@ -47,6 +51,16 @@ export const PAUSE_MS = 1500;
 export const DEFAULT_ACSM_PAUSE_MS = 12 * 1000;
 export const MAX_ACSM_PAUSE_SEC = 300;
 export const UPLOAD_START_MS = 30 * 1000;
+// Wall-clock cap on one book's whole attempt (ACSM fetches, Export press, download
+// finish). The slowest legitimate attempt stays well under it: an ACSM download is
+// bounded by ACSM_TIMEOUT_MS twice over (fetch, then the save), and an Export download
+// by UPLOAD_FINISH_MS (30 min) plus the 60 s press and 30 s start — about 45 min with
+// slack for Chrome's throttled background-tab timers, which delay a single setTimeout
+// by at most about a minute. Beyond that the book is stuck (the waits Chrome itself
+// bounds have all been audited; the unbounded ones left are chrome.* service calls the
+// page wraps), so it is failed and the run moves on. Tests pass a shorter
+// deps.bookTimeoutMs.
+export const BOOK_TIMEOUT_MS = 60 * 60 * 1000;
 
 const KIND_WORD = { purchase: "purchases", upload: "uploads", family: "family-shared books" };
 const KIND_ONE = { purchase: "purchase", upload: "upload", family: "family-shared book" };
@@ -58,12 +72,13 @@ const KIND_ONE = { purchase: "purchase", upload: "upload", family: "family-share
 // answer never counts toward the five-failure sign-in stop (noCount: true). A download
 // that was refused, interrupted, timed out or returned another HTTP error leaves the
 // book failed (counting toward the streak) without trying PDF or the UI.
-async function saveAcsm(deps, book, authuser, { kind = "purchase", uiCut = "", requireId = false } = {}) {
+async function saveAcsm(deps, book, authuser, { kind = "purchase", uiCut = "", requireId = false, setPhase = () => {} } = {}) {
   const errors = [];
   let noAcsmFormats = 0;
   for (const format of ["epub", "pdf"]) {
     const req = { url: acsmUrl(book.id, format, book.title, authuser), filename: saveName(book.title, book.id, "acsm") };
     let got;
+    setPhase(`fetching the ${format} ACSM download`);
     try {
       got = await deps.downloadUrl(req);
     } catch (err) {
@@ -111,7 +126,7 @@ async function saveAcsm(deps, book, authuser, { kind = "purchase", uiCut = "", r
         error: `${errors.join("; ")}; Export button skipped after ${cutReason}`,
       };
     }
-    const plain = await saveViaExport(deps, book, { acceptAcsm: true, requireId });
+    const plain = await saveViaExport(deps, book, { acceptAcsm: true, requireId, setPhase });
     if (plain.status === "downloaded") {
       const recover = plain.needRecover ? { needRecover: true } : {};
       if (plain.format === "acsm-epub" || plain.format === "acsm-pdf") {
@@ -144,13 +159,15 @@ async function saveAcsm(deps, book, authuser, { kind = "purchase", uiCut = "", r
 // A book exported through its card's own Export button (an upload, or a DRM-free
 // purchase whose ACSM URL 404ed). When a press navigates the tab to another page instead
 // of starting a download, the destination (host/path when visible, without query) is
-// recorded and the tab is restored to the library filter, up to MAX_EXPORT_NAV_IN_A_ROW
-// in a row per kind. When no download starts while still on Play Books, uploads stop
-// after one unsure result (upload URLs carry no volume id to guard against late claims),
-// while purchase/family Export fallbacks tolerate up to MAX_EXPORT_UNSURE_IN_A_ROW in a
-// row per kind and switch armUploadWatch to requireId: true after the first unsure so
-// id-less downloads are refused on later purchase/family Exports and uploads (which carry
-// no ?id=) are skipped for the rest of the run.
+// recorded and the tab is restored to the library filter; for uploads that stops the
+// uploads right there (a late file mustn't be taken for the next one, and upload URLs
+// carry no volume id to check it against), while purchases/family tolerate up to
+// MAX_EXPORT_NAV_IN_A_ROW in a row per kind. When no download starts while still on
+// Play Books, uploads likewise stop after one unsure result, while purchase/family
+// Export fallbacks tolerate up to MAX_EXPORT_UNSURE_IN_A_ROW in a row per kind and
+// switch armUploadWatch to requireId: true after the first unsure so id-less downloads
+// are refused on later purchase/family Exports and uploads (which carry no ?id=) are
+// skipped for the rest of the run.
 function navigationOutcome(url) {
   const navKind = url ? classifyNavigationUrl(url) : "other";
   const where = describePageUrl(url);
@@ -171,8 +188,9 @@ function navigationOutcome(url) {
   };
 }
 
-async function saveViaExport(deps, book, { acceptAcsm = false, requireId = false } = {}) {
+async function saveViaExport(deps, book, { acceptAcsm = false, requireId = false, setPhase = () => {} } = {}) {
   let pressed;
+  setPhase("pressing Export");
   try {
     pressed = await deps.exportUpload(book, { acceptAcsm, ...(requireId ? { requireId: true } : {}) });
   } catch (err) {
@@ -189,6 +207,7 @@ async function saveViaExport(deps, book, { acceptAcsm = false, requireId = false
       error: (pressed && pressed.reason) || "the Export button could not be pressed",
     };
   }
+  setPhase("waiting for the Export download");
   const item = await deps.awaitUpload(UPLOAD_START_MS);
   if (!item || item.noDownload) {
     if (item && (item.navigatedAway || item.navigatedTo)) {
@@ -201,7 +220,7 @@ async function saveViaExport(deps, book, { acceptAcsm = false, requireId = false
       return {
         status: "failed",
         unsure: true,
-        error: `no matching Play Books download started after Export (saw download for another book id ${item.mismatchedId})`,
+        error: `no matching Play Books download started after Export (saw download for another book id ${item.mismatchedId}; Chrome may have saved it in your Downloads folder)`,
       };
     }
     if (item && item.missingId) {
@@ -209,7 +228,7 @@ async function saveViaExport(deps, book, { acceptAcsm = false, requireId = false
         status: "failed",
         unsure: true,
         missingId: true,
-        error: "no id-verified Play Books download started after Export (an earlier Export was unsure, so an id-less download was not claimed)",
+        error: "no id-verified Play Books download started after Export (an earlier Export was unsure, so an id-less download was not claimed; Chrome may have saved it in your Downloads folder)",
       };
     }
     const hosts = item && Array.isArray(item.unmatchedHosts) && item.unmatchedHosts.length
@@ -260,6 +279,39 @@ function runTally(thisRun) {
   const parts = [`${thisRun.downloaded} saved this run`];
   if (thisRun.failed) parts.push(`${thisRun.failed} failed`);
   return parts.join(", ");
+}
+
+// One book's attempt under a wall-clock deadline: whichever of the attempt and the
+// deadline settles first wins. When the deadline does, the page cancels any in-flight
+// download and disarms its watchers through deps.abortBook (so a late file can't be
+// taken for a later book), and the book is failed with the phase it was stuck in.
+// The losing attempt keeps running detached: its eventual result is dropped here (it
+// touches no run state on its own) and a late rejection is consumed by the catch
+// attached before the race.
+async function attemptWithinDeadline(deps, timeoutMs, attempt, phase) {
+  attempt.catch(() => {});
+  let timer;
+  const deadline = new Promise((resolve) => {
+    timer = setTimeout(() => resolve({ bookDeadline: true }), timeoutMs);
+  });
+  let out;
+  try {
+    out = await Promise.race([attempt, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+  if (!out || !out.bookDeadline) return out;
+  if (typeof deps.abortBook === "function") {
+    try {
+      await deps.abortBook();
+    } catch { /* the watches disarm all the same */ }
+  }
+  const mins = Math.max(1, Math.round(timeoutMs / 60000));
+  return {
+    status: "failed",
+    needRecover: true,
+    error: `the book made no progress for ${plural(mins, "minute")} (${phase()}) — its downloads were cancelled and the run moved on`,
+  };
 }
 
 export async function runExport(deps, { authuser = "0" } = {}) {
@@ -356,10 +408,20 @@ export async function runExport(deps, { authuser = "0" } = {}) {
       const tally = handled > 0 ? ` (${runTally(thisRun)})` : "";
       deps.say(`${KIND_WORD[kind]}: ${i + 1} of ${todo.length}${tally} — ${book.title || book.id}`);
       let out;
+      const bookPhase = { label: "starting this book" };
+      const setPhase = (label) => { bookPhase.label = label; };
+      const timeoutMs = Number.isFinite(deps.bookTimeoutMs) && deps.bookTimeoutMs > 0
+        ? deps.bookTimeoutMs
+        : BOOK_TIMEOUT_MS;
       try {
-        out = kind === "upload"
-          ? await saveViaExport(deps, book)
-          : await saveAcsm(deps, book, authuser, { kind: entryKind, uiCut: kindUiCut, requireId: requireExportId });
+        out = await attemptWithinDeadline(
+          deps,
+          timeoutMs,
+          kind === "upload"
+            ? saveViaExport(deps, book, { setPhase })
+            : saveAcsm(deps, book, authuser, { kind: entryKind, uiCut: kindUiCut, requireId: requireExportId, setPhase }),
+          () => bookPhase.label,
+        );
       } catch (err) {
         out = { status: "failed", error: (err && err.message) || String(err) };
       }
@@ -403,6 +465,15 @@ export async function runExport(deps, { authuser = "0" } = {}) {
         unsureInARow = 0;
         noExportInARow = 0;
         navInARow += 1;
+        if (kind === "upload") {
+          // one upload Export opening another page is the same hazard as an unsure one:
+          // a late file mustn't be taken for the next upload, and there is no ?id= to
+          // check it against, so uploads stop here rather than after MAX_EXPORT_NAV_IN_A_ROW
+          kindUiCut = "nav";
+          uploadsCut = true;
+          notes.push("One upload's Export opened another page instead of downloading, so no more uploads were pressed this run (a late file mustn't be taken for the next one). If Chrome asked whether Play Books may download several files, allow it; then start again");
+          break;
+        }
         if (navInARow >= MAX_EXPORT_NAV_IN_A_ROW) {
           kindUiCut = "nav";
           if (kind === "upload") {

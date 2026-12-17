@@ -216,3 +216,27 @@ test("describePageUrl strips queries/hashes/data payloads, handles withheld URLs
   assert.equal(isGoogleHost("notgoogle.com"), false);
   assert.equal(isGoogleHost("example.com"), false);
 });
+
+test("Google country domains (google.<tld>, google.co.<cc>) count as Google hosts and classify like google.com", () => {
+  // hosts
+  assert.equal(isGoogleHost("google.de"), true);
+  assert.equal(isGoogleHost("www.google.de"), true);
+  assert.equal(isGoogleHost("books.google.co.uk"), true);
+  assert.equal(isGoogleHost("google.co.in"), true);
+  // look-alikes stay outside
+  assert.equal(isGoogleHost("notgoogle.de"), false);
+  assert.equal(isGoogleHost("google.evil.com"), false);
+  assert.equal(isGoogleHost("google.co.uk.evil.com"), false);
+  assert.equal(isGoogleHost("googlex.de"), false);
+
+  // navigation classes
+  assert.equal(classifyNavigationUrl("https://www.google.de/sorry/index?continue=x"), "captcha");
+  assert.equal(classifyNavigationUrl("https://google.co.in/sorry/"), "captcha");
+  assert.equal(classifyNavigationUrl("https://accounts.google.de/ServiceLogin?continue=x"), "signed-out");
+  assert.equal(classifyNavigationUrl("https://accounts.google.co.uk/ServiceLogin"), "signed-out");
+  // a country domain that is neither sign-in nor verification is still just "other"
+  assert.equal(classifyNavigationUrl("https://www.google.de/settings"), "other");
+  assert.equal(classifyNavigationUrl("https://google.de.evil.com/sorry/"), "other");
+  // describePageUrl now shows host+path for country domains too
+  assert.equal(describePageUrl("https://www.google.de/sorry/index?continue=x"), "www.google.de/sorry/index");
+});

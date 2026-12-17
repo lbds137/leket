@@ -25,8 +25,8 @@ const NO_TAB = "This page was opened without a Play Books tab: close it, open pl
 const rawTab = new URLSearchParams(location.search).get("tab");
 const tabId = rawTab && /^\d+$/.test(rawTab) ? Number(rawTab) : null;
 
-const load = async () => (await chrome.storage.local.get(STORE_KEY))[STORE_KEY] || {};
-const save = (state) => chrome.storage.local.set({ [STORE_KEY]: state });
+const load = async () => (await bounded(chrome.storage.local.get(STORE_KEY), 15 * 1000, "reading past runs"))[STORE_KEY] || {};
+const save = (state) => bounded(chrome.storage.local.set({ [STORE_KEY]: state }), 30 * 1000, "saving progress");
 
 // one injected step, given up on after `ms`: a frozen or discarded tab never answers
 async function inject(func, args, ms) {
@@ -37,6 +37,21 @@ async function inject(func, args, ms) {
       new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("the Play Books tab stopped answering")), ms); }),
     ]);
     return res && res.result;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// chrome.* service calls with no bound of their own (storage, tabs, windows, the
+// downloads list): a wedged service must fail this step with a message instead of
+// hanging the run until the per-book deadline
+async function bounded(promise, ms, what) {
+  let timer;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`Chrome didn't answer while ${what}`)), ms); }),
+    ]);
   } finally {
     clearTimeout(timer);
   }
@@ -62,12 +77,12 @@ async function openFilter(kind, authuser) {
   });
   let tab;
   try {
-    tab = await chrome.tabs.update(tabId, { url, active: true });
+    tab = await bounded(chrome.tabs.update(tabId, { url, active: true }), 30 * 1000, "opening the library page");
   } catch (err) {
     unhook();
     throw err;
   }
-  try { await chrome.windows.update(tab.windowId, { focused: true }); } catch { /* the tab update already brought it forward */ }
+  try { await bounded(chrome.windows.update(tab.windowId, { focused: true }), 10 * 1000, "bringing the library window forward"); } catch { /* the tab update already brought it forward */ }
   await loaded;
 }
 
@@ -82,7 +97,7 @@ async function start() {
   if (running) return;
   if (tabId == null) { say(NO_TAB, "warn"); return; }
   let tab;
-  try { tab = await chrome.tabs.get(tabId); } catch {
+  try { tab = await bounded(chrome.tabs.get(tabId), 10 * 1000, "asking about the tab"); } catch {
     say("The Play Books tab is gone — open play.google.com/books, click the toolbar button, and start again.", "warn");
     return;
   }
@@ -171,7 +186,7 @@ async function start() {
     const seen = nw ? nw.state() : { navigated: false, url: "" };
     if (seen.navigated) return { navigated: true, url: seen.url, tabGone: false };
     try {
-      const cur = await chrome.tabs.get(tabId);
+      const cur = await bounded(chrome.tabs.get(tabId), 10 * 1000, "asking about the Play Books tab");
       const at = match(cur && cur.url);
       if (!at || at.id !== "playbooks") return { navigated: true, url: (cur && cur.url) || "", tabGone: false };
       return { navigated: false, url: "", tabGone: false };
@@ -192,8 +207,13 @@ async function start() {
       downloadUrl: (req) => downloadAcsm(req, { downloads: chrome.downloads }),
       discard: async (item) => {
         if (!item || item.id == null) return;
-        try { await chrome.downloads.removeFile(item.id); } catch { /* already gone */ }
-        try { await chrome.downloads.erase({ id: item.id }); } catch { /* already gone */ }
+        try { await bounded(chrome.downloads.removeFile(item.id), 10 * 1000, "removing a refused download's file"); } catch { /* already gone */ }
+        try { await bounded(chrome.downloads.erase({ id: item.id }), 10 * 1000, "forgetting a refused download"); } catch { /* already gone */ }
+      },
+      abortBook: async () => {
+        const w = watch;
+        if (w && typeof w.cancel === "function") await w.cancel().catch(() => { /* best effort: the listeners disarm all the same */ });
+        disarmExportWatches();
       },
       exportUpload: async (book, { acceptAcsm = false, requireId = false } = {}) => {
         disarmExportWatches();
@@ -218,13 +238,11 @@ async function start() {
       awaitUpload: async (ms) => {
         const w = watch;
         const nw = navWatch;
-        watch = null;
-        navWatch = null;
-        if (!w) {
-          if (nw) nw.disarm();
-          return null;
-        }
         try {
+          if (!w) {
+            if (nw) nw.disarm();
+            return null;
+          }
           const item = await w.wait(ms, { cancelWait: nw ? nw.left : null });
           if (item) {
             const nav = await currentNavState(nw);
@@ -246,6 +264,10 @@ async function start() {
           };
         } finally {
           if (nw) nw.disarm();
+          // only when this attempt still owns them: after a per-book deadline the
+          // abortBook cleanup has already cancelled and disarmed (and nulled) them
+          if (watch === w) watch = null;
+          if (navWatch === nw) navWatch = null;
         }
       },
       pause: (ms) => pauseWithFallback(ms, {
