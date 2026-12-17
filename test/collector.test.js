@@ -339,15 +339,19 @@ test("the date fields are date pickers, each in a visible label naming it", asyn
   const page = await runPage("dm", [], { START_AT: "2021-01-04" });
   const picker = { type: "date", min: "2015-01-01", max: "9999-12-31" };
   assert.deepEqual(page.fieldLabels, [
-    { words: "start at (optional, a UTC day) — this save’s newest edge", name: "start-at", ...picker },
-    { words: "stop at (optional, a UTC day) — the oldest day kept", name: "stop-at", ...picker },
+    { words: "start at (optional, a UTC day) — records a chunk’s newest edge", name: "start-at", describedby: "leket-direction-note", ...picker },
+    { words: "stop at (optional, a UTC day) — the oldest day kept", name: "stop-at", describedby: "leket-direction-note", ...picker },
   ]);
-  // the labels name the ends of history (TASK-114): start-at is the newest edge and
-  // stop-at the oldest day kept, and the panel states the walk direction in one line
-  assert.ok(
-    page.panelNotes.some((t) => /walks from your newest messages toward the oldest/.test(t)),
-    `the panel says the climb direction; notes were: ${JSON.stringify(page.panelNotes)}`,
-  );
+  // the note states the mechanics, not one phrase (review round 1): the climb starts
+  // wherever the view is, chunking begins with a jump, "start at" records the chunk's
+  // newest edge without clipping, and "stop at" is the oldest day the chunk keeps
+  const note = page.panelNotes.find((t) => /Auto-scroll/.test(t));
+  assert.ok(note, `the panel carries the direction note; notes were: ${JSON.stringify(page.panelNotes)}`);
+  assert.match(note, /climbs from wherever the conversation view is/);
+  assert.match(note, /jump to a search result first/);
+  assert.match(note, /newest edge/);
+  assert.match(note, /nothing is clipped/);
+  assert.match(note, /oldest day the chunk keeps/);
   // the labelled start field is the one the save reads
   assert.equal(page.export.start_at, "2021-01-04");
   assert.equal(page.dateError, "");
@@ -360,6 +364,10 @@ test("a half-typed stop-at date blocks Auto-scroll and says why, instead of clim
   assert.deepEqual(page.paces, []);
   assert.equal(page.dateError, `The "stop at" date can't be read: type a whole day (2015 or later) or pick one from the calendar, or clear it.`);
   assert.deepEqual(page.invalid, ["false", "true"]);
+  // the unreadable field is described by the note and the error together; the readable
+  // one keeps the note alone (review round 1, low 2)
+  assert.deepEqual(page.describedby,
+    ["leket-direction-note", "leket-direction-note leket-date-error"]);
   assert.deepEqual(page.focused, ["stop-at"]);
   // the same for start-at, whose reason names it: caught before the climb, not at Save
   const start = await runPage("auto", [], { DATE_BAD: "start-at" });
@@ -432,6 +440,11 @@ test("fixing a date after Auto-scroll refused clears the reason and aria-invalid
   assert.equal(page.loads, 0);
   assert.equal(page.dateError, "");
   assert.deepEqual(page.invalid, ["false", "false"]);
+  // the fix also drops the error from the field's description, leaving the note
+  assert.deepEqual(page.blocked.describedby,
+    ["leket-direction-note", "leket-direction-note leket-date-error"]);
+  assert.deepEqual(page.describedby,
+    ["leket-direction-note", "leket-direction-note"]);
 });
 
 test("a stop-at date made unreadable mid-climb stops the climb, not runs it to the start", async () => {
