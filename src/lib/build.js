@@ -104,6 +104,8 @@ export async function fetchFile(url, { fetchFn = fetch, tries = 5, wait = 3000, 
 // end, in both cases. Parts are named <base>-partN.zip: the total isn't known until the
 // last one seals.
 export async function build(exp, { file, attachments = true, timeZone = "UTC", partLimit, fetchFn, wait, idle,
+  // signal: a user stop (the export tab passes it only for streamed saves — the Stop
+  // button; a small save has no button yet)
   concurrency = 2, gap = restBetweenFiles, onProgress = () => {}, onPart, signal = null } = {}) {
   const records = attachments ? attachmentList(exp) : [];
   const stream = !!onPart && records.length > 0;
@@ -129,12 +131,17 @@ export async function build(exp, { file, attachments = true, timeZone = "UTC", p
   const halt = new AbortController();
   // a user stop from the export tab: the same stop as a failed part, minus the
   // failed-part marking — the part in flight downloads fine and counts saved
-  signal?.addEventListener("abort", () => {
+  const stopNow = () => {
     if (stopped) return;
     stopped = true;
     halt.abort();
     sealedParts.length = 0;
-  }, { once: true });
+  };
+  // the export tab arms the signal when the button shows, before build() runs, so the
+  // signal can already be aborted here — an aborted signal fires no event, the flag
+  // itself must be checked (review round 1)
+  signal?.addEventListener("abort", stopNow, { once: true });
+  if (signal?.aborted) stopNow();
   let draining = null;
   // hands every sealed part over, one drain at a time; a caller arriving mid-drain waits
   // for it, which also covers anything sealed since it started. onPart false stops it —

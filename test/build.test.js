@@ -913,7 +913,6 @@ test("an abort signal stops the stream save after the part in flight: the rest i
   assert.equal(manifest.filter((m) => (m.error || "").startsWith("not saved")).length, 2,
     "everything that never reached a downloaded part is listed unsaved");
   assert.equal(r.saved, 1);
-  assert.ok(r.leftBehind > 0);
   assert.equal(r.leftBehind, 2);
   assert.equal(r.failed.length, 2, "the returned failed counts the left-behind records");
   assert.equal(r.failed.length, r.records.filter((m) => m.error).length);
@@ -951,4 +950,57 @@ test("an abort during a small save keeps the readable save and lists every attac
   assert.equal(r.saved, 0);
   assert.equal(r.failed.length, 4);
   assert.equal(r.leftBehind, 0);
+});
+
+test("a signal already aborted before build() stops the save before it begins", async () => {
+  const big = "x".repeat(40000);
+  const three = exp();
+  three.messages = [1, 2, 3].map((k) => ({ id: String(k), datetime: `2021-01-01T10:0${k - 1}:00.000Z`,
+    attachments: [{ filename: `f${k}.bin`, url: `${CDN}/${k}/f.bin` }] }));
+  // the export tab arms its signal when the button shows, which is before build() runs:
+  // a press in between lands on an already-aborted signal, whose event never fires, so
+  // the build must check the flag itself (review round 1)
+  const ctrl = new AbortController();
+  ctrl.abort();
+  const blobs = [], handed = [];
+  const r = await build(three, { file: "d.json", wait: 0, gap: 0, partLimit: 60000,
+    fetchFn: fakeFetch({ [`${CDN}/1/f.bin`]: big, [`${CDN}/2/f.bin`]: big, [`${CDN}/3/f.bin`]: big }),
+    signal: ctrl.signal,
+    onPart: async (p) => { blobs.push(p.blob); handed.push(p.index); return true; } });
+  // nothing is fetched and no attachment part exists; the manifest is the save's one part
+  assert.deepEqual(handed, [1], "only the manifest part is handed off");
+  assert.equal(r.saved, 0);
+  assert.equal(r.leftBehind, 3);
+  assert.equal(r.failed.length, 3);
+  // the manifest still goes out on its own, listing everything unsaved
+  assert.deepEqual(r.parts.map((p) => p.name), ["d-part1.zip"]);
+  const [manifestPart] = await unzip(blobs.map((blob) => ({ blob })));
+  assert.deepEqual(Object.keys(manifestPart), ["discord-attachments.json"]);
+  const manifest = JSON.parse(manifestPart["discord-attachments.json"]);
+  assert.equal(manifest.filter((m) => (m.error || "").startsWith("not saved")).length, 3);
+});
+
+test("a stop while a part fails: the failed part keeps its failedPart marking", async () => {
+  const big = "x".repeat(40000);
+  const three = exp();
+  three.messages = [1, 2, 3].map((k) => ({ id: String(k), datetime: `2021-01-01T10:0${k - 1}:00.000Z`,
+    attachments: [{ filename: `f${k}.bin`, url: `${CDN}/${k}/f.bin` }] }));
+  // the abort lands first (the listener runs on abort()), then the part's hand-off is
+  // refused: its own file is still named by that part — a retry can save it — and only
+  // the never-fetched records are the stop's leftBehind (review round 1)
+  const ctrl = new AbortController();
+  const handed = [];
+  const r = await build(three, { file: "d.json", wait: 0, gap: 0, partLimit: 60000,
+    fetchFn: fakeFetch({ [`${CDN}/1/f.bin`]: big, [`${CDN}/2/f.bin`]: big, [`${CDN}/3/f.bin`]: big }),
+    signal: ctrl.signal,
+    onPart: async (p) => { handed.push(p.index); if (p.index === 2) { ctrl.abort(); return false; } return true; } });
+  assert.deepEqual(handed, [1, 2, 3], "text, the refused part, then the manifest");
+  const f1 = r.records.find((m) => m.filename === "f1.bin");
+  assert.equal(f1.failedPart, 2, "the failed part's file is named by that part");
+  assert.match(f1.error, /^saved into part 2/, "its reason is the failed part, not the stop");
+  const stopped = r.records.filter((m) => m.filename !== "f1.bin");
+  for (const m of stopped) assert.equal(m.error, "not saved — the save stopped early");
+  assert.equal(r.saved, 0);
+  assert.equal(r.failed.length, 3);
+  assert.equal(r.leftBehind, 2, "leftBehind counts the stop's records, not the failed part's");
 });
