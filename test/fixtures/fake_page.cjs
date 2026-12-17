@@ -220,6 +220,8 @@ const lis = msgs.map((m) => el({
 // Time is virtual (each timer moves the clock by its delay and fires at once), and the
 // delay before each Auto-scroll step is recorded in `paces`.
 const AUTO = scenario === "auto";
+// the JUMP variants whose settle loop starts a real climb need the same scroller wiring AUTO gets
+const JUMP_CLIMB = ["e2e", "during-run", "twice"].includes(process.env.JUMP);
 const AUTO_LOADS = Number(process.env.AUTO_LOADS_COUNT) || 25;
 let loads = 0, vnow = Date.UTC(2021, 1, 1);
 const paces = [], restNotes = [], restLoads = [];
@@ -253,7 +255,7 @@ const scrollEl = el({ scrollHeight: 2000, clientHeight: 500, scrollTop: 0,
 Object.defineProperty(scrollEl, "textContent", {
   get() { return [header, ...(QUOTE ? lis.filter((li) => li.parentElement === this).map((li) => li.textContent) : [])].join(" "); },
 });
-if (AUTO || process.env.JUMP === "e2e") lis.forEach((li) => { li.parentElement = scrollEl; });
+if (AUTO || JUMP_CLIMB) lis.forEach((li) => { li.parentElement = scrollEl; });
 // AUTO_RESTART=N presses Stop and then Auto-scroll once, in the pause after step N;
 // AUTO_RESTART=rest does it as the long rest begins; AUTO_STOP_WAIT=N does it in the
 // wait after step N's nudge (the clock hasn't moved past the nudge when it fires)
@@ -502,7 +504,7 @@ const document = {
     qsaCalls++;
     return sel !== ROW || process.env.CLOSE === "empty" ? [] : scenario.startsWith("guild-hidden") ? list.querySelectorAll(ROW) : lis;
   },
-  querySelector: (sel) => ((AUTO || process.env.JUMP === "e2e") && sel === ROW ? lis[0]
+  querySelector: (sel) => ((AUTO || JUMP_CLIMB) && sel === ROW ? lis[0]
     : process.env.AUTO_DURING_BAR_WAIT === "1" && sel === ROW ? list.querySelectorAll(ROW)[0]
     : scenario.startsWith("guild-hidden") && sel === '[data-list-id="chat-messages"]' ? list : null),
   getElementById: (id) => {
@@ -517,7 +519,17 @@ const document = {
   },
   createElement: (tag) => {
     const e = el({ tag });
-    if (tag === "a") e.onClickHook = (a) => { saved = a.href.parts.join(""); };
+    if (tag === "a") e.onClickHook = (a) => {
+      // Discord's link interceptor: a same-origin anchor click routes in place, no reload
+      // (the collector's jump rides it). NO_ROUTE=1 models a router that ignores the
+      // synthetic click — nothing routes. A blob href (an object with parts) is the
+      // download anchor: its click saves.
+      if (typeof a.href === "string" && a.href.startsWith("/")) {
+        if (process.env.NO_ROUTE !== "1") { sandbox.location.pathname = a.href; routed.push(a.href); }
+        return;
+      }
+      saved = a.href.parts.join("");
+    };
     created.push(e);
     return e;
   },
@@ -526,6 +538,8 @@ const document = {
 };
 let posted = null;
 let postCount = 0;
+const routed = []; // same-origin anchor clicks the interceptor routed in place
+const assigns = []; // location.assign calls: full navigations, never in-place routes
 const listeners = [];
 const observed = [];
 // The sandbox's timers, scaled: the collector's real waits (its 300 ms debounce, the 1 s
@@ -566,7 +580,7 @@ const sandbox = {
   document,
   alert: (s) => { throw new Error("alert: " + s); },
   console,
-  getComputedStyle: (e) => ({ overflowY: (AUTO && e === scrollEl) || (process.env.AUTO_DURING_BAR_WAIT === "1" && e === list) || (process.env.JUMP === "e2e" && e === scrollEl) ? "auto" : "visible" }),
+  getComputedStyle: (e) => ({ overflowY: (AUTO && e === scrollEl) || (process.env.AUTO_DURING_BAR_WAIT === "1" && e === list) || (JUMP_CLIMB && e === scrollEl) ? "auto" : "visible" }),
   requestAnimationFrame: (f) => {
     if (process.env.AUTO_HIDE_IN_WAIT || process.env.AUTO_HIDE_AFTER_RAF) {
       const id = ++rafSeq;
@@ -609,7 +623,21 @@ sandbox.sessionStorage = (() => {
 // Discord routes in place: an assign moves the route without a reload. A reload-mimic is
 // assign + re-run, which no scenario needs — the reload path is seeded directly instead
 // (JUMP_INTENT=1, set before the collector runs).
-sandbox.location.assign = (u) => { sandbox.location.pathname = u.slice(sandbox.location.origin.length); };
+// a real assign: a full document navigation. The fixture can't actually reload, so it
+// records the call (and still moves the pathname); the reload path itself is seeded
+// (JUMP_INTENT), never replayed.
+sandbox.location.assign = (u) => { assigns.push(u); sandbox.location.pathname = u.slice(sandbox.location.origin.length); };
+// JUMP_SKEW=1: the vm's clock jumps 21 s ahead once 500 real ms have passed — the
+// settle loop's 20 s cap trips on its second tick, so the give-up path runs without a
+// real 20 s wait. Date itself is kept (the collector constructs Dates for snowflake
+// time); only static now() is shifted.
+if (process.env.JUMP_SKEW === "1") {
+  const armAt = Date.now() + 500;
+  const RealDate = Date;
+  sandbox.Date = class extends RealDate {
+    static now() { return RealDate.now() + (RealDate.now() > armAt ? 21000 : 0); }
+  };
+}
 // JUMP_INTENT=1 seeds a fresh own-channel intent; =foreign one pointing at another
 // conversation; =stale one older than the 10-minute window. Only the first fills
 // "start at"; every one is consumed either way.
@@ -725,6 +753,7 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
     const jumpBtn = created.find((e) => e.tag === "button" && e.textContent === "Jump");
     const jumpErr = () => created.find((e) => e.id === "leket-jump-error").textContent;
     const intent = () => { try { return sandbox.sessionStorage.getItem("leket-jump"); } catch { return null; } };
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     // the reload path: an intent seeded before boot fills "start at" and says so, and
     // leaves the climb to the user's press
     if (process.env.JUMP === "intent") {
@@ -739,32 +768,125 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
       jumpBtn.onclick();
       return void process.stdout.write(JSON.stringify({
         jumpError: jumpErr(), pathname: sandbox.location.pathname, startAt: dateBox("start-at").value, intentAfter: intent(),
+        focused: !!jumpBox.focused, jumpInvalid: jumpBox.getAttribute("aria-invalid"),
+        jumpDescribed: jumpBox.getAttribute("aria-describedby"),
       }));
     }
-    // e2e: paste a message's link, Jump moves the route in place, the anchor message
-    // renders (the observer sees it), and the climb the jump started runs; the save
-    // then carries the filled day
+    // e2e (and its siblings below): paste a message's link, Jump routes in place the way
+    // Discord routes its own link clicks (the anchor interceptor), the anchor message
+    // renders (the observer sees it), and the climb the jump started runs; the save then
+    // carries the filled day. NO_ROUTE=1 + JUMP_SKEW=1 variants exercise the give-up
+    // path: the armed reload offer, and closing the panel mid-settle.
     const target = snowflake(9);
-    jumpBox.value = `https://discord.com/channels/${IS_DM ? "@me" : GUILD}/${CHANNEL}/${target}`;
-    jumpBtn.onclick();
-    // the jump's anchor renders on the way (Discord moves the view there): the fixture
-    // adds the message and fires the observer, as the real page would
-    const jumped = { id: target, author: users.alice, content: "jumped to" };
-    lis.push(el({ id: `chat-messages-${CHANNEL}-${jumped.id}`, parentElement: scrollEl,
-      "__reactFiber$x": { memoizedProps: { message: jumped }, return: null } }));
-    await mutated();
-    let sawRun = false;
-    for (let i = 0; i < 4000 && !sawRun; i++) {
-      if (autoButton().textContent === "Stop") sawRun = true;
-      await new Promise((r) => setTimeout(r, 1));
+    const link = `https://discord.com/channels/${IS_DM ? "@me" : GUILD}/${CHANNEL}/${target}`;
+    const runAndSave = async () => {
+      let saw = 0, wasStop = false;
+      for (let i = 0; i < 4000; i++) {
+        const isStop = autoButton().textContent === "Stop";
+        if (isStop && !wasStop) saw++;
+        wasStop = isStop;
+        if (saw >= (process.env.JUMP === "during-run" ? 2 : 1) && !isStop) break;
+        await sleep(1);
+      }
+      while (autoButton().textContent !== "Auto-scroll") await sleep(1);
+      await save.onclick();
+      const d = JSON.parse(posted.data.json);
+      return { sawRuns: saw, status: statusLine().textContent, start_at: d.start_at,
+        startAt: dateBox("start-at").value, intentAfter: intent(), jumpError: jumpErr(),
+        pathname: sandbox.location.pathname, routed: routed.length, assignTo: assigns.at(-1) ?? null };
+    };
+    if (process.env.JUMP === "during-run") {
+      // a climb already going (empty date fields: it climbs toward the very start, so
+      // it is still running when the jump settles): the jump stops it — the graceful
+      // stop the Stop button gives — and starts the fresh one from the anchor
+      autoButton().onclick();
+      let first = false;
+      for (let i = 0; i < 4000 && !first; i++) {
+        if (autoButton().textContent === "Stop") first = true;
+        await sleep(1);
+      }
+      jumpBox.value = link;
+      jumpBtn.onclick();
+      const jumped = { id: target, author: users.alice, content: "jumped to" };
+      lis.push(el({ id: `chat-messages-${CHANNEL}-${jumped.id}`, parentElement: scrollEl,
+        "__reactFiber$x": { memoizedProps: { message: jumped }, return: null } }));
+      await mutated();
+      const r = await runAndSave();
+      r.spokenAll = statusAnnouncements;
+      return void process.stdout.write(JSON.stringify(r));
     }
-    while (autoButton().textContent !== "Auto-scroll") await new Promise((r) => setTimeout(r, 1));
-    await save.onclick();
-    const d = JSON.parse(posted.data.json);
-    return void process.stdout.write(JSON.stringify({
-      sawRun, status: statusLine().textContent, pathname: sandbox.location.pathname,
-      start_at: d.start_at, startAt: dateBox("start-at").value, intentAfter: intent(), jumpError: jumpErr(),
-    }));
+    if (process.env.JUMP === "twice") {
+      // two presses back to back: the second cancels the first's settle loop, and the
+      // climb still starts once, runs whole, and saves
+      jumpBox.value = link;
+      jumpBtn.onclick();
+      jumpBtn.onclick();
+      const jumped = { id: target, author: users.alice, content: "jumped to" };
+      lis.push(el({ id: `chat-messages-${CHANNEL}-${jumped.id}`, parentElement: scrollEl,
+        "__reactFiber$x": { memoizedProps: { message: jumped }, return: null } }));
+      await mutated();
+      return void process.stdout.write(JSON.stringify(await runAndSave()));
+    }
+    if (process.env.JUMP === "e2e") {
+      jumpBox.value = link;
+      jumpBtn.onclick();
+      const jumped = { id: target, author: users.alice, content: "jumped to" };
+      lis.push(el({ id: `chat-messages-${CHANNEL}-${jumped.id}`, parentElement: scrollEl,
+        "__reactFiber$x": { memoizedProps: { message: jumped }, return: null } }));
+      await mutated();
+      return void process.stdout.write(JSON.stringify(await runAndSave()));
+    }
+    if (process.env.JUMP === "close-during-settle") {
+      // the route never lands; the panel closes mid-settle — the settle loop must end
+      // with it, leaving nothing driving a removed panel
+      jumpBox.value = link;
+      jumpBtn.onclick();
+      await sleep(300);
+      close.onclick();
+      await sleep(30); // the first press only arms the discard ask
+      const armedClose = close.textContent;
+      close.onclick();
+      await sleep(300);
+      return void process.stdout.write(JSON.stringify({
+        armedClose, removed: !!panelEl.removed,
+        autoLabel: autoButton() ? autoButton().textContent : null,
+        spoken: statusLiveEl() ? statusLiveEl().textContent : null, routed: routed.length,
+      }));
+    }
+    // fallback: the route never lands and the clock jumps past settle's 20 s cap — with
+    // messages collected the reload is offered armed (Close's pattern), and the armed
+    // press assigns; with nothing collected it assigns at once
+    if (process.env.JUMP === "fallback") {
+      jumpBox.value = link;
+      jumpBtn.onclick();
+      let armedLabel = null, spokenAtArm = null;
+      for (let i = 0; i < 4000 && !armedLabel; i++) {
+        if (/^Jump and discard/.test(jumpBtn.textContent)) {
+          armedLabel = jumpBtn.textContent;
+          spokenAtArm = statusLiveEl() ? statusLiveEl().textContent : null;
+        }
+        await sleep(1);
+      }
+      const assignBefore = assigns.at(-1) ?? null;
+      jumpBtn.onclick(); // the armed press reloads onto the jump
+      return void process.stdout.write(JSON.stringify({
+        armedLabel, spokenAtArm, assignBefore, assignAfter: assigns.at(-1) ?? null,
+        intentAfter: intent(), pathname: sandbox.location.pathname,
+      }));
+    }
+    if (process.env.JUMP === "fallback-empty") {
+      // nothing collected: a save just completed (savedCount catches up with seen), so
+      // the give-up path reloads at once instead of offering the armed discard
+      await save.onclick();
+      jumpBox.value = link;
+      jumpBtn.onclick();
+      let seenAssign = false;
+      for (let i = 0; i < 4000 && !seenAssign; i++) { if (assigns.length) { seenAssign = true; break; } await sleep(1); }
+      return void process.stdout.write(JSON.stringify({
+        assignTo: assigns.at(-1) ?? null, armedLabel: jumpBtn.textContent,
+        pathname: sandbox.location.pathname, startAt: dateBox("start-at").value,
+      }));
+    }
   }
   if (AUTO) {
     fillDates();

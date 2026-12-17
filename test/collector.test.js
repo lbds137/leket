@@ -121,6 +121,11 @@ const WARM = [
   ["guild-hidden", [], { AUTO_DURING_BAR_WAIT: "1", STOP_AT: "2022-01-01" }],
   ["auto", [], { AUTO_LOADS_COUNT: "45" }],
   ["dm", [], { BRIDGE: "1", JUMP: "e2e" }],
+  ["dm", [], { BRIDGE: "1", JUMP: "during-run" }],
+  ["dm", [], { BRIDGE: "1", JUMP: "twice" }],
+  ["dm", [], { JUMP: "close-during-settle", NO_ROUTE: "1" }],
+  ["dm", [], { JUMP: "fallback", NO_ROUTE: "1", JUMP_SKEW: "1" }],
+  ["dm", [], { JUMP: "fallback-empty", NO_ROUTE: "1", JUMP_SKEW: "1" }],
   ["dm", [], { JUMP: "bad" }],
   ["dm", [], { JUMP: "other" }],
   ["dm", [], { JUMP: "intent", JUMP_INTENT: "1" }],
@@ -376,11 +381,14 @@ test("the panel's fields are labelled, the dates as date pickers", async () => {
 });
 
 test("a pasted message link jumps there, fills “start at”, and starts the climb", async () => {
-  // the whole flow in one page: paste, Jump, the route moves in place, the anchor
-  // message renders, the climb the jump started runs, and the save carries its day
+  // the whole flow in one page: paste, Jump, the anchor click routes in place the way
+  // Discord routes its own link clicks, the anchor message renders (the observer sees
+  // it), the climb the jump started runs, and the save carries its day — no reload
   const page = await runPage("dm", [], { BRIDGE: "1", JUMP: "e2e" });
-  assert.equal(page.sawRun, true);
+  assert.equal(page.sawRuns, 1);
   assert.equal(page.pathname, "/channels/@me/600/797253304320000000");
+  assert.equal(page.routed, 1, "the in-place route came from the anchor click");
+  assert.equal(page.assignTo, null, "no reload fallback fired");
   assert.equal(page.startAt, "2021-01-09");
   assert.equal(page.start_at, "2021-01-09");
   assert.equal(page.intentAfter, null, "the in-place path consumes the intent once the climb starts");
@@ -390,12 +398,67 @@ test("a pasted message link jumps there, fills “start at”, and starts the cl
   assert.match(page.status, /newest 2021-01-09/);
 });
 
+test("a jump during a climb stops it and starts a fresh one from the anchor", async () => {
+  // the settle never just toggles: a run already going gets the same graceful stop the
+  // Stop button gives, and the next tick starts the new climb from the anchor
+  const page = await runPage("dm", [], { BRIDGE: "1", JUMP: "during-run" });
+  assert.ok(
+    page.spokenAll.some((s) => /Auto-scroll stopped, \d+ messages?\./.test(s)),
+    `the running climb was stopped; announces were: ${JSON.stringify(page.spokenAll)}`,
+  );
+  assert.ok(
+    page.spokenAll.some((s) => /STALLED, not at the start/.test(s)),
+    "the fresh climb ran to its own end after the stop",
+  );
+  assert.equal(page.start_at, "2021-01-09");
+  assert.equal(page.intentAfter, null);
+  assert.equal(page.assignTo, null);
+  assert.match(page.status, /Handed to the export tab/);
+  assert.match(page.status, /\b33 messages\b/);
+});
+
+test("a second Jump replaces the first's settle, and the climb still runs whole", async () => {
+  const page = await runPage("dm", [], { BRIDGE: "1", JUMP: "twice" });
+  assert.equal(page.sawRuns, 1, "one climb ran, not a stop-start stutter");
+  assert.equal(page.routed, 2, "both presses routed");
+  assert.equal(page.start_at, "2021-01-09");
+  assert.equal(page.intentAfter, null);
+  assert.match(page.status, /\b33 messages\b/, "the climb ran to the end, undisturbed");
+  assert.match(page.status, /Handed to the export tab/);
+});
+
+test("closing the panel mid-settle ends the settle with it", async () => {
+  const page = await runPage("dm", [], { JUMP: "close-during-settle", NO_ROUTE: "1" });
+  assert.equal(page.removed, true);
+  assert.equal(page.autoLabel, "Auto-scroll", "nothing started a climb on the removed panel");
+  assert.equal(page.spoken, "", "nothing was announced after the close");
+});
+
+test("when the route never lands, the reload is offered armed like a Close", async () => {
+  const page = await runPage("dm", [], { JUMP: "fallback", NO_ROUTE: "1", JUMP_SKEW: "1" });
+  assert.equal(page.armedLabel, "Jump and discard 7 messages?");
+  assert.match(page.spokenAtArm, /Press Jump again to reload/);
+  assert.equal(page.assignBefore, null, "nothing navigates while the offer waits");
+  assert.equal(page.assignAfter, "https://discord.com/channels/@me/600/797253304320000000", "the armed press reloads onto the jump");
+  assert.equal(JSON.parse(page.intentAfter).day, "2021-01-09", "the intent rides the reload");
+});
+
+test("with nothing collected, the fallback reloads without asking", async () => {
+  const page = await runPage("dm", [], { JUMP: "fallback-empty", NO_ROUTE: "1", JUMP_SKEW: "1" });
+  assert.equal(page.assignTo, "https://discord.com/channels/@me/600/797253304320000000");
+  assert.equal(page.armedLabel, "Jump", "no discard offer when nothing would be lost");
+  assert.equal(page.startAt, "2021-01-09");
+});
+
 test("a link that is not a message link says what to paste instead", async () => {
   const page = await runPage("dm", [], { JUMP: "bad" });
   assert.equal(page.jumpError, "Paste a message link: right-click a message, then Copy Link (discord.com/channels/…).");
   assert.equal(page.pathname, "/channels/@me/600", "the view stays put");
   assert.equal(page.startAt, "");
   assert.equal(page.intentAfter, null);
+  assert.equal(page.focused, true, "focus returns to the field");
+  assert.equal(page.jumpInvalid, "true");
+  assert.equal(page.jumpDescribed, "leket-jump-error");
 });
 
 test("a link to another conversation is refused", async () => {
@@ -404,6 +467,7 @@ test("a link to another conversation is refused", async () => {
   assert.equal(page.pathname, "/channels/@me/600");
   assert.equal(page.startAt, "");
   assert.equal(page.intentAfter, null);
+  assert.equal(page.focused, true);
 });
 
 test("a reload after the jump fills “start at” from the intent and waits for the press", async () => {
