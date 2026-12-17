@@ -954,14 +954,15 @@ test("an abort during a small save keeps the readable save and lists every attac
   assert.equal(r.leftBehind, 4);
 });
 
-test("a signal already aborted before build() stops the save before it begins", async () => {
+test("a signal already aborted before build() keeps the readable part and stops the rest", async () => {
   const big = "x".repeat(40000);
   const three = exp();
   three.messages = [1, 2, 3].map((k) => ({ id: String(k), datetime: `2021-01-01T10:0${k - 1}:00.000Z`,
     attachments: [{ filename: `f${k}.bin`, url: `${CDN}/${k}/f.bin` }] }));
   // the export tab arms its signal when the button shows, which is before build() runs:
   // a press in between lands on an already-aborted signal, whose event never fires, so
-  // the build must check the flag itself (review round 1)
+  // the build must check the flag itself (review round 1) — and the readable part still
+  // goes out, so "Saved N messages" stays true (review round 2)
   const ctrl = new AbortController();
   ctrl.abort();
   const blobs = [], handed = [];
@@ -969,14 +970,15 @@ test("a signal already aborted before build() stops the save before it begins", 
     fetchFn: fakeFetch({ [`${CDN}/1/f.bin`]: big, [`${CDN}/2/f.bin`]: big, [`${CDN}/3/f.bin`]: big }),
     signal: ctrl.signal,
     onPart: async (p) => { blobs.push(p.blob); handed.push(p.index); return true; } });
-  // nothing is fetched and no attachment part exists; the manifest is the save's one part
-  assert.deepEqual(handed, [1], "only the manifest part is handed off");
+  // nothing is fetched and no attachment part exists: part 1 is the readable save,
+  // part 2 the manifest listing everything unsaved
+  assert.deepEqual(handed, [1, 2], "the readable part, then the manifest");
   assert.equal(r.saved, 0);
   assert.equal(r.leftBehind, 3);
   assert.equal(r.failed.length, 3);
-  // the manifest still goes out on its own, listing everything unsaved
-  assert.deepEqual(r.parts.map((p) => p.name), ["d-part1.zip"]);
-  const [manifestPart] = await unzip(blobs.map((blob) => ({ blob })));
+  assert.deepEqual(r.parts.map((p) => p.name), ["d-part1.zip", "d-part2.zip"]);
+  const [readable, manifestPart] = await unzip(blobs.map((blob) => ({ blob })));
+  assert.deepEqual(Object.keys(readable).sort(), ["d.json", "index.html"], "part 1 holds the messages");
   assert.deepEqual(Object.keys(manifestPart), ["discord-attachments.json"]);
   const manifest = JSON.parse(manifestPart["discord-attachments.json"]);
   assert.equal(manifest.filter((m) => (m.error || "").startsWith("not saved")).length, 3);

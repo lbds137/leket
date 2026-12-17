@@ -146,8 +146,8 @@ export async function build(exp, { file, attachments = true, timeZone = "UTC", p
   let draining = null;
   // hands every sealed part over, one drain at a time; a caller arriving mid-drain waits
   // for it, which also covers anything sealed since it started. onPart false stops it —
-  // parts queued behind the failed one are dropped there, and only the tail's forced
-  // drain (the manifest) goes out after a stop.
+  // parts queued behind the failed one are dropped there. The forced drains go out even
+  // after a stop: the readable part at the start, the manifest at the tail.
   const drain = async (force = false) => {
     while (draining) await draining;
     if (!force && (stopped || !sealedParts.length)) return;
@@ -242,11 +242,13 @@ export async function build(exp, { file, attachments = true, timeZone = "UTC", p
 
   if (stream) {
     // the readable part stands alone, and is out of the way before the first fetch;
-    // rendered this early it cannot mark failures — the manifest part lists them
+    // rendered this early it cannot mark failures — the manifest part lists them. It is
+    // handed off forced: a stop that landed before this (the press can beat the build)
+    // must not drop it — part 1 holds the messages, whatever happens to the rest (r2)
     zip.add(file, enc.encode(JSON.stringify(exp, null, 1)));
     zip.add("index.html", enc.encode(render(exp, records, { timeZone, streamed: true })));
     zip.close();
-    await drain();
+    await drain(true);
   }
   await Promise.all(Array.from({ length: Math.min(concurrency, records.length) }, worker));
 
