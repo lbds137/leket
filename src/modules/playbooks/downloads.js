@@ -76,8 +76,10 @@ export async function downloadAcsm(req, {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   // an aborted attempt cancels the in-flight fetch too (a stray .acsm token must not
-  // land for a book the run already gave up on); the deadline wrapper's own checks
-  // guard everything after the fetch
+  // land for a book the run already gave up on). The window the signal cannot reach is
+  // the save below: a deadline firing between the fetch answering and the save finishing
+  // is caught by the aborted checks around trackDownload, which cancel and erase the
+  // stray file; everything after downloadUrl returns is the caller's deadline checks.
   const fetchSignal = signal ? AbortSignal.any([ctrl.signal, signal]) : ctrl.signal;
   let res;
   try {
@@ -117,11 +119,21 @@ export async function downloadAcsm(req, {
 
   const blobUrl = createObjectURL(blob);
   try {
+    if (signal && signal.aborted) return { ok: false, item: null, noWord: true };
     let id = null;
     const ok = await trackDownload(downloads, { url: blobUrl, filename: req.filename, conflictAction: "overwrite" }, {
       timeout: timeoutMs,
       onStart: (mid) => { id = mid; },
     });
+    if (signal && signal.aborted) {
+      // the deadline fired while the save ran (or just before it started): don't leave
+      // a .acsm for a book the run already recorded failed
+      if (id != null) {
+        try { await downloads.cancel(id); } catch { /* already ended */ }
+        try { await downloads.erase({ id }); } catch { /* already gone */ }
+      }
+      return { ok: false, item: null, noWord: true };
+    }
     if (ok === null) {
       if (id != null) {
         // still running after the timeout: stop it, so a late finish can't land under

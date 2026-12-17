@@ -1097,6 +1097,42 @@ test("a deadline that wins stops the detached attempt before its next step", asy
   assert.equal(h.log.aborted, 1);
 });
 
+test("an upload stuck past the deadline cuts the uploads like an unsure Export", async () => {
+  const h = harness({
+    library: { upload: [book("u1"), book("u2")] },
+    kinds: ["upload"],
+    bookTimeoutMs: 50,
+  });
+  h.deps.awaitUpload = () => new Promise(() => {});
+  const r = await runExport(h.deps);
+  assert.equal(r.ended, "upload-unsure", "a deadline's unattributable Export stops the uploads");
+  assert.equal(r.state.u1.status, "failed");
+  assert.match(r.state.u1.error, /didn't finish within 1 minute \(waiting for the Export download\)/);
+  assert.deepEqual(h.log.pressed, ["u1"], "the next upload is not pressed");
+  assert.equal(h.log.aborted, 1);
+});
+
+test("an Export-phase deadline turns on the ?id= guard for later Export fallbacks", async () => {
+  const NOT_FOUND = { ok: false, noAcsm: true, item: { mime: "text/html", fileSize: -1, finalUrl: "https://books.google.com/books/download/x.acsm", status: 404 } };
+  const h = harness({
+    library: { purchase: [book("p1"), book("p2")] },
+    kinds: ["purchase"],
+    bookTimeoutMs: 50,
+    acsm: () => NOT_FOUND,
+  });
+  let awaited = 0;
+  h.deps.awaitUpload = async () => (++awaited === 1
+    ? new Promise(() => {})
+    : { state: "complete", mime: "application/epub+zip", filename: "/d/Play Books/p2 (p2).epub", fileSize: 1000 });
+  const r = await runExport(h.deps);
+  assert.deepEqual(h.log.pressOpts, [{ id: "p1" }, { id: "p2", requireId: true }],
+    "the deadline's unsure counts: the next Export fallback is id-verified");
+  assert.equal(r.state.p1.status, "failed");
+  assert.match(r.state.p1.error, /didn't finish within 1 minute \(waiting for the Export download\)/);
+  assert.equal(r.state.p2.status, "downloaded");
+  assert.equal(r.ended, "done");
+});
+
 test("the deadline's record reports what the cleanup actually did", async () => {
   const stuck = (abortOutcome) => {
     const h = harness({

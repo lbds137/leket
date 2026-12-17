@@ -215,10 +215,17 @@ export function describePageUrl(url) {
 // True for Google-owned hostnames (used to filter diagnostic unmatched download hosts so
 // non-Google downloads in other tabs are excluded from the Play Books manifest). Country
 // domains count too — google.de, google.co.uk, google.com.au and their subdomains — since
-// Play Books serves them wherever a locale points. The TLD is capped at two letters so a
-// made-up "google.ninja" stays out (Google's real ccTLDs are two-letter); the .co.<cc> and
-// .com.<cc> forms cover registry second levels like the UK, Brazil and Australia.
+// Play Books serves them wherever a locale points. Trade-off (r2 review): every
+// google.<two-letter ccTLD> and google.co.<cc>/google.com.<cc> form counts, including
+// ones where Google may not hold the registration — the pattern is a shape, not an
+// allowlist. That is deliberate: these matches only filter diagnostic hosts and classify
+// captcha versus sign-in navigation, never grant downloads, and a per-country allowlist
+// would rot with no payoff at these stakes. The two-letter cap is what keeps made-up
+// long-TLD look-alikes (google.ninja) out.
 const COUNTRY_GOOGLE = /^(?:[a-z0-9-]+\.)*google\.[a-z]{2}$|^(?:[a-z0-9-]+\.)*google\.co\.[a-z]{2}$|^(?:[a-z0-9-]+\.)*google\.com\.[a-z]{2}$/;
+// the same shapes without subdomain labels: what "accounts." + this means a real sign-in
+// host (accounts.google.com, accounts.google.de, …)
+const APEX_COUNTRY_GOOGLE = /^google\.[a-z]{2}$|^google\.co\.[a-z]{2}$|^google\.com\.[a-z]{2}$/;
 export function isGoogleHost(hostname) {
   const h = String(hostname || "").toLowerCase();
   return h === "google.com" || h.endsWith(".google.com")
@@ -237,9 +244,15 @@ export function classifyNavigationUrl(url) {
     if (u.protocol !== "http:" && u.protocol !== "https:") return "other";
     const h = u.hostname.toLowerCase();
     const core = h.startsWith("accounts.") ? h.slice("accounts.".length) : h;
+    if (h.startsWith("accounts.")) {
+      // only the sign-in host itself ends the run: accounts.google.com and its country
+      // apexes. accounts.books.google.com and the like are other Google services with
+      // an accounts. label, not a sign-in wall.
+      const apex = core === "google.com" || APEX_COUNTRY_GOOGLE.test(core);
+      return apex ? "signed-out" : "other";
+    }
     const isGoogle = core === "google.com" || core.endsWith(".google.com") || COUNTRY_GOOGLE.test(core);
     if (!isGoogle) return "other";
-    if (h.startsWith("accounts.")) return "signed-out";
     if (/^\/sorry(?:\/|$)/i.test(u.pathname)) return "captcha";
     return "other";
   } catch {
