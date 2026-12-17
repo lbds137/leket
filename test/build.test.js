@@ -949,7 +949,9 @@ test("an abort during a small save keeps the readable save and lists every attac
   for (const m of manifest) assert.ok((m.error || "").startsWith("not saved"), `${m.filename} is listed unsaved`);
   assert.equal(r.saved, 0);
   assert.equal(r.failed.length, 4);
-  assert.equal(r.leftBehind, 0);
+  // the stop kept all four out of the save: summarize() holds the tab and says so
+  // (a leftBehind of 0 would release it with nothing saved — review round 2)
+  assert.equal(r.leftBehind, 4);
 });
 
 test("a signal already aborted before build() stops the save before it begins", async () => {

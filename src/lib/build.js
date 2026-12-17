@@ -105,7 +105,8 @@ export async function fetchFile(url, { fetchFn = fetch, tries = 5, wait = 3000, 
 // last one seals.
 export async function build(exp, { file, attachments = true, timeZone = "UTC", partLimit, fetchFn, wait, idle,
   // signal: a user stop (the export tab passes it only for streamed saves — the Stop
-  // button; a small save has no button yet)
+  // button; a small save has no button yet). One signal per build: the stop listener
+  // below is not removed when build returns (review round 2)
   concurrency = 2, gap = restBetweenFiles, onProgress = () => {}, onPart, signal = null } = {}) {
   const records = attachments ? attachmentList(exp) : [];
   const stream = !!onPart && records.length > 0;
@@ -288,11 +289,13 @@ export async function build(exp, { file, attachments = true, timeZone = "UTC", p
   const parts = zip.parts();
   await drain(stopped);   // after a stop, only the manifest part is left to hand over
   // leftBehind: records the stop kept out of every part. Retrying the failed parts can't
-  // save them, so a save with any of these isn't complete however the retries go.
+  // save them, so a save with any of these isn't complete however the retries go. A small
+  // save stopped by the signal counts too: summarize() needs the count to hold the tab
+  // and say so, instead of releasing a save where nothing landed (review round 2)
+  const leftBehind = records.filter((r) => r.error === STOP_ERROR).length;
   if (stream) return { parts: handedOff.map(({ name, index }) => ({ name, index })), records,
-    saved: records.length - failed, failed: records.filter((r) => r.error),
-    leftBehind: records.filter((r) => r.error === STOP_ERROR).length };
+    saved: records.length - failed, failed: records.filter((r) => r.error), leftBehind };
   const named = parts.map((blob, i) => ({ blob, index: i + 1,
     name: parts.length === 1 ? `${base}.zip` : `${base}-part${i + 1}-of-${parts.length}.zip` }));
-  return { parts: named, records, saved: records.length - failed, failed: records.filter((r) => r.error), leftBehind: 0 };
+  return { parts: named, records, saved: records.length - failed, failed: records.filter((r) => r.error), leftBehind };
 }

@@ -1460,8 +1460,14 @@ async function scenarios(cdp, downloads) {
       .then((n) => (n >= 2 ? n : false)), "the readable and manifest parts to finish downloading", 30000).catch(soft((e) => e.message));
     check(done >= 2, `discord-save-stop: Chrome finished the readable and manifest parts (${done})`);
     const zips = landed().filter((f) => f.startsWith("discord-smoke-stop"));
-    check(zips.length >= 2 && zips[zips.length - 1].includes("part"), `discord-save-stop: the readable part and the manifest part landed (${zips.join(", ") || "none"})`);
-    const manifestZip = join(downloads, zips[zips.length - 1]);
+    // parts by their own number, not disk order: the manifest is the highest part and
+    // part 1 is the readable one (review round 2: the old last-element pick leaned on
+    // name sorting, and its includes("part") matched every file the scenario makes)
+    const parts = zips.filter((f) => /-part\d+\.zip$/.test(f))
+      .toSorted((a, b) => Number(a.match(/part(\d+)\.zip$/)[1]) - Number(b.match(/part(\d+)\.zip$/)[1]));
+    check(zips.length >= 2 && parts.length === zips.length && parts[0].endsWith("-part1.zip"),
+      `discord-save-stop: the readable part and the manifest part landed (parts: ${parts.join(", ") || "none"})`);
+    const manifestZip = join(downloads, parts.at(-1));
     const manifest = JSON.parse(execFileSync("python3", ["-I", "-c",
       "import json,sys,zipfile; print(zipfile.ZipFile(sys.argv[1]).read(sys.argv[2]).decode())",
       manifestZip, "discord-attachments.json"], { encoding: "utf8" }));
@@ -1470,7 +1476,7 @@ async function scenarios(cdp, downloads) {
     // part seals, so all 8 can be there
     check(stoppedCount >= 1 && stoppedCount <= 8,
       `discord-save-stop: the manifest lists the kept-out attachments unsaved (${stoppedCount} of 8; the hung one is always among them)`);
-    const firstZip = join(downloads, zips[0]);
+    const firstZip = join(downloads, parts[0]);
     const names = JSON.parse(execFileSync("python3", ["-I", "-c",
       "import json,sys,zipfile; print(json.dumps(zipfile.ZipFile(sys.argv[1]).namelist()))", firstZip], { encoding: "utf8" }));
     check(names.includes("discord-smoke-stop-42.json"), `discord-save-stop: the readable part holds the messages json (names: ${names.join(", ")})`);
