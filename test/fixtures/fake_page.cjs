@@ -221,7 +221,7 @@ const lis = msgs.map((m) => el({
 // delay before each Auto-scroll step is recorded in `paces`.
 const AUTO = scenario === "auto";
 // the JUMP variants whose settle loop starts a real climb need the same scroller wiring AUTO gets
-const JUMP_CLIMB = ["e2e", "during-run", "rejump"].includes(process.env.JUMP);
+const JUMP_CLIMB = ["e2e", "during-run", "rejump", "discard-state"].includes(process.env.JUMP);
 const AUTO_LOADS = Number(process.env.AUTO_LOADS_COUNT) || 25;
 let loads = 0, vnow = Date.UTC(2021, 1, 1);
 const paces = [], restNotes = [], restLoads = [];
@@ -527,8 +527,9 @@ const document = {
       if (typeof a.href === "string" && a.href.startsWith("/")) {
         if (process.env.NO_ROUTE !== "1") {
           sandbox.location.pathname = a.href; routed.push(a.href);
-          lis.length = 0; // Discord replaces the viewport with the anchor's page: the old rows unmount
-          loads = 0; // and the history budget restarts from the anchor's position
+          // the route is a fetch away on real Discord: the old page unmounts only once it
+          // lands, and any harvest in between re-collects the still-mounted old rows
+          setTimeout(() => { lis.length = 0; loads = 0; }, 80);
         }
         return;
       }
@@ -789,7 +790,7 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
         const isStop = autoButton().textContent === "Stop";
         if (isStop && !wasStop) saw++;
         wasStop = isStop;
-        if (saw >= (process.env.JUMP === "during-run" ? 2 : 1) && !isStop) break;
+        if (saw >= 1 && !isStop) break;
         await sleep(1);
       }
       while (autoButton().textContent !== "Auto-scroll") await sleep(1);
@@ -802,8 +803,8 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
     if (process.env.JUMP === "during-run") {
       // a climb already going (empty date fields: it climbs toward the very start, so
       // it is still running when the jump lands): the first press asks about what the
-      // climb collected, the second discards it and routes — the settle stops the old
-      // climb gracefully (the Stop button's stop) and the fresh one starts from the anchor
+      // climb collected, the second stops it, discards its chunk and routes — the fresh
+      // climb starts from the anchor
       autoButton().onclick();
       let first = false;
       for (let i = 0; i < 4000 && !first; i++) {
@@ -813,7 +814,9 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
       jumpBox.value = link;
       jumpBtn.onclick();
       const armedLabel = jumpBtn.textContent;
-      jumpBtn.onclick(); // the confirm: discard the climb's island, then route
+      jumpBtn.onclick(); // the confirm: stop the climb, discard, route
+      await mutated(); // the <a>-append harvest, while the old page is still mounted
+      await sleep(100); // the route's fetch lands: the old page unmounts
       const jumped = { id: target, author: users.alice, content: "jumped to" };
       lis.push(el({ id: `chat-messages-${CHANNEL}-${jumped.id}`, parentElement: scrollEl,
         "__reactFiber$x": { memoizedProps: { message: jumped }, return: null } }));
@@ -823,14 +826,15 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
       return void process.stdout.write(JSON.stringify({ armedLabel, ...r }));
     }
     if (process.env.JUMP === "rejump") {
-      // a third press while the second's settle is still in flight: it cancels that
-      // settle (nothing collected yet, so no new ask) and restarts it — one whole climb
-      // runs, from the one route, and saves
+      // a third press while the second's settle is still in flight (the route's fetch
+      // hasn't landed): it cancels that settle — nothing is collected, so no new ask —
+      // and restarts it; one whole climb runs, from the one route, and saves
       jumpBox.value = link;
       jumpBtn.onclick();
       const armedLabel = jumpBtn.textContent;
       jumpBtn.onclick(); // confirm: discard, route, settle in flight
-      jumpBtn.onclick(); // re-press mid-settle: cancels it, routes again
+      jumpBtn.onclick(); // re-press mid-fetch: cancels the settle, routes again
+      await sleep(100); // both fetches land (two unmount timers; the second is a no-op)
       const jumped = { id: target, author: users.alice, content: "jumped to" };
       lis.push(el({ id: `chat-messages-${CHANNEL}-${jumped.id}`, parentElement: scrollEl,
         "__reactFiber$x": { memoizedProps: { message: jumped }, return: null } }));
@@ -838,17 +842,59 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
       return void process.stdout.write(JSON.stringify({ armedLabel, ...(await runAndSave()) }));
     }
     if (process.env.JUMP === "e2e") {
-      // the round-2 flow: with the panel's opening harvest (7 messages) collected, the
-      // first press asks, and the second confirms — discarding them — and routes in place
+      // the round-3 race: after the confirm, the route is a fetch away — the old page
+      // stays mounted long enough for the observer harvest (the <a> append fires one on
+      // real Discord) to re-collect the island the discard just cleared. The first
+      // mutated() models exactly that harvest; the route lands at +80 ms
       jumpBox.value = link;
       jumpBtn.onclick();
       const armedLabel = jumpBtn.textContent;
       jumpBtn.onclick(); // the confirm: discard the island, then route
+      await mutated(); // the <a>-append harvest: re-collects the still-mounted island
+      await sleep(100); // the fetch lands: the old page unmounts
       const jumped = { id: target, author: users.alice, content: "jumped to" };
       lis.push(el({ id: `chat-messages-${CHANNEL}-${jumped.id}`, parentElement: scrollEl,
         "__reactFiber$x": { memoizedProps: { message: jumped }, return: null } }));
       await mutated();
       return void process.stdout.write(JSON.stringify({ armedLabel, ...(await runAndSave()) }));
+    }
+    if (process.env.JUMP === "discard-state") {
+      // a climb ran to its stop-at and SAVED (its result says "as asked"), then the jump
+      // discards the chunk: the new chunk's save must not inherit that reach — its own
+      // climb runs free (the stop-at is cleared), so any reach it reported is inherited
+      dateBox("stop-at").value = process.env.STOP_AT || "2021-01-01";
+      autoButton().onclick();
+      for (let i = 0; i < 4000; i++) { if (i > 10 && autoButton().textContent === "Auto-scroll") break; await sleep(1); }
+      await sleep(50); // the outcome renders a tick after the label flips back
+      await save.onclick();
+      const firstSaveStatus = statusLine().textContent;
+      dateBox("stop-at").value = "";
+      jumpBox.value = link;
+      jumpBtn.onclick();
+      const armedLabel = jumpBtn.textContent; // a saved chunk has nothing unsaved: no ask
+      jumpBtn.onclick(); // the jump: discard the chunk, provenance included, route
+      await mutated(); // the <a>-append harvest, while the old page is still mounted
+      await sleep(100); // the fetch lands
+      const jumped = { id: target, author: users.alice, content: "jumped to" };
+      lis.push(el({ id: `chat-messages-${CHANNEL}-${jumped.id}`, parentElement: scrollEl,
+        "__reactFiber$x": { memoizedProps: { message: jumped }, return: null } }));
+      await mutated();
+      for (let i = 0; i < 4000; i++) { if (i > 10 && autoButton().textContent === "Auto-scroll") break; await sleep(1); }
+      await sleep(50);
+      await save.onclick();
+      const d = JSON.parse(posted.data.json);
+      return void process.stdout.write(JSON.stringify({
+        armedLabel, firstSaveStatus, status: statusLine().textContent, startAt: dateBox("start-at").value,
+        reached_since: d.reached_since ?? null, hiddenGroups: (d.hidden_groups?.groups || []).length,
+      }));
+    }
+    if (process.env.JUMP === "during-save") {
+      // a Save in flight disables Jump: an armed press during the handover would
+      // otherwise discard past savedCount's bookkeeping (round 3)
+      const saving = save.onclick();
+      const disabledDuringSave = jumpBtn.disabled;
+      await saving;
+      return void process.stdout.write(JSON.stringify({ disabledDuringSave, armedLabel: jumpBtn.textContent }));
     }
     if (process.env.JUMP === "close-during-settle") {
       // nothing unsaved (a save just completed), so Jump routes at once and the settle
@@ -876,7 +922,8 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
       jumpBox.value = link;
       jumpBtn.onclick();
       const armedLabel = jumpBtn.textContent; // the pre-route ask (7 collected)
-      jumpBtn.onclick(); // the confirm: discard, route
+      jumpBtn.onclick(); // the confirm: discard, route (fetch in flight)
+      await sleep(100); // the fetch lands: the old page unmounts, the anchor never renders
       const neighbour = { id: String(BigInt(target) + 1n), author: users.alice, content: "a neighbour" };
       lis.push(el({ id: `chat-messages-${CHANNEL}-${neighbour.id}`, parentElement: scrollEl,
         "__reactFiber$x": { memoizedProps: { message: neighbour }, return: null } }));

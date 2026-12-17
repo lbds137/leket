@@ -123,6 +123,8 @@ const WARM = [
   ["dm", [], { BRIDGE: "1", JUMP: "e2e" }],
   ["dm", [], { BRIDGE: "1", JUMP: "during-run" }],
   ["dm", [], { BRIDGE: "1", JUMP: "rejump" }],
+  ["dm", [], { BRIDGE: "1", JUMP: "discard-state" }],
+  ["dm", [], { JUMP: "during-save" }],
   ["dm", [], { JUMP: "close-during-settle", NO_ROUTE: "1" }],
   ["dm", [], { JUMP: "stall", JUMP_SKEW: "1" }],
   ["dm", [], { JUMP: "fallback-empty", NO_ROUTE: "1", JUMP_SKEW: "1" }],
@@ -450,6 +452,27 @@ test("when the route lands but the anchor never renders, the reload is offered a
   assert.equal(page.assignBefore, null, "nothing navigates while the offer waits");
   assert.equal(page.assignAfter, "https://discord.com/channels/@me/600/797253304320000000", "the armed press reloads onto the jump");
   assert.equal(JSON.parse(page.intentAfter).day, "2021-01-09", "the intent rides the reload");
+});
+
+test("the confirmed discard resets the whole chunk's provenance, not just its messages", async () => {
+  // a climb ran to its stop-at and saved ("as asked"), then the jump started a new
+  // chunk with no stop-at: a reach in its save would be the discarded climb's, inherited
+  const page = await runPage("dm", [], { BRIDGE: "1", JUMP: "discard-state" });
+  assert.equal(page.armedLabel, "Jump", "a saved chunk has nothing unsaved, so no ask");
+  assert.match(page.firstSaveStatus, /as asked/, "the first chunk did reach its stop-at");
+  assert.equal(page.reached_since, null, "the new chunk inherits no reached_since");
+  assert.equal(page.hiddenGroups, 0, "the new chunk inherits no blocked/ignored groups");
+  assert.doesNotMatch(page.status, /as asked/, "the save reports no reach from the discarded chunk");
+  assert.doesNotMatch(page.status, /from page text only/, "the save counts no discarded rows' page-text provenance");
+  assert.doesNotMatch(page.status, /WOULD NOT OPEN/, "the save reports no groups from the discarded page");
+  assert.match(page.status, /the start was not reached/, "the new chunk's own climb ran to its own end");
+  assert.equal(page.startAt, "2021-01-09");
+});
+
+test("a Save in flight disables Jump", async () => {
+  const page = await runPage("dm", [], { JUMP: "during-save" });
+  assert.equal(page.disabledDuringSave, true, "no armed press can land mid-handover");
+  assert.equal(page.armedLabel, "Jump", "the save disarms any standing ask");
 });
 
 test("with nothing collected, the fallback reloads without asking", async () => {

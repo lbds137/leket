@@ -853,6 +853,7 @@
   const pendingJump = jumpIntent();
   if (pendingJump && pendingJump.channel === CHANNEL && Date.now() - pendingJump.at < 600000) {
     startAt.value = pendingJump.day;
+    dateCheck(); // the fill goes through the one writer, like the in-place path's
     announce(`Jumped to ${pendingJump.day}: “start at” is filled — press Auto-scroll to climb from there.`);
   }
   clearJump();
@@ -863,8 +864,8 @@
   // the armed ask (round 2, one state for both): >0 while Jump owes a confirmation —
   // before the route (discard the pre-jump harvest, then jump in place) or after a route
   // that gave up (discard what the partial page collected, then reload there). The count
-  // shows on the button until a press confirms or the field is edited; it can drift as a
-  // running climb collects more, and the armed press discards whatever actually stands
+  // shows on the button until a press confirms or the field is edited; Auto-scroll and
+  // Save disarm it too, because both change what a confirming press would throw away
   const armJump = (n, target, anchor, reload) => {
     jumpArmed = n; armedTarget = target; armedAnchor = anchor; armedReload = reload;
     jumpBtn.textContent = `Jump and discard ${n} ${n === 1 ? "message" : "messages"}?`;
@@ -876,6 +877,27 @@
     // panel in this tab (no reload) finds nothing to announce
   };
   let jumpArmed = 0, armedTarget = "", armedAnchor = "", armedReload = false;
+  const disarmJump = () => {
+    if (!jumpArmed) return;
+    jumpArmed = 0; armedTarget = ""; armedAnchor = ""; armedReload = false;
+    jumpBtn.textContent = "Jump";
+    clearJump();
+  };
+  // the confirmed discard resets the whole chunk, not just the messages: the provenance
+  // (reached_*, the page-text-only count), the blocked/ignored map and any held Save
+  // result belong to the island too — a new chunk that inherited them would report
+  // reaches it never made and rows it never had (review round 3)
+  function resetChunk() {
+    seen.clear();
+    savedCount = 0;
+    fromDom = 0;
+    hidden.clear();
+    reachedStart = false;
+    reachedSince = null;
+    statusHold = null;
+    render();
+    syncButtons();
+  }
   // in place: the route changes, the message renders (the observer sees it), the climb
   // starts from it — the jump was the press. A climb already running stops first (the
   // same graceful stop the Stop button gives), and the next tick starts the fresh one.
@@ -891,7 +913,20 @@
       if (Date.now() - started > 20000) return giveUp();
       if (location.pathname !== target || !seen.has(anchor)) { jumpSettleTimer = setTimeout(settle, 250); return; }
       if (timer || pausedHidden) { autoBtn.click(); jumpSettleTimer = setTimeout(settle, 250); return; }
+      // the anchor page is the mounted one: anything harvested while the route's fetch
+      // was in flight belonged to the old view, so the chunk resets again here, and this
+      // harvest collects the new page (round 3 — the confirm's discard alone loses the
+      // race to the observer)
+      resetChunk();
+      const problem = dateProblem();
+      if (problem) { // the fill fixed "start at", but "stop at" can still block the climb: say so
+        clearJump();
+        announce(`Jump moved the view, but the climb didn't start: ${problem}`);
+        jumpSettleTimer = null;
+        return;
+      }
       clearJump();
+      harvest(); // the anchor page is mounted but maybe not yet observed: collect it now
       autoBtn.click(); // idle: the climb starts from the anchor
       jumpSettleTimer = null;
     };
@@ -917,7 +952,10 @@
         location.assign(`${location.origin}${t}`); // origin, not a hardcoded host: ptb./canary tabs reload onto themselves
         return;
       }
-      seen.clear(); savedCount = 0; syncButtons(); // the confirmed discard: the chunk starts at the jump day
+      // the climb stops before the discard: while the route's fetch is in flight its
+      // harvests would refill the old rows (round 3). The chunk resets whole (above).
+      if (timer || pausedHidden) autoBtn.click();
+      resetChunk();
       startSettle(t, anchor);
       return;
     }
@@ -935,15 +973,12 @@
     const target = `/channels/${GUILD}/${CHANNEL}/${m[3]}`;
     const pre = unsaved();
     if (pre > 0) { armJump(pre, target, m[3], false); return; } // nothing routes before the ask
+    resetChunk(); // a saved chunk's provenance doesn't ride into the new chunk either
     startSettle(target, m[3]);
   });
   jumpBox.addEventListener("input", () => {
     if (jumpError.textContent) { jumpError.textContent = ""; jumpSay(false); }
-    if (jumpArmed) { // a new link disarms the ask, and its reload intent with it
-      jumpArmed = 0; armedTarget = ""; armedAnchor = ""; armedReload = false;
-      jumpBtn.textContent = "Jump";
-      clearJump();
-    }
+    disarmJump(); // a new link disarms the ask, and its reload intent with it
   });
   // whether the export tab downloads the attachments into the zip too
   const withFiles = document.createElement("label");
@@ -1136,6 +1171,7 @@
     document.addEventListener("visibilitychange", onVisibilityChange);
   }
   const autoBtn = btn("Auto-scroll", () => {
+    disarmJump(); // climbing on changes what a confirming Jump press would discard
     if (timer || pausedHidden) {
       stopAuto();
       announce(`Auto-scroll stopped, ${seen.size} message${seen.size === 1 ? "" : "s"}.`);
@@ -1369,6 +1405,7 @@
   // save twice, and an earlier Save finishing last would undercount what is saved
   const saveBtn = btn("Save", async () => {
     if (saving) return;
+    disarmJump(); // saving the island changes what a confirming Jump press would discard
     saving = true;
     syncButtons();
     try {
@@ -1420,6 +1457,11 @@
     saveBtn.disabled = saving || seen.size === 0;
     saveBtn.style.opacity = saveBtn.disabled ? "0.5" : "";
     saveBtn.style.cursor = saveBtn.disabled ? "not-allowed" : "pointer";
+    // Jump too: an armed press mid-save would discard past savedCount's bookkeeping and
+    // leave Close unable to warn about the new chunk until it regrew (round 3)
+    jumpBtn.disabled = saving;
+    jumpBtn.style.opacity = saving ? "0.5" : "";
+    jumpBtn.style.cursor = saving ? "not-allowed" : "pointer";
     const n = unsaved();
     if (n === 0) closeArmed = false;
     closeBtn.textContent = closeArmed ? `Close and discard ${n} ${n === 1 ? "message" : "messages"}?` : "Close";
