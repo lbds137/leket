@@ -339,9 +339,15 @@ test("the date fields are date pickers, each in a visible label naming it", asyn
   const page = await runPage("dm", [], { START_AT: "2021-01-04" });
   const picker = { type: "date", min: "2015-01-01", max: "9999-12-31" };
   assert.deepEqual(page.fieldLabels, [
-    { words: "start at (optional, a UTC day)", name: "start-at", ...picker },
-    { words: "stop at (optional, a UTC day)", name: "stop-at", ...picker },
+    { words: "start at (optional, a UTC day) — this save’s newest edge", name: "start-at", ...picker },
+    { words: "stop at (optional, a UTC day) — the oldest day kept", name: "stop-at", ...picker },
   ]);
+  // the labels name the ends of history (TASK-114): start-at is the newest edge and
+  // stop-at the oldest day kept, and the panel states the walk direction in one line
+  assert.ok(
+    page.panelNotes.some((t) => /walks from your newest messages toward the oldest/.test(t)),
+    `the panel says the climb direction; notes were: ${JSON.stringify(page.panelNotes)}`,
+  );
   // the labelled start field is the one the save reads
   assert.equal(page.export.start_at, "2021-01-04");
   assert.equal(page.dateError, "");
