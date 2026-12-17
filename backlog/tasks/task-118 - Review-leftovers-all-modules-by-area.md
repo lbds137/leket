@@ -1,0 +1,51 @@
+---
+id: TASK-118
+title: 'Review leftovers: all modules, by area'
+status: To Do
+assignee: []
+created_date: '2026-12-17T20:11:00Z'
+labels:
+  - review-lows
+dependencies: []
+priority: low
+ordinal: 133000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Small leftovers from reviews of merged PRs, gathered here so they are visible. The lines were copied from the carried-lows list on 2026-12-17 and not re-checked against the code.
+
+How to use it: a PR that touches one of these areas can take any of its lines. Tick a line when it ships (add the PR number) or when it is declined (add the reason). Check the line against the code first; a line marked "not confirmed" needs that most. The task is done when every line is ticked.
+
+- [ ] L001 messenger docs: mark the Discord-mirror wording in docs/messenger-spec.md (:240, :264) as historical (optional).
+- [ ] L002 reddit: update the header comment of src/modules/reddit/prepare.js:9 ("is the spec, as-is").
+- [ ] L002 reddit: consider /api/morechildren.json (about 100 ids per call) for the Path 2 child fetches, if it works signed in from the extension.
+- [ ] L002 reddit: confirm in real Chrome that the worker survives a 60 s first fetch plus the 60 s branch budget; consider showing stopReason or progress.
+- [ ] L002 reddit: move the repeated residual-more, sibling-coverage and long parameter lists in followMore into helpers.
+- [ ] L002 reddit: optionally leave a count-1 more marker when attachSubtree drops a subtree, so notFetched() still counts it.
+- [ ] L003 claude-sessions: comment on renameAll's first-item stop (rename.js:263): why it says "Nothing else was sent."
+- [ ] L003 claude-sessions: renameAll fills failed[] on a first-item uncertain stop while deleteAll and archiveAll return it empty; align if the UI is unified.
+- [ ] L003 claude-sessions: optionally test a mid-run origin stop with an earlier timeoutNotObserved item.
+- [ ] L004 messenger: hasAdminCta (read.js:101) treats any array as true, including [0, 0]; use i64(v) > 0n and pin it.
+- [ ] L004 messenger: isSenderlessAdmin (read.js:125, collector.js:150, :673) reads a sender_id that hasn't loaded yet as senderless; document it or require "0".
+- [ ] L004 messenger: test the DOM adminNotice (collector.js:1048-1051) with sender_id null.
+- [ ] L004 messenger: optionally pin the video-harvest externalAbort catch (collector.js:1188).
+- [ ] L005 smoke chat: reword the pass-2 wired() comment (keep the call as a guard), and the "stale or unwired" message so it points at the hook; mark the first paragraph of TASK-100's notes superseded.
+- [ ] L006 smoke chat: the read-backs after __releaseTabsGet() can run before the page's late-prefill decision (both passes); this needs a completion signal that also fires on the skip path, so product code.
+- [ ] L009 discord: render()'s release check runs only when unsaved() > 0 (collector.js:686), so a held Save result may never be released; this reopens the TASK-87 hold contract, so decide that first.
+- [ ] L010 discord: optional "+K new since save" suffix on the held result (it would also answer L009).
+- [ ] L012 popup: tabless opens should return a message matching the bare open (commands.js:70, :81).
+- [ ] L012 popup: disable or relabel a stay button after a successful background open (popup.js:28-29), so a second click doesn't open a duplicate page.
+- [ ] L012 youtube: on auto-start, also check that the window is focused, or document the trade-off (page.js:66).
+- [ ] L012 smoke: clean up or note the second save's downloads, and optionally cover #bg-tab-note hidden on a bare open.
+- [ ] L013 playbooks: let a navigated purchase or family Export also set requireExportId, or cut uploads after their first navigation (run.js).
+- [ ] L013 playbooks: unit test for { noDownload: true, tabCrashed: true } from awaitUpload; smoke cover for a closed or crashed tab if feasible.
+- [ ] L013 playbooks: recognize Google country domains in classifyNavigationUrl and isGoogleHost (urls.js).
+- [ ] L013 playbooks: say in the mismatchedId and missingId errors that Chrome may have saved the refused file in the main Downloads folder.
+
+Waiting on something, so not for pickup yet:
+- [ ] L007 release tests: share the scratch helper once a third test file needs it.
+- [ ] L008 media: normalize string counts only if a caller ever sends one.
+- [ ] L011 playbooks: narrow fromBookHost once the live download hosts are confirmed.
+<!-- SECTION:DESCRIPTION:END -->
