@@ -811,12 +811,15 @@
   // the climb starts from it, the chunked save's "jump to a search result first" step in
   // one press. The link's message id fills "start at" with its UTC day (the chunk's
   // newest edge). The move routes the way Discord routes a click on one of its own links:
-  // a same-origin anchor click, which its router handles in place, so the panel and what
-  // it collected survive. If the route hasn't landed after 20 s (a synthetic click can be
-  // ignored), Jump offers the reload armed, the way Close offers a discard: with messages
-  // collected, one more press confirms and reloads the tab there — the intent then
-  // carries the day to the next panel, which fills "start at" and says so, with one press
-  // of Auto-scroll left to the user; with nothing collected it reloads at once.
+  // a same-origin anchor click, which its router handles in place, so the panel survives.
+  // With messages already collected (the panel harvests the view when it opens — usually
+  // the newest page), Jump first asks the way Close asks: one more press discards them
+  // and jumps, because riding them into the new chunk would leave an unflagged gap and
+  // silence the start-at gap warning (round 2). If the route hasn't landed after 20 s (a
+  // synthetic click can be ignored), the same armed ask offers the reload instead — the
+  // intent then carries the day to the next panel, which fills "start at" and says so,
+  // with one press of Auto-scroll left to the user; with nothing collected it reloads or
+  // jumps at once.
   const JUMP_LINK = /^https?:\/\/(?:ptb\.|canary\.)?discord(?:app)?\.com\/channels\/(@me|\d+)\/(\d+)\/(\d+)\/?(?:[?#].*)?$/;
   const jumpError = document.createElement("div");
   jumpError.id = "leket-jump-error";
@@ -857,20 +860,65 @@
   // both before a stray tick could click the button under the user (round 1)
   let jumpSettleTimer = null;
   const cancelJumpSettle = () => { if (jumpSettleTimer) { clearTimeout(jumpSettleTimer); jumpSettleTimer = null; } };
-  // the armed reload offer (round 1): >0 once the in-place route gave up with messages
-  // collected; the count shows on the button until a press reloads or the field is edited
-  let jumpArmed = 0, armedTarget = "";
+  // the armed ask (round 2, one state for both): >0 while Jump owes a confirmation —
+  // before the route (discard the pre-jump harvest, then jump in place) or after a route
+  // that gave up (discard what the partial page collected, then reload there). The count
+  // shows on the button until a press confirms or the field is edited; it can drift as a
+  // running climb collects more, and the armed press discards whatever actually stands
+  const armJump = (n, target, anchor, reload) => {
+    jumpArmed = n; armedTarget = target; armedAnchor = anchor; armedReload = reload;
+    jumpBtn.textContent = `Jump and discard ${n} ${n === 1 ? "message" : "messages"}?`;
+    announce(reload
+      ? "Discord didn't move to that message. Press Jump again to reload the page there — collected messages would be discarded; edit the field to stay."
+      : `Jump starts a new chunk at that message — the ${n} collected so far would be discarded. Press Jump again to go; edit the field to stay.`);
+    // the intent lives exactly as long as the offer (plus a settle in flight): it rides
+    // the reload press, and dies with the offer — edited away or closed — so a later
+    // panel in this tab (no reload) finds nothing to announce
+  };
+  let jumpArmed = 0, armedTarget = "", armedAnchor = "", armedReload = false;
+  // in place: the route changes, the message renders (the observer sees it), the climb
+  // starts from it — the jump was the press. A climb already running stops first (the
+  // same graceful stop the Stop button gives), and the next tick starts the fresh one.
+  const startSettle = (target, anchor) => {
+    const started = Date.now();
+    const giveUp = () => {
+      const n = unsaved();
+      if (n === 0) { location.assign(`${location.origin}${target}`); return; } // nothing collected to lose
+      armJump(n, target, anchor, true);
+    };
+    const settle = () => {
+      if (closed) return; // the panel is gone; nothing left to drive
+      if (Date.now() - started > 20000) return giveUp();
+      if (location.pathname !== target || !seen.has(anchor)) { jumpSettleTimer = setTimeout(settle, 250); return; }
+      if (timer || pausedHidden) { autoBtn.click(); jumpSettleTimer = setTimeout(settle, 250); return; }
+      clearJump();
+      autoBtn.click(); // idle: the climb starts from the anchor
+      jumpSettleTimer = null;
+    };
+    // Discord routes a same-origin link click in place; this is that click
+    const a = document.createElement("a");
+    a.href = target;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    settle();
+  };
   const jumpBtn = btn("Jump", () => {
     cancelJumpSettle();
-    if (jumpArmed) { // the armed offer: this press reloads onto the jump
-      const t = armedTarget;
-      jumpArmed = 0; armedTarget = "";
+    if (jumpArmed) { // the armed ask: this press discards and jumps
+      const t = armedTarget, anchor = armedAnchor, reload = armedReload;
+      jumpArmed = 0; armedTarget = ""; armedAnchor = ""; armedReload = false;
       jumpBtn.textContent = "Jump";
-      // the intent is rewritten here so its 10-minute window runs from this press —
-      // an offer that stood a while must still read as fresh in the reloaded panel
-      try { sessionStorage.setItem("leket-jump", JSON.stringify({ channel: CHANNEL, day: startAt.value, at: Date.now() })); }
-      catch { /* the reload then just finds nothing */ }
-      location.assign(`${location.origin}${t}`); // origin, not a hardcoded host: ptb./canary tabs reload onto themselves
+      if (reload) { // the route already failed once: reload onto the jump
+        // the intent is rewritten here so its 10-minute window runs from this press —
+        // an offer that stood a while must still read as fresh in the reloaded panel
+        try { sessionStorage.setItem("leket-jump", JSON.stringify({ channel: CHANNEL, day: startAt.value, at: Date.now() })); }
+        catch { /* the reload then just finds nothing */ }
+        location.assign(`${location.origin}${t}`); // origin, not a hardcoded host: ptb./canary tabs reload onto themselves
+        return;
+      }
+      seen.clear(); savedCount = 0; syncButtons(); // the confirmed discard: the chunk starts at the jump day
+      startSettle(t, anchor);
       return;
     }
     const m = jumpBox.value.trim().match(JUMP_LINK);
@@ -885,41 +933,17 @@
     try { sessionStorage.setItem("leket-jump", JSON.stringify({ channel: CHANNEL, day, at: Date.now() })); }
     catch { /* the reload path then just won't fill the field */ }
     const target = `/channels/${GUILD}/${CHANNEL}/${m[3]}`;
-    const started = Date.now();
-    const giveUp = () => {
-      const n = unsaved();
-      if (n === 0) { location.assign(`${location.origin}${target}`); return; } // nothing collected to lose
-      jumpArmed = n;
-      armedTarget = target;
-      jumpBtn.textContent = `Jump and discard ${n} ${n === 1 ? "message" : "messages"}?`;
-      announce("Discord didn't move to that message. Press Jump again to reload the page there — collected messages would be discarded; edit the field to stay.");
-      // the intent lives exactly as long as the offer: it rides the armed press's
-      // reload, and dies with the offer — edited away or closed — so a later panel
-      // in this tab (no reload) finds nothing to announce
-    };
-    // in place: the route changes, the message renders (the observer sees it), the climb
-    // starts from it — the jump was the press. A climb already running stops first (the
-    // same graceful stop the Stop button gives), and the next tick starts the fresh one.
-    const settle = () => {
-      if (closed) return; // the panel is gone; nothing left to drive
-      if (Date.now() - started > 20000) return giveUp();
-      if (location.pathname !== target || !seen.has(m[3])) { jumpSettleTimer = setTimeout(settle, 250); return; }
-      if (timer || pausedHidden) { autoBtn.click(); jumpSettleTimer = setTimeout(settle, 250); return; }
-      clearJump();
-      autoBtn.click(); // idle: the climb starts from the anchor
-      jumpSettleTimer = null;
-    };
-    // Discord routes a same-origin link click in place; this is that click
-    const a = document.createElement("a");
-    a.href = target;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    settle();
+    const pre = unsaved();
+    if (pre > 0) { armJump(pre, target, m[3], false); return; } // nothing routes before the ask
+    startSettle(target, m[3]);
   });
   jumpBox.addEventListener("input", () => {
     if (jumpError.textContent) { jumpError.textContent = ""; jumpSay(false); }
-    if (jumpArmed) { jumpArmed = 0; armedTarget = ""; jumpBtn.textContent = "Jump"; clearJump(); } // a new link disarms the offer, and its reload intent with it
+    if (jumpArmed) { // a new link disarms the ask, and its reload intent with it
+      jumpArmed = 0; armedTarget = ""; armedAnchor = ""; armedReload = false;
+      jumpBtn.textContent = "Jump";
+      clearJump();
+    }
   });
   // whether the export tab downloads the attachments into the zip too
   const withFiles = document.createElement("label");
