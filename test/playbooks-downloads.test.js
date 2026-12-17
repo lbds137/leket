@@ -188,6 +188,55 @@ test("downloadAcsm cancels and erases a download that times out after starting",
   assert.equal(d.listeners.changed.size, 0, "onChanged listener is removed after timeout");
 });
 
+test("downloadAcsm drops the save when the external signal aborted before it started", async () => {
+  const d = fakeDownloads();
+  const ctrl = new AbortController();
+  ctrl.abort();
+  const r = await downloadAcsm(
+    { url: "https://books.google.com/books/download/a-epub.acsm?id=v1", filename: "Play Books/A (v1).acsm" },
+    {
+      downloads: d.api,
+      fetchImpl: async (url) => fakeResponse({ status: 200, contentType: "application/vnd.adobe.adept+xml", url, body: "<acsm/>" }),
+      createObjectURL: () => "blob:x",
+      revokeObjectURL: () => {},
+      signal: ctrl.signal,
+    },
+  );
+  assert.deepEqual(r, { ok: false, item: null, noWord: true });
+  assert.deepEqual(d.calls.download, [], "no download starts for an already-aborted attempt");
+  assert.deepEqual(d.calls.cancel, []);
+  assert.deepEqual(d.calls.erase, []);
+});
+
+test("downloadAcsm cancels and erases a save that lands after the deadline fired", async () => {
+  const d = fakeDownloads({
+    onDownload: async (_req, store) => {
+      store[7] = { id: 7, state: "in_progress" };
+      return 7;
+    },
+  });
+  const ctrl = new AbortController();
+  const p = downloadAcsm(
+    { url: "https://books.google.com/books/download/a-epub.acsm?id=v1", filename: "Play Books/A (v1).acsm" },
+    {
+      downloads: d.api,
+      fetchImpl: async (url) => fakeResponse({ status: 200, contentType: "application/vnd.adobe.adept+xml", url, body: "<acsm/>" }),
+      createObjectURL: () => "blob:late",
+      revokeObjectURL: () => {},
+      signal: ctrl.signal,
+    },
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(d.calls.download.length, 1, "the save started before the deadline fired");
+  ctrl.abort();
+  d.store[7] = { id: 7, state: "complete" };
+  d.emitChanged({ id: 7, state: { current: "complete" } });
+  const r = await p;
+  assert.deepEqual(r, { ok: false, item: null, noWord: true }, "a save that lands into a fired deadline is dropped");
+  assert.deepEqual(d.calls.cancel, [7], "the stray .acsm is cancelled");
+  assert.deepEqual(d.calls.erase, [{ id: 7 }], "and its history entry erased");
+});
+
 test("downloadAcsm marks a rejected downloads.download() as refused, distinct from interrupted", async () => {
   const refusedD = fakeDownloads({
     onDownload: () => Promise.reject(new Error("Download blocked")),

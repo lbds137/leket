@@ -44,6 +44,7 @@
 // pass. CI runs it on every pull request (.github/workflows/ci.yml), against the
 // unzipped release zip (tools/release.js), so a file the release leaves out fails here.
 import { spawn, execFileSync } from "node:child_process";
+import http from "node:http";
 import zlib from "node:zlib";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -461,6 +462,34 @@ const SMOKE_PB_UPLOAD_BASE = "https://books.googleusercontent.com/books/content?
 const SMOKE_PB_PLAIN_BASE = "https://books.google.com/books/download/plain-";
 // a purchase whose direct ACSM URLs 404 yet whose Export dialog serves an ADEPT ACSM
 const SMOKE_PB_EXPORT_ACSM_BASE = "https://books.google.com/books/download/export-";
+// a real download that started and never finishes: its bytes trickle from a local
+// server (headers arrive, the body crawls), so a chrome.downloads entry sits
+// in_progress and the playbooks deadline scenario's cancel has something real to
+// cancel — a parked Fetch request never becomes a download at all. The download's
+// URL masquerades as a books.google.com one because the watcher's claim gate
+// (fromBookHost) only claims book-host downloads, and a real stalled export is a
+// book-host download; the interceptor rewrites the request to the local socket
+const stallServer = http.createServer((req, res) => {
+  console.log(`smoke: stall server got ${req.url} from ${req.socket.remoteAddress}`);
+  res.writeHead(200, {
+    "content-type": "application/epub+zip",
+    "content-disposition": `attachment; filename="Smoke Deadline Stall.epub"`,
+    "content-length": String(64 * 1024 * 1024),
+  });
+  let timer;
+  const write = () => {
+    if (res.writableEnded || res.destroyed) return;
+    res.write("PK");
+    timer = setTimeout(write, 100);
+  };
+  timer = setTimeout(write, 20);
+  req.on("close", () => clearTimeout(timer));
+});
+await new Promise((resolve) => stallServer.listen(0, "127.0.0.1", resolve));
+const PB_STALL_ORIGIN = `http://127.0.0.1:${stallServer.address().port}`;
+const PB_STALL_LOCAL = `${PB_STALL_ORIGIN}/smoke-stall.epub?id=spX`;
+// the anchor target and downloads.search key: what the page and the watcher see
+const PB_STALL_URL = "https://books.google.com/books/download/stall-spX.epub?id=spX";
 const pbCard = (id, title) => `<div class="card ebook"><div id="title-${id}"></div><a class="card-link" href="/books/reader?id=${id}"></a>`
   + `<div class="below-cover"><div class="bottompanel"><div class="metadata"><a class="title">${title}</a><div class="author">Smoke Author</div>`
   + `<button class="overflow" aria-label="More options" aria-describedby="title-${id}"><span>more_vert</span></button></div></div></div></div>`;
@@ -488,6 +517,7 @@ const act = (what) => {
   if (what === "trap") trap();
   else if (what === "dialog") openDialog(current);
   else if (what === "download") { const a = document.createElement("a"); a.href = ${JSON.stringify(SMOKE_PB_UPLOAD_BASE)} + current; document.body.appendChild(a); a.click(); a.remove(); }
+  else if (what === "download-stall") { const a = document.createElement("a"); a.href = ${JSON.stringify(PB_STALL_URL)}; document.body.appendChild(a); a.click(); a.remove(); }
   else if (what === "download-books") { const a = document.createElement("a"); a.href = ${JSON.stringify(SMOKE_PB_PLAIN_BASE)} + current + ".epub?id=" + current; document.body.appendChild(a); a.click(); a.remove(); }
   else if (what === "download-acsm") { const a = document.createElement("a"); a.href = ${JSON.stringify(SMOKE_PB_EXPORT_ACSM_BASE)} + current + "-epub.acsm?id=" + current; document.body.appendChild(a); a.click(); a.remove(); }
   else if (what === "navigate") { location.href = "https://books.googleusercontent.com/smoke-nav-page?secret=1"; }
@@ -581,6 +611,20 @@ const pbPurchases = pbLibrary("Smoke library purchases", PB_FIRST_100, {
 // uncapped purchases fixture (no leket-poll-ms) for real wall-clock ACSM pacing + Stop probes
 let pbUncapped = false;
 const pbPurchasesUncapped = pbLibrary("Smoke library purchases uncapped", [["spA", "Smoke Purchase A"], ["spB", "Smoke Purchase B"]], { pollMs: null });
+// deadline fixture: two DRM-free purchases (their ACSMs 404, so both fall back to
+// Export); the first's Export download never answers, so the page's per-book deadline
+// has to fire, cancel and erase it, and let the second (id-verified) export
+let pbDeadline = false;
+const pbPurchasesDeadline = pbLibrary("Smoke library purchases", [["spX", "Smoke Deadline Stall"], ["spY", "Smoke Deadline Next"]], {
+  menus: {
+    spX: [["Read", "trap"], ["Export", "dialog"]],
+    spY: [["Read", "trap"], ["Export", "dialog"]],
+  },
+  dialogs: {
+    spX: [["Export as EPUB", "download-stall"], ["Export as PDF", "trap"]],
+    spY: [["Export as EPUB", "download-books"], ["Export as PDF", "trap"]],
+  },
+});
 // uploads: su1 exports (Delete sits in its menu too); su2's menu is in a language Leket
 // doesn't know, its last item a trap; su3's "Export" opens a dialog with no PDF or EPUB
 // action — a primary trap, and a plain trap before its Cancel; su4 is a Hebrew menu and
@@ -690,7 +734,7 @@ const WEB = new Map([
   [YOUTUBE_WATCH_MOVES, { type: "text/html", body: youtubePage }],
   [YOUTUBE_WATCH_SUPERSEDED, { type: "text/html", body: youtubePage }],
   [PB_HOME, { type: "text/html", body: html("Smoke library") }],
-  [PB_PURCHASES, () => ({ type: "text/html", body: pbUncapped ? pbPurchasesUncapped : pbPurchases })],
+  [PB_PURCHASES, () => ({ type: "text/html", body: pbDeadline ? pbPurchasesDeadline : pbUncapped ? pbPurchasesUncapped : pbPurchases })],
   [PB_UPLOADS, { type: "text/html", body: pbUploads }],
   [PB_FAMILY, { type: "text/html", body: pbFamily }],
   [pbAcsm("spA", "epub", "Smoke Purchase A"), { type: "application/vnd.adobe.adept+xml", body: ACSM_BODY }],
@@ -712,6 +756,12 @@ const WEB = new Map([
   [pbAcsm("spD", "epub", "Smoke Purchase Plain"), { status: 404, type: "text/html", body: html("not found") }],
   [pbAcsm("spD", "pdf", "Smoke Purchase Plain"), { status: 404, type: "text/html", body: html("not found") }],
   [`${SMOKE_PB_PLAIN_BASE}spD.epub?id=spD`, { type: "application/epub+zip", disposition: 'attachment; filename="Smoke Purchase Plain.epub"', body: "PK smoke plain epub" }],
+  // the deadline fixture's books (plain-spX's request is parked in HANGS, never routed)
+  [pbAcsm("spX", "epub", "Smoke Deadline Stall"), { status: 404, type: "text/html", body: html("not found") }],
+  [pbAcsm("spX", "pdf", "Smoke Deadline Stall"), { status: 404, type: "text/html", body: html("not found") }],
+  [pbAcsm("spY", "epub", "Smoke Deadline Next"), { status: 404, type: "text/html", body: html("not found") }],
+  [pbAcsm("spY", "pdf", "Smoke Deadline Next"), { status: 404, type: "text/html", body: html("not found") }],
+  [`${SMOKE_PB_PLAIN_BASE}spY.epub?id=spY`, { type: "application/epub+zip", disposition: 'attachment; filename="Smoke Deadline Next.epub"', body: "PK smoke deadline epub" }],
   [pbAcsm("spE", "epub", "Smoke Purchase Export ACSM"), { status: 404, type: "text/html", body: html("not found") }],
   [pbAcsm("spE", "pdf", "Smoke Purchase Export ACSM"), { status: 404, type: "text/html", body: html("not found") }],
   [`${SMOKE_PB_EXPORT_ACSM_BASE}spE-epub.acsm?id=spE`, { type: "application/vnd.adobe.adept+xml", disposition: 'attachment; filename="Smoke Purchase Export ACSM-epub.acsm"', body: ACSM_BODY.replace("smoke", "smoke-export-acsm") }],
@@ -915,8 +965,10 @@ async function main() {
     "--headless=new", "--no-first-run", "--no-default-browser-check", "--disable-sync",
     `--user-data-dir=${profile}`, "--remote-debugging-port=0",
     `--disable-extensions-except=${ROOT}`, `--load-extension=${ROOT}`,
-    // no proxy: a proxy would take the hostnames the resolver rule refuses
-    "--host-resolver-rules=MAP * ~NOTFOUND", "--no-proxy-server", "about:blank",
+    // no proxy: a proxy would take the hostnames the resolver rule refuses. EXCLUDE
+    // 127.0.0.1 because the MAP catches IP literals too (runtime-verified: without it
+    // the deadline scenario's stall server is unreachable, ERR_NAME_NOT_RESOLVED)
+    "--host-resolver-rules=MAP * ~NOTFOUND,EXCLUDE 127.0.0.1", "--no-proxy-server", "about:blank",
   ], { stdio: ["ignore", "ignore", "pipe"], detached: true });
   // the browser's own process group, killed whole: killing the main process alone leaves
   // its zygotes and renderers running. On every way out — a finish, a throw, Ctrl-C, a
@@ -999,9 +1051,22 @@ async function scenarios(cdp, downloads) {
       const { requestId, request } = m.params;
       requested.push(request.url);
       requestedAt.push({ url: request.url, at: Date.now() });
-      // a parked hang: no answer and no fail, so the page's fetch stays pending. Only
-      // fetch()/XHR parks — an img element's load of the same URL takes its route below
-      if (HANGS.has(request.url) && (m.params.resourceType === "Fetch" || m.params.resourceType === "XHR")) {
+      if (request.url === PB_STALL_URL || request.url.startsWith(PB_STALL_ORIGIN)) {
+        // the stall is real: the book-host request continues with its URL rewritten to
+        // the local socket, so the download stays a book-host download to the page and
+        // the watcher (fromBookHost claims it) while its bytes trickle from here
+        console.log(`smoke: stall request intercepted (${request.resourceType})`);
+        const url = request.url === PB_STALL_URL ? PB_STALL_LOCAL : undefined;
+        await cdp.send("Fetch.continueRequest", { requestId, ...(url ? { url } : {}) }, m.sessionId)
+          .catch((e) => console.log(`smoke: stall continue failed: ${e.message}`));
+      }
+      // a parked hang: no answer and no fail, so the page's fetch stays pending.
+      // fetch()/XHR parks for pages that fetch; Document/Other parks too so a DOWNLOAD
+      // request (an anchor with a content-disposition) can hang in_progress for the
+      // playbooks deadline scenario — an img element's load of a hung URL still takes
+      // its route below
+      else if (HANGS.has(request.url) && (m.params.resourceType === "Fetch" || m.params.resourceType === "XHR"
+        || m.params.resourceType === "Document" || m.params.resourceType === "Other")) {
         hungRequests.push({ requestId, sessionId: m.sessionId });
       }
       // a route is a fixed response, or a function of the request that returns one;
@@ -1109,7 +1174,9 @@ async function scenarios(cdp, downloads) {
     const s = await target((x) => x.targetId === targetId, `the tab for ${url}`);
     await cdp.send("Page.navigate", { url }, s.sessionId);
     const title = await waitFor(() => evalIn(s.sessionId, `location.href === ${JSON.stringify(url)} && document.readyState === "complete" && document.title`), `${url} to load`);
-    if (!check(WEB.get(url).body.includes(`<title>${title}</title>`), `${url} is the synthetic page (title: ${title})`)) throw new Error(`${url} didn't load from the synthetic web`);
+    const route = WEB.get(url);
+    const routed = typeof route === "function" ? route({ url }) : route;
+    if (!check(routed.body.includes(`<title>${title}</title>`), `${url} is the synthetic page (title: ${title})`)) throw new Error(`${url} didn't load from the synthetic web`);
     await cdp.send("Target.activateTarget", { targetId });
     return s;
   };
@@ -1142,6 +1209,8 @@ async function scenarios(cdp, downloads) {
   // closing of every page it opened (tabs, module pages, popups — all but the helper), run
   // either way, and a failed cleanup fails the scenario. A dead browser (fatal) ends the run
   const scenario = async (name, body, cleanup) => {
+    // development filter: LEKET_SMOKE_ONLY=substring runs only the matching scenarios
+    if (process.env.LEKET_SMOKE_ONLY && !name.includes(process.env.LEKET_SMOKE_ONLY)) return;
     const t0 = Date.now();
     try {
       await body();
@@ -2423,6 +2492,66 @@ async function scenarios(cdp, downloads) {
     const thread = saved.comments.find((c) => c.likes_numeric === 1200);
     check(!!thread && JSON.stringify(thread.replies.map((r) => r.text)) === JSON.stringify(["the first reply", "the second reply"]),
       `youtube-old: a re-rendered reply without an lc= id is kept once (${thread ? JSON.stringify(thread.replies.map((r) => r.text)) : "thread not found"})`);
+  });
+
+  // ---- playbooks-deadline: the page's per-book deadline fires for real. The page opens
+  // with a smoke-only bookTimeoutMs (4 s), a purchase's Export download trickles forever
+  // from the local stall server, and the deadline must cancel and erase it through the
+  // page's abortBook -> armUploadWatch.cancel wiring, record the phase, and let the next
+  // book still export (id-verified, the guard the deadline's unsure turns on) ----
+  await scenario("playbooks-deadline", async () => {
+    console.log("smoke: playbooks deadline");
+    pbDeadline = true;
+    await open(PB_PURCHASES);
+    const dlTabId = await extEval(`chrome.tabs.query({ url: ${JSON.stringify(PB_PURCHASES)} }).then((ts) => ts[0].id)`);
+    const pageUrl = `${ext.protocol}//${ext.host}/src/modules/playbooks/page.html?tab=${dlTabId}&bookTimeoutMs=4000`;
+    const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
+    const pp = await target((x) => x.targetId === targetId, "the deadline scenario's playbooks page");
+    await cdp.send("Page.navigate", { url: pageUrl }, pp.sessionId);
+    await wired(pp.sessionId, "run", "playbooks-deadline");
+    await evalIn(pp.sessionId, `(() => {
+      for (const id of ["kind-upload", "kind-family"]) document.getElementById(id).checked = false;
+      document.getElementById("acsm-pace").value = "0";
+      document.getElementById("run").click();
+      return true;
+    })()`);
+    // the premise the rest of the scenario stands on: the Export download really started
+    // and sits in_progress — without this, a silently-never-started download would make
+    // every later check pass vacuously
+    // falsy until the entry really sits in_progress: any truthy string (like a
+    // diagnostic "absent:0") would resolve the wait on its first poll
+    const stallState = await waitFor(() => extEval(`chrome.downloads.search({ url: ${JSON.stringify(PB_STALL_URL)} }).then((items) => (items.length === 1 && items[0].state === "in_progress" ? "in_progress" : false))`),
+      "the stall download to sit in_progress", 15000).catch(() => "never appeared");
+    if (!check(stallState === "in_progress", `playbooks-deadline: the stall download started and sat in_progress (${stallState})`)) {
+      const all = await extEval(`chrome.downloads.search({}).then((items) => items.slice(0, 12).map((i) => [i.url, i.state]))`);
+      console.log(`smoke: stall absent — the download manager holds: ${JSON.stringify(all)}`);
+      throw new Error("the stall download never started");
+    }
+    const end = await waitFor(() => evalIn(pp.sessionId, `(() => { const p = document.getElementById("status");
+      return !p.hidden && /^(Finished|Stopped)/.test(p.textContent) && [p.className, p.textContent].join(" | "); })()`),
+      "the deadline run's end line", 60000);
+    check(/^ok \| Finished/.test(end), `playbooks-deadline: the run finishes past the deadline (it said: ${end})`);
+    const stalledLeft = await extEval(`chrome.downloads.search({ url: ${JSON.stringify(PB_STALL_URL)} }).then((items) => items.length)`);
+    check(stalledLeft === 0, `playbooks-deadline: the stalled download's history entry was erased (search found ${stalledLeft})`);
+    const stallFiles = existsSync(join(downloads, "Play Books"))
+      ? readdirSync(join(downloads, "Play Books")).filter((f) => !f.endsWith(".crdownload") && f.includes("Deadline Stall")) : [];
+    check(stallFiles.length === 0, `playbooks-deadline: no file left behind for the stalled download (${stallFiles.join(", ")})`);
+    const spYPath = join(downloads, "Play Books", "Smoke Deadline Next (spY).epub");
+    check(existsSync(spYPath) && readFileSync(spYPath, "utf8").includes("smoke deadline epub"),
+      "playbooks-deadline: the next book still exports after the stalled one");
+    const m = JSON.parse(readFileSync(join(downloads, "Play Books", "playbooks-manifest.json"), "utf8"));
+    const spX = m.books.find((b) => b.id === "spX") || {};
+    check(spX.status === "failed"
+      && /didn't finish within 1 minute \(waiting for the Export download\) — its download was cancelled and the run moved on/.test(spX.error || ""),
+      `playbooks-deadline: the record carries the deadline's phase and the real cancellation (status=${spX.status}, error=${spX.error})`);
+  }, async () => {
+    pbDeadline = false;
+    // the deadline run's files must not pollute the playbooks scenario's exact file list
+    const folder = join(downloads, "Play Books");
+    for (const f of ["Smoke Deadline Next (spY).epub", "playbooks-manifest.json"]) {
+      const p = join(folder, f);
+      if (existsSync(p)) rmSync(p);
+    }
   });
 
   // ---- playbooks: popup -> the module's page (opened inactive) -> per filter, the tab

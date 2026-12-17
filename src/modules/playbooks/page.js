@@ -24,6 +24,11 @@ const say = (text, cls = "") => { line.textContent = text; line.className = cls;
 const NO_TAB = "This page was opened without a Play Books tab: close it, open play.google.com/books, click the toolbar button, and start again.";
 const rawTab = new URLSearchParams(location.search).get("tab");
 const tabId = rawTab && /^\d+$/.test(rawTab) ? Number(rawTab) : null;
+// smoke-only knob (the smoke scenario opens the page with it; the shipped paths never
+// do): a short per-book deadline so the scenario can watch the real deadline fire —
+// the real wiring through abortBook to the watcher's cancel — without waiting an hour
+const rawDeadlineMs = Number(new URLSearchParams(location.search).get("bookTimeoutMs"));
+const smokeBookTimeoutMs = Number.isFinite(rawDeadlineMs) && rawDeadlineMs >= 1000 ? rawDeadlineMs : null;
 
 const load = async () => (await bounded(chrome.storage.local.get(STORE_KEY), 15 * 1000, "reading past runs"))[STORE_KEY] || {};
 const save = (state) => bounded(chrome.storage.local.set({ [STORE_KEY]: state }), 30 * 1000, "saving progress");
@@ -200,6 +205,7 @@ async function start() {
       limit,
       redownloadExpired,
       acsmPauseMs,
+      ...(smokeBookTimeoutMs ? { bookTimeoutMs: smokeBookTimeoutMs } : {}),
       load,
       save,
       listBooks: loadFilter,

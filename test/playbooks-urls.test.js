@@ -239,6 +239,11 @@ test("Google country domains (google.<tld>, google.co.<cc>, google.com.<cc>) cou
   assert.equal(classifyNavigationUrl("https://accounts.google.co.uk/ServiceLogin"), "signed-out");
   assert.equal(classifyNavigationUrl("https://accounts.google.com.au/ServiceLogin"), "signed-out");
   assert.equal(classifyNavigationUrl("https://books.google.com.br/sorry/"), "captcha");
+  // only the sign-in host itself is "signed-out": an accounts. label on another Google
+  // service is not a sign-in wall and must not end the run
+  assert.equal(classifyNavigationUrl("https://accounts.books.google.com/foobar"), "other");
+  assert.equal(classifyNavigationUrl("https://accounts.foo.google.de/settings"), "other");
+  assert.equal(classifyNavigationUrl("https://accounts.google.com.evil.com/x"), "other");
   // a country domain that is neither sign-in nor verification is still just "other"
   assert.equal(classifyNavigationUrl("https://www.google.de/settings"), "other");
   assert.equal(classifyNavigationUrl("https://google.de.evil.com/sorry/"), "other");

@@ -352,9 +352,15 @@ async function attemptWithinDeadline(deps, timeoutMs, startAttempt, phase) {
     : cleanup.retainedComplete
       ? "a finished download was left in your Downloads folder"
       : "";
+  // an Export-phase deadline counts as unsure, like any other Export that may have
+  // started a download nobody can attribute: uploads have no ?id= to check a late file
+  // against, so the uploads cut, and purchase/family Export fallbacks switch to
+  // id-verified claiming
+  const unsure = stuckAt === "pressing Export" || stuckAt === "waiting for the Export download";
   return {
     status: "failed",
     needRecover: true,
+    ...(unsure ? { unsure: true } : {}),
     error: `the book didn't finish within ${plural(mins, "minute")} (${stuckAt})${did ? ` — ${did}` : ""} and the run moved on`,
   };
 }
