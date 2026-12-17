@@ -253,7 +253,7 @@ const scrollEl = el({ scrollHeight: 2000, clientHeight: 500, scrollTop: 0,
 Object.defineProperty(scrollEl, "textContent", {
   get() { return [header, ...(QUOTE ? lis.filter((li) => li.parentElement === this).map((li) => li.textContent) : [])].join(" "); },
 });
-if (AUTO) lis.forEach((li) => { li.parentElement = scrollEl; });
+if (AUTO || process.env.JUMP === "e2e") lis.forEach((li) => { li.parentElement = scrollEl; });
 // AUTO_RESTART=N presses Stop and then Auto-scroll once, in the pause after step N;
 // AUTO_RESTART=rest does it as the long rest begins; AUTO_STOP_WAIT=N does it in the
 // wait after step N's nudge (the clock hasn't moved past the nudge when it fires)
@@ -502,7 +502,7 @@ const document = {
     qsaCalls++;
     return sel !== ROW || process.env.CLOSE === "empty" ? [] : scenario.startsWith("guild-hidden") ? list.querySelectorAll(ROW) : lis;
   },
-  querySelector: (sel) => (AUTO && sel === ROW ? lis[0]
+  querySelector: (sel) => ((AUTO || process.env.JUMP === "e2e") && sel === ROW ? lis[0]
     : process.env.AUTO_DURING_BAR_WAIT === "1" && sel === ROW ? list.querySelectorAll(ROW)[0]
     : scenario.startsWith("guild-hidden") && sel === '[data-list-id="chat-messages"]' ? list : null),
   getElementById: (id) => {
@@ -566,7 +566,7 @@ const sandbox = {
   document,
   alert: (s) => { throw new Error("alert: " + s); },
   console,
-  getComputedStyle: (e) => ({ overflowY: (AUTO && e === scrollEl) || (process.env.AUTO_DURING_BAR_WAIT === "1" && e === list) ? "auto" : "visible" }),
+  getComputedStyle: (e) => ({ overflowY: (AUTO && e === scrollEl) || (process.env.AUTO_DURING_BAR_WAIT === "1" && e === list) || (process.env.JUMP === "e2e" && e === scrollEl) ? "auto" : "visible" }),
   requestAnimationFrame: (f) => {
     if (process.env.AUTO_HIDE_IN_WAIT || process.env.AUTO_HIDE_AFTER_RAF) {
       const id = ++rafSeq;
@@ -600,6 +600,26 @@ const sandbox = {
   BigInt, Date: AUTO ? VirtualDate : Date, JSON, Symbol, Map, Object, Array, Number, String,
 };
 sandbox.window = sandbox;
+// TASK-115: the jump needs sessionStorage (the reload intent) and location.assign (the
+// in-place route change the in-place path stands on)
+sandbox.sessionStorage = (() => {
+  const m = new Map();
+  return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) };
+})();
+// Discord routes in place: an assign moves the route without a reload. A reload-mimic is
+// assign + re-run, which no scenario needs — the reload path is seeded directly instead
+// (JUMP_INTENT=1, set before the collector runs).
+sandbox.location.assign = (u) => { sandbox.location.pathname = u.slice(sandbox.location.origin.length); };
+// JUMP_INTENT=1 seeds a fresh own-channel intent; =foreign one pointing at another
+// conversation; =stale one older than the 10-minute window. Only the first fills
+// "start at"; every one is consumed either way.
+if (process.env.JUMP_INTENT === "1") {
+  sandbox.sessionStorage.setItem("leket-jump", JSON.stringify({ channel: CHANNEL, day: "2021-01-09", at: Date.now() }));
+} else if (process.env.JUMP_INTENT === "foreign") {
+  sandbox.sessionStorage.setItem("leket-jump", JSON.stringify({ channel: "999", day: "2021-01-09", at: Date.now() }));
+} else if (process.env.JUMP_INTENT === "stale") {
+  sandbox.sessionStorage.setItem("leket-jump", JSON.stringify({ channel: CHANNEL, day: "2021-01-09", at: Date.now() - 600001 }));
+}
 // guild-no-cache: the build keeps no module cache (req.c), only the factories (req.m);
 // guild-registry: one store is exported, the rest only through Flux's Store.getAll()
 const requireFn = (id) => modules[id].exports;
@@ -698,6 +718,52 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
     const visListenersAfterClose = docListeners.visibilitychange.length;
     return void process.stdout.write(JSON.stringify({
       before, hiddenStatus, visListenersBeforeClose, visListenersAfterClose, removed: !!panelEl.removed,
+    }));
+  }
+  if (process.env.JUMP) {
+    const jumpBox = created.find((e) => e.tag === "input" && e.name === "jump-to");
+    const jumpBtn = created.find((e) => e.tag === "button" && e.textContent === "Jump");
+    const jumpErr = () => created.find((e) => e.id === "leket-jump-error").textContent;
+    const intent = () => { try { return sandbox.sessionStorage.getItem("leket-jump"); } catch { return null; } };
+    // the reload path: an intent seeded before boot fills "start at" and says so, and
+    // leaves the climb to the user's press
+    if (process.env.JUMP === "intent") {
+      return void process.stdout.write(JSON.stringify({
+        startAt: dateBox("start-at").value, autoLabel: autoButton().textContent, intentAfter: intent(),
+        jumpError: jumpErr(), spoken: statusLiveEl() ? statusLiveEl().textContent : null,
+      }));
+    }
+    if (process.env.JUMP === "bad" || process.env.JUMP === "other") {
+      jumpBox.value = process.env.JUMP === "bad" ? "https://example.com/channels/1/2/3"
+        : `https://discord.com/channels/${IS_DM ? "999" : GUILD}/424242/${snowflake(9)}`;
+      jumpBtn.onclick();
+      return void process.stdout.write(JSON.stringify({
+        jumpError: jumpErr(), pathname: sandbox.location.pathname, startAt: dateBox("start-at").value, intentAfter: intent(),
+      }));
+    }
+    // e2e: paste a message's link, Jump moves the route in place, the anchor message
+    // renders (the observer sees it), and the climb the jump started runs; the save
+    // then carries the filled day
+    const target = snowflake(9);
+    jumpBox.value = `https://discord.com/channels/${IS_DM ? "@me" : GUILD}/${CHANNEL}/${target}`;
+    jumpBtn.onclick();
+    // the jump's anchor renders on the way (Discord moves the view there): the fixture
+    // adds the message and fires the observer, as the real page would
+    const jumped = { id: target, author: users.alice, content: "jumped to" };
+    lis.push(el({ id: `chat-messages-${CHANNEL}-${jumped.id}`, parentElement: scrollEl,
+      "__reactFiber$x": { memoizedProps: { message: jumped }, return: null } }));
+    await mutated();
+    let sawRun = false;
+    for (let i = 0; i < 4000 && !sawRun; i++) {
+      if (autoButton().textContent === "Stop") sawRun = true;
+      await new Promise((r) => setTimeout(r, 1));
+    }
+    while (autoButton().textContent !== "Auto-scroll") await new Promise((r) => setTimeout(r, 1));
+    await save.onclick();
+    const d = JSON.parse(posted.data.json);
+    return void process.stdout.write(JSON.stringify({
+      sawRun, status: statusLine().textContent, pathname: sandbox.location.pathname,
+      start_at: d.start_at, startAt: dateBox("start-at").value, intentAfter: intent(), jumpError: jumpErr(),
     }));
   }
   if (AUTO) {
