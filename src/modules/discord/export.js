@@ -9,13 +9,17 @@ import { summarize } from "../../lib/summary.js";
 import { plural } from "../../lib/plural.js";
 
 const $ = (id) => document.getElementById(id);
-const say = (text, cls = "") => { $("status").textContent = text; $("status").className = cls; };
+const say = (text, cls = "") => { $("status").textContent = stopping ? `${text} (stopping…)` : text; $("status").className = cls; };
 const params = new URLSearchParams(location.search);
 const tabId = Number(params.get("tab"));
 const key = params.get("key");
 // TASK-117: a user stop for a long pack; the build's signal sees it, the button below shows it
 const stopCtrl = new AbortController();
 let stopAsked = null;
+// between the press and the build's end, transient status lines carry the stopping state
+// (review round 1); the press line and the terminal summary stay clean, so this flips
+// after the press's say() and back once the build returns
+let stopping = false;
 
 const ask = (msg) => chrome.tabs.sendMessage(tabId, { ...msg, key });
 
@@ -74,6 +78,7 @@ const humanSize = (b) => b >= 1073741824 ? `${(b / 1073741824).toFixed(1)} GB`
         stopAsked.textContent = "Stopping…";
         stopCtrl.abort();
         say("Stopping — the part being saved finishes; the rest is listed as unsaved.");
+        stopping = true;
       });
       $("detail").insertAdjacentElement("afterend", stopAsked);
     }
@@ -187,6 +192,7 @@ const humanSize = (b) => b >= 1073741824 ? `${(b / 1073741824).toFixed(1)} GB`
       signal: stopCtrl.signal,
     });
     if (stopAsked) stopAsked.hidden = true;
+    stopping = false;
     if (!stream) {
       // a small save: the parts come back as Blobs and download here
       if (parts.length > 1) ensureNote();
@@ -230,6 +236,9 @@ const humanSize = (b) => b >= 1073741824 ? `${(b / 1073741824).toFixed(1)} GB`
     render(true);
   } catch (e) {
     $("bar").hidden = true;
+    // nothing is saving any more: the button must not sit there dead (review round 1)
+    if (stopAsked) stopAsked.hidden = true;
+    stopping = false;
     say(`Couldn't save: ${(e && e.message) || e}`, "warn");
   }
 })();
