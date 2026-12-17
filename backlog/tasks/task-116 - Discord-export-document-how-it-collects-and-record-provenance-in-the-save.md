@@ -1,10 +1,10 @@
 ---
 id: TASK-116
 title: 'Discord export: document how it collects, and record provenance in the save'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-15T14:44:44Z'
-updated_date: '2026-12-17T21:45:36Z'
+updated_date: '2026-12-17T22:11:33Z'
 labels:
   - docs
   - feature
@@ -29,4 +29,6 @@ User feedback (12-15): a user needs to know exactly how the collector gets data 
 
 <!-- SECTION:NOTES:BEGIN -->
 Branch task-116-provenance (bf5f295): leket_version from the bridge mark, README how-it-collects; folds #364 r3 lows 2-3. Cloud suite running.
+
+Done in #365 (merged 12-17): the bridge stamps its version (leketVersion dataset mark), the collector reads it into leket_version (null on the console path), README gains the How-the-save-collects paragraph. R1 PASS; lows 1-3 folded into TASK-115's PR, low 4 carried in roles/leket-carried-lows.md, low 5 answered by TASK-115's tree smoke run.
 <!-- SECTION:NOTES:END -->

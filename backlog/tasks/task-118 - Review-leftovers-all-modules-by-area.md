@@ -4,6 +4,7 @@ title: 'Review leftovers: all modules, by area'
 status: To Do
 assignee: []
 created_date: '2026-12-17T20:11:00Z'
+updated_date: '2026-12-17T22:12:35Z'
 labels:
   - review-lows
 dependencies: []
@@ -41,7 +42,7 @@ How to use it: a PR that touches one of these areas can take any of its lines. T
 - [ ] L012 smoke: clean up or note the second save's downloads, and optionally cover #bg-tab-note hidden on a bare open.
 - [ ] L013 playbooks: let a navigated purchase or family Export also set requireExportId, or cut uploads after their first navigation (run.js).
 - [ ] L013 playbooks: unit test for { noDownload: true, tabCrashed: true } from awaitUpload; smoke cover for a closed or crashed tab if feasible.
-- [ ] L013 playbooks: recognize Google country domains in classifyNavigationUrl and isGoogleHost (urls.js).
+- [x] L013 playbooks: recognize Google country domains in classifyNavigationUrl and isGoogleHost (urls.js). (done in PR #361: COUNTRY_GOOGLE/APEX_COUNTRY_GOOGLE in urls.js, verified on main 12-17)
 - [ ] L013 playbooks: say in the mismatchedId and missingId errors that Chrome may have saved the refused file in the main Downloads folder.
 
 Waiting on something, so not for pickup yet:
@@ -49,3 +50,9 @@ Waiting on something, so not for pickup yet:
 - [ ] L008 media: normalize string counts only if a caller ever sends one.
 - [ ] L011 playbooks: narrow fromBookHost once the live download hosts are confirmed.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+12-17: ticked L013-c (Google country domains in classifyNavigationUrl/isGoogleHost) — shipped by PR #361; verified COUNTRY_GOOGLE + APEX_COUNTRY_GOOGLE live in src/modules/playbooks/urls.js on the current tree.
+<!-- SECTION:NOTES:END -->
