@@ -79,7 +79,7 @@ export function summarize({ results, failed, leftBehind = 0, records = [], messa
   // a streamed save stops at its first failed part; whether anything was left out of
   // every part depends on how far it had got
   const stoppedNote = !streamed ? ""
-    : leftBehind ? ` The save stopped there — ${plural(leftBehind, "attachment")} never got into a part (discord-attachments.json lists them as unsaved). If your disk is full, free up space first; then click the part above to try it again, and reload this tab to save again for the rest.`
+    : leftBehind ? ` The save stopped there — ${plural(leftBehind, "attachment")} never got into a part (discord-attachments.json lists them as unsaved). If your disk is full, free up space first; then click the part above to try it again, and reload this tab to save the whole conversation again (the left-out attachments with it).`
     : " If your disk is full, free up space first; then click the part above to try it again.";
 
   let status, warn = true, close = false;
@@ -92,7 +92,7 @@ export function summarize({ results, failed, leftBehind = 0, records = [], messa
     status = `${savedText} Every part is downloaded.${staleNote}`;
     warn = !!staleNote;
   } else {
-    const stopped = leftBehind ? ` The save stopped early, so ${leftBehind} of them never got into a part: reload this tab to save again for those.` : "";
+    const stopped = leftBehind ? ` The save stopped early, so ${leftBehind} of them never got into a part: reload this tab to save the whole conversation again (those with it).` : "";
     // the retry is cheap: the Discord tab holds the save and the links under a stop are
     // fresh, so reloading this tab rebuilds it (reloading the Discord tab would drop the
     // held save)
