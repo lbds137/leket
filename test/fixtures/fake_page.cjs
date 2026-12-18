@@ -221,7 +221,7 @@ const lis = msgs.map((m) => el({
 // delay before each Auto-scroll step is recorded in `paces`.
 const AUTO = scenario === "auto";
 // the JUMP variants whose settle loop starts a real climb need the same scroller wiring AUTO gets
-const JUMP_CLIMB = ["e2e", "during-run", "rejump", "discard-state", "stall", "save-race"].includes(process.env.JUMP);
+const JUMP_CLIMB = ["e2e", "during-run", "rejump", "discard-state", "stall", "save-race", "late-anchor"].includes(process.env.JUMP);
 const AUTO_LOADS = Number(process.env.AUTO_LOADS_COUNT) || 25;
 let loads = 0, vnow = Date.UTC(2021, 1, 1);
 const paces = [], restNotes = [], restLoads = [];
@@ -945,6 +945,29 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
         armedLabel, climbStarted, assignBefore: assigns.at(-1) ?? null,
         reloadLabel: /^Jump and discard/.test(jumpBtn.textContent) ? jumpBtn.textContent : null,
         pathname: sandbox.location.pathname, ...r,
+      }));
+    }
+    // late-anchor: the anchor renders a few ticks after the route lands — mid-grace,
+    // not at once (e2e) and not at never (stall). The settle uses it: the climb starts
+    // from the link and "start at" fills with the link's day (review #368, finding 2).
+    if (process.env.JUMP === "late-anchor") {
+      jumpBox.value = link;
+      jumpBtn.onclick();
+      const armedLabel = jumpBtn.textContent; // the pre-route ask (7 collected)
+      jumpBtn.onclick(); // the confirm: discard, route (fetch in flight)
+      await sleep(100); // the fetch lands: the old page unmounts
+      const jumped = { id: target, author: users.alice, content: "jumped to" };
+      lis.push(el({ id: `chat-messages-${CHANNEL}-${jumped.id}`, parentElement: scrollEl,
+        "__reactFiber$x": { memoizedProps: { message: jumped }, return: null } }));
+      await mutated(); // the anchor's row mounts on the landed page
+      let climbStarted = false;
+      for (let i = 0; i < 4000 && !climbStarted; i++) {
+        if (autoButton().textContent === "Stop") climbStarted = true;
+        await sleep(1);
+      }
+      const r = await runAndSave();
+      return void process.stdout.write(JSON.stringify({
+        armedLabel, climbStarted, pathname: sandbox.location.pathname, ...r,
       }));
     }
     if (process.env.JUMP === "save-race") {
