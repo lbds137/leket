@@ -260,11 +260,9 @@ export async function renameAll(list, { fetch: doFetch = fetch, timeoutMs = 60_0
         if (err.kind === "timeoutNotObserved") {
           // "sent", not "changed": the only first-item stop whose read-back observation can
           // still be overturned — a late commit may land after this message — so the closing
-          // claims what the run did (exactly one request went out, none since) and leaves the
-          // first rename's state to the late-commit clause. TASK-97 set this form for the
-          // 408/504 first-item stops of all three halves (delete.js and archive.js carry it);
-          // where the read-back settles the outcome (confirmedNotTaken below), the closing is
-          // the state claim.
+          // claims what the run did (exactly one request went out, none since); where the
+          // read-back settles the outcome (confirmedNotTaken below), the closing is the state
+          // claim. TASK-97 set this form for the 408/504 stops of all three halves.
           const detail = err.diag ? ` (${err.diag})` : "";
           return { ok, failed, uncertain: 1, stopped: true,
             error: `Stopped: the first rename (${id}) answered ${err.status}${detail} and read back "${err.readBack}" — a late commit is still possible; check that session. Nothing else was sent.` };
