@@ -374,8 +374,12 @@ test("TASK-78: a message Leket can't explain keeps its store field names, never 
     assert.ok(!("raw_fields" in n), `senderless admin notice omits raw_fields for ${JSON.stringify(mark)}`);
   }
   // falsy/empty/string-false defaults must NOT classify an ordinary row as admin
-  // ([0, 0] is the pair encoding of zero: it was Boolean-true and read as a CTA — L004a)
-  for (const nonMark of [{ isAdminMessage: false }, { isAdminMessage: "false" }, { adminMsgCtaId: "" }, { adminMsgCtaId: 0 }, { adminMsgCtaId: [0, 0] }, { adminMsgCtaType: "" }]) {
+  // ([0, 0] is the pair encoding of zero: it was Boolean-true and read as a CTA — L004a).
+  // The i64 route also drops what used to be Boolean-true: true, non-empty objects,
+  // fractional numbers and arrays that are not a two-number pair are undecodable ids
+  // (review #372 r1)
+  for (const nonMark of [{ isAdminMessage: false }, { isAdminMessage: "false" }, { adminMsgCtaId: "" }, { adminMsgCtaId: 0 }, { adminMsgCtaId: [0, 0] }, { adminMsgCtaType: "" },
+    { adminMsgCtaId: true }, { adminMsgCtaId: {} }, { adminMsgCtaId: 1.5 }, { adminMsgCtaId: [1, 2, 3] }]) {
     const n = R.normalize({ ...base, displayedContentTypes: [0, 1], ...nonMark });
     assert.equal(n.admin, false, `non-admin default ${JSON.stringify(nonMark)}`);
   }
