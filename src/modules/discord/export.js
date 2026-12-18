@@ -234,7 +234,7 @@ const humanSize = (b) => b >= 1073741824 ? `${(b / 1073741824).toFixed(1)} GB`
         // a stop the user chose reads differently from a failure: the links under a stop
         // are fine (they were just not fetched), so the expiry warning doesn't apply
         p.textContent = allLeftOut
-          ? `You stopped the save, so these ${plural(lost.length, "attachment")} ${lost.length === 1 ? "was" : "were"} left out. Reload this tab to save again and fetch them.`
+          ? `You stopped the save, so ${plural(lost.length, "attachment")} ${lost.length === 1 ? "was" : "were"} left out. Reload this tab to save again and fetch them.`
           : `${plural(lost.length, "attachment")} could not be saved. Links Discord gives out expire after about a day: reload the Discord tab and save again to retry them.`;
         const ul = document.createElement("ul");
         ul.innerHTML = lost.slice(0, 200).map((r) => `<li>${esc(r.filename)}: ${esc(r.error)}</li>`).join("") +

@@ -127,6 +127,9 @@ export async function build(exp, { file, attachments = true, timeZone = "UTC", p
   let sinceSeal = [];
   const sealedSet = new Set();
   let stopped = false;
+  // which stop got there first: true only when the abort's stopNow was the effective
+  // (first) stop, so a press after a refused part's stop stays the refusal's save
+  let stoppedByUser = false;
   // the stop as a signal, for the fetches: a worker retrying a 503 stops at once
   // instead of holding the manifest back through its back-off
   const halt = new AbortController();
@@ -138,9 +141,10 @@ export async function build(exp, { file, attachments = true, timeZone = "UTC", p
     sealedParts.length = 0;
   };
   // a user stop from the export tab: the same stop as a failed part, minus the
-  // failed-part marking — the part in flight downloads fine and counts saved
+  // failed-part marking — the part in flight downloads fine and counts saved. Only a
+  // press that acted (the first stop) sets stoppedByUser (review #369 r2)
   const stopNow = () => {
-    if (!stopped) doStop();
+    if (!stopped) { stoppedByUser = true; doStop(); }
   };
   // the export tab arms the signal when the button shows, before build() runs, so the
   // signal can already be aborted here — an aborted signal fires no event, the flag
@@ -297,11 +301,12 @@ export async function build(exp, { file, attachments = true, timeZone = "UTC", p
   // save stopped by the signal counts too: summarize() needs the count to hold the tab
   // and say so, instead of releasing a save where nothing landed (review round 2)
   const leftBehind = records.filter((r) => r.error === STOP_ERROR).length;
-  // the user's own stop (the press, whenever it landed before build returned) as against
-  // a refused part's: the summary words the two differently (review #363 r3). A press
-  // during the final manifest drain reads true too — harmless, since nothing was left
-  // out and the clean summary wins.
-  const userStopped = stopped && !!signal?.aborted;
+  // the user's own stop (the press that acted first, before build returned) as against a
+  // refused part's: the summary words the two differently (review #363 r3). A press after
+  // a refused part's stop reads false — the kept-out records are the refusal's (review
+  // #369 r2). A press during the final manifest drain reads true — harmless, since
+  // nothing was left out and the clean summary wins.
+  const userStopped = stoppedByUser;
   let res;
   if (stream) {
     res = { parts: handedOff.map(({ name, index }) => ({ name, index })), records,
