@@ -1,10 +1,9 @@
 // The reddit save across its homes: preparePostJson (offscreen document: fetch,
 // validate, render to Markdown, two blobs) against stubbed fetch; downloadPrepared
 // (worker: chrome.downloads, one file after the other) against a stubbed downloads
-// API; the popup command and the worker relay against a stubbed chrome. The console
-// script dev-docs/browser/reddit-json.js is the spec the prepare half ports: one fetch
-// of the post's .json with the browser's own login riding along, saved as
-// reddit-<id>.json with reddit-<id>.md beside it — and the script's old.reddit advice
+// API; the popup command and the worker relay against a stubbed chrome. The prepare
+// half makes one fetch of the post's .json with the browser's own login riding along,
+// saved as reddit-<id>.json with reddit-<id>.md beside it — and the old.reddit advice
 // stays advice in the error text, never an auto-retry.
 import { test } from "node:test";
 import assert from "node:assert/strict";
