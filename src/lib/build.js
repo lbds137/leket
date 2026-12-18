@@ -301,20 +301,19 @@ export async function build(exp, { file, attachments = true, timeZone = "UTC", p
   // save stopped by the signal counts too: summarize() needs the count to hold the tab
   // and say so, instead of releasing a save where nothing landed (review round 2)
   const leftBehind = records.filter((r) => r.error === STOP_ERROR).length;
-  // the user's own stop (the press that acted first, before build returned) as against a
-  // refused part's: the summary words the two differently (review #363 r3). A press after
-  // a refused part's stop reads false — the kept-out records are the refusal's (review
-  // #369 r2). A press during the final manifest drain reads true — harmless, since
-  // nothing was left out and the clean summary wins.
-  const userStopped = stoppedByUser;
+  // userStopped in the result is the user's own stop (the press that acted first, before
+  // build returned) as against a refused part's: the summary words the two differently
+  // (review #363 r3). A press after a refused part's stop reads false — the kept-out
+  // records are the refusal's (review #369 r2). A press during the final manifest drain
+  // reads true — harmless, since nothing was left out and the clean summary wins.
   let res;
   if (stream) {
     res = { parts: handedOff.map(({ name, index }) => ({ name, index })), records,
-      saved: records.length - failed, failed: records.filter((r) => r.error), leftBehind, userStopped };
+      saved: records.length - failed, failed: records.filter((r) => r.error), leftBehind, userStopped: stoppedByUser };
   } else {
     const named = parts.map((blob, i) => ({ blob, index: i + 1,
       name: parts.length === 1 ? `${base}.zip` : `${base}-part${i + 1}-of-${parts.length}.zip` }));
-    res = { parts: named, records, saved: records.length - failed, failed: records.filter((r) => r.error), leftBehind, userStopped };
+    res = { parts: named, records, saved: records.length - failed, failed: records.filter((r) => r.error), leftBehind, userStopped: stoppedByUser };
   }
   signal?.removeEventListener("abort", stopNow);
   return res;

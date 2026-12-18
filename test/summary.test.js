@@ -105,11 +105,16 @@ test("files left out of every part keep the save held, whatever the parts do", (
     results: [{ index: 1, ok: true }, { index: 2, ok: true }, { index: 3, ok: true }] });
   assert.equal(s.release, false);
   assert.match(s.status, /This tab stays open because 1 attachment could not be saved\. The save stopped early, so 4 of them/);
+  // the retry is the whole conversation: a reload re-downloads the parts already on
+  // disk too, and the wording says so (review #370 r1)
+  assert.match(s.status, /reload this tab to save the whole conversation again \(those with it\)\./);
   assert.match(s.status, /discord-attachments\.json was written before part 2 was saved/);
   // while a part is still failing, the stop's own advice shows
   const failing = summarize({ ...streamedFailure(), leftBehind: 4, first: true,
     results: [{ index: 1, ok: true }, { index: 2, ok: false }, { index: 3, ok: true }] });
   assert.match(failing.status, /The save stopped there — 4 attachments never got into a part/);
+  assert.match(failing.status, /reload this tab to save the whole conversation again \(the left-out attachments with it\)\./);
+  assert.doesNotMatch(failing.status, /for the rest|for those\./, "the old only-the-leftovers phrasing is gone");
 });
 
 test("a save without attachments counts only messages, and only once their zip is saved", () => {
