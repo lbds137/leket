@@ -221,7 +221,7 @@ const lis = msgs.map((m) => el({
 // delay before each Auto-scroll step is recorded in `paces`.
 const AUTO = scenario === "auto";
 // the JUMP variants whose settle loop starts a real climb need the same scroller wiring AUTO gets
-const JUMP_CLIMB = ["e2e", "during-run", "rejump", "discard-state"].includes(process.env.JUMP);
+const JUMP_CLIMB = ["e2e", "during-run", "rejump", "discard-state", "stall", "save-race"].includes(process.env.JUMP);
 const AUTO_LOADS = Number(process.env.AUTO_LOADS_COUNT) || 25;
 let loads = 0, vnow = Date.UTC(2021, 1, 1);
 const paces = [], restNotes = [], restLoads = [];
@@ -522,8 +522,11 @@ const document = {
     if (tag === "a") e.onClickHook = (a) => {
       // Discord's link interceptor: a same-origin anchor click routes in place, no reload
       // (the collector's jump rides it). NO_ROUTE=1 models a router that ignores the
-      // synthetic click — nothing routes. A blob href (an object with parts) is the
-      // download anchor: its click saves.
+      // synthetic click — nothing routes. (In a real tab a click the router ignores
+      // still has the anchor's own activation: a full navigation onto the target — this
+      // fixture's stay-put is the pessimistic model, kept because the give-up tests need
+      // the panel alive on the same page. #366 r4.) A blob href (an object with parts)
+      // is the download anchor: its click saves.
       if (typeof a.href === "string" && a.href.startsWith("/")) {
         if (process.env.NO_ROUTE !== "1") {
           sandbox.location.pathname = a.href; routed.push(a.href);
@@ -768,8 +771,10 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
       }));
     }
     if (process.env.JUMP === "bad" || process.env.JUMP === "other") {
+      // "other" with OTHER_GUILD set points at the right channel id under a wrong
+      // guild segment — the r4 check reads the guild too, not just the channel
       jumpBox.value = process.env.JUMP === "bad" ? "https://example.com/channels/1/2/3"
-        : `https://discord.com/channels/${IS_DM ? "999" : GUILD}/424242/${snowflake(9)}`;
+        : `https://discord.com/channels/${process.env.OTHER_GUILD || (IS_DM ? "999" : GUILD)}/424242/${snowflake(9)}`;
       jumpBtn.onclick();
       return void process.stdout.write(JSON.stringify({
         jumpError: jumpErr(), pathname: sandbox.location.pathname, startAt: dateBox("start-at").value, intentAfter: intent(),
@@ -915,9 +920,10 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
         intentAfter: intent(),
       }));
     }
-    // stall: the route lands but the anchor never renders — the partial page harvests a
-    // neighbour — and the clock jumps past settle's 20 s cap: the give-up arms the reload
-    // ask (a discard of what the partial page collected), and the armed press assigns
+    // stall: the route lands but the anchor never enters seen (its row never renders —
+    // a blocked author's message folded behind a bar). The r4 settle stops waiting after
+    // its grace and starts the climb on the landed page anyway — the give-up's reload
+    // offer would loop here (the reload lands on the same anchor, behind the same bar).
     if (process.env.JUMP === "stall") {
       jumpBox.value = link;
       jumpBtn.onclick();
@@ -928,19 +934,49 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
       lis.push(el({ id: `chat-messages-${CHANNEL}-${neighbour.id}`, parentElement: scrollEl,
         "__reactFiber$x": { memoizedProps: { message: neighbour }, return: null } }));
       await mutated();
-      let reloadLabel = null, spokenAtArm = null;
-      for (let i = 0; i < 4000 && !reloadLabel; i++) {
-        if (/^Jump and discard/.test(jumpBtn.textContent)) {
-          reloadLabel = jumpBtn.textContent;
-          spokenAtArm = statusLiveEl() ? statusLiveEl().textContent : null;
-        }
+      // the settle's grace is ~20 ticks; wait for the climb it starts on the landed page
+      let climbStarted = false;
+      for (let i = 0; i < 4000 && !climbStarted; i++) {
+        if (autoButton().textContent === "Stop") climbStarted = true;
         await sleep(1);
       }
-      const assignBefore = assigns.at(-1) ?? null;
-      jumpBtn.onclick(); // the armed press reloads onto the jump
+      const r = await runAndSave();
       return void process.stdout.write(JSON.stringify({
-        armedLabel, reloadLabel, spokenAtArm, assignBefore, assignAfter: assigns.at(-1) ?? null,
-        intentAfter: intent(), pathname: sandbox.location.pathname,
+        armedLabel, climbStarted, assignBefore: assigns.at(-1) ?? null,
+        reloadLabel: /^Jump and discard/.test(jumpBtn.textContent) ? jumpBtn.textContent : null,
+        pathname: sandbox.location.pathname, ...r,
+      }));
+    }
+    if (process.env.JUMP === "save-race") {
+      // a Save pressed while a settle is in flight (review r4): the save's bar wait is
+      // the window (this scenario runs on guild-hidden, whose bars hold the wait open),
+      // and the settle must not reset or start the climb under a save in flight — it
+      // waits, then discards and climbs. The anchor rendering inside the wait mirrors
+      // the real page (its route lands well inside a 1 s bar wait).
+      jumpBox.value = link;
+      jumpBtn.onclick();
+      const armedLabel = jumpBtn.textContent; // the pre-route ask (the island is unsaved)
+      jumpBtn.onclick(); // the confirm: reset, route, settle in flight
+      const jumped = { id: target, author: users.alice, content: "jumped to" };
+      lis.push(el({ id: `chat-messages-${CHANNEL}-${jumped.id}`, parentElement: scrollEl,
+        "__reactFiber$x": { memoizedProps: { message: jumped }, return: null } }));
+      await mutated(); // the anchor renders into the still-mounted page
+      const saving = save.onclick(); // the save opens its bar wait now
+      await sleep(40); // mid-wait: without the settle's saving-check a tick starts the climb here
+      const autoDuringSave = autoButton().textContent;
+      await saving;
+      const island = JSON.parse(posted.data.json);
+      // the fixture's unmount timer lands around the save's end, and the settle's next
+      // tick starts the climb on the landed page — a real tab remounts the route's rows,
+      // so make sure the page has rows to climb on either way
+      if (!lis.length) {
+        lis.push(el({ id: `chat-messages-${CHANNEL}-${jumped.id}`, parentElement: scrollEl,
+          "__reactFiber$x": { memoizedProps: { message: jumped }, return: null } }));
+        await mutated();
+      }
+      const r = await runAndSave();
+      return void process.stdout.write(JSON.stringify({
+        armedLabel, autoDuringSave, islandMessages: island.messages.length, ...r,
       }));
     }
     if (process.env.JUMP === "fallback-empty") {

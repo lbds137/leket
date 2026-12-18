@@ -877,10 +877,15 @@
     // panel in this tab (no reload) finds nothing to announce
   };
   let jumpArmed = 0, armedTarget = "", armedAnchor = "", armedReload = false;
-  const disarmJump = () => {
-    if (!jumpArmed) return;
+  // everything an armed ask shows, reset. The confirm press uses this too — it jumps
+  // with the answer, it doesn't disarm (the reload intent must survive it)
+  const clearArmed = () => {
     jumpArmed = 0; armedTarget = ""; armedAnchor = ""; armedReload = false;
     jumpBtn.textContent = "Jump";
+  };
+  const disarmJump = () => {
+    if (!jumpArmed) return;
+    clearArmed();
     clearJump();
   };
   // the confirmed discard resets the whole chunk, not just the messages: the provenance
@@ -902,7 +907,9 @@
   // starts from it — the jump was the press. A climb already running stops first (the
   // same graceful stop the Stop button gives), and the next tick starts the fresh one.
   const startSettle = (target, anchor) => {
-    const started = Date.now();
+    let started = Date.now();
+    let landedAt = 0; // the first tick whose pathname is the target: the route landed
+    let anchorTicks = 0; // landed ticks that have waited for the anchor in vain
     const giveUp = () => {
       const n = unsaved();
       if (n === 0) { location.assign(`${location.origin}${target}`); return; } // nothing collected to lose
@@ -910,8 +917,27 @@
     };
     const settle = () => {
       if (closed) return; // the panel is gone; nothing left to drive
-      if (Date.now() - started > 20000) return giveUp();
-      if (location.pathname !== target || !seen.has(anchor)) { jumpSettleTimer = setTimeout(settle, 250); return; }
+      // a Save in flight finishes first (review r4): the reset below would empty the
+      // seen the save is reading, and the autoBtn press would start a climb under it.
+      // The wait doesn't spend the give-up budget — the save is the tab's own work.
+      if (saving) { started = Date.now(); jumpSettleTimer = setTimeout(settle, 250); return; }
+      if (!landedAt) {
+        if (location.pathname !== target) {
+          if (Date.now() - started > 20000) return giveUp();
+          jumpSettleTimer = setTimeout(settle, 250);
+          return;
+        }
+        landedAt = Date.now();
+      }
+      // landed: the anchor may still be rendering, or it may never be collected at all
+      // (its author blocked or ignored, the row folded behind a bar — review r4;
+      // reloading over such an anchor would loop). A grace of ~5 s of ticks, then the
+      // climb starts without it.
+      if (!seen.has(anchor) && anchorTicks < 20) {
+        anchorTicks += 1;
+        jumpSettleTimer = setTimeout(settle, 250);
+        return;
+      }
       if (timer || pausedHidden) { autoBtn.click(); jumpSettleTimer = setTimeout(settle, 250); return; }
       // the anchor page is the mounted one: anything harvested while the route's fetch
       // was in flight belonged to the old view, so the chunk resets again here, and this
@@ -942,8 +968,7 @@
     cancelJumpSettle();
     if (jumpArmed) { // the armed ask: this press discards and jumps
       const t = armedTarget, anchor = armedAnchor, reload = armedReload;
-      jumpArmed = 0; armedTarget = ""; armedAnchor = ""; armedReload = false;
-      jumpBtn.textContent = "Jump";
+      clearArmed();
       if (reload) { // the route already failed once: reload onto the jump
         // the intent is rewritten here so its 10-minute window runs from this press —
         // an offer that stood a while must still read as fresh in the reloaded panel
@@ -961,7 +986,7 @@
     }
     const m = jumpBox.value.trim().match(JUMP_LINK);
     if (!m) { clearJump(); jumpError.textContent = "Paste a message link: right-click a message, then Copy Link (discord.com/channels/…)."; jumpSay(true); jumpBox.focus(); return; }
-    if (m[2] !== CHANNEL) { clearJump(); jumpError.textContent = "The link points at another conversation — open it in this tab, then paste it here."; jumpSay(true); jumpBox.focus(); return; }
+    if (m[1] !== GUILD || m[2] !== CHANNEL) { clearJump(); jumpError.textContent = "The link points at another conversation — open it in this tab, then paste it here."; jumpSay(true); jumpBox.focus(); return; }
     jumpError.textContent = "";
     jumpSay(false);
     const day = isoFromSnowflake(m[3]).slice(0, 10);
@@ -973,6 +998,9 @@
     const target = `/channels/${GUILD}/${CHANNEL}/${m[3]}`;
     const pre = unsaved();
     if (pre > 0) { armJump(pre, target, m[3], false); return; } // nothing routes before the ask
+    // the climb stops before the discard, the armed press's way (review r4): its
+    // harvests must not refill the chunk the jump is throwing away
+    if (timer || pausedHidden) autoBtn.click();
     resetChunk(); // a saved chunk's provenance doesn't ride into the new chunk either
     startSettle(target, m[3]);
   });
