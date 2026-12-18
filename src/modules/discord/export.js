@@ -213,7 +213,10 @@ const humanSize = (b) => b >= 1073741824 ? `${(b / 1073741824).toFixed(1)} GB`
     // the summary, from where things stand now: drawn once the build is over, and again
     // whenever a click or a late finish saves a part (perhaps before the build was over)
     render = (first = false) => {
-      const { lost, release, close, detail, status, warn, userStopped } = summarize({
+      // userStopped stays the build's own (the closure's): naming it in this destructure
+      // would shadow it for the whole statement — the argument's shorthand would read
+      // the not-yet-initialized binding and throw (found by the smoke's red run)
+      const { lost, release, close, detail, status, warn } = summarize({
         results, failed, leftBehind, records: builtRecords, messages: (exp.messages || []).length,
         attachments: records.length, streamed: stream, first, userStopped });
       // the Discord tab holds the save so that reloading this tab can rebuild it, so it
