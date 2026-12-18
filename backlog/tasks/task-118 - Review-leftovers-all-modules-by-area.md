@@ -20,11 +20,11 @@ Small leftovers from reviews of merged PRs, gathered here so they are visible. T
 How to use it: a PR that touches one of these areas can take any of its lines. Tick a line when it ships (add the PR number) or when it is declined (add the reason). Check the line against the code first; a line marked "not confirmed" needs that most. The task is done when every line is ticked.
 
 - [x] L001 messenger docs: mark the Discord-mirror wording in docs/messenger-spec.md (:240, :264) as historical (optional). (12-18: both passages annotated in PR #372; the original text stands as the record)
-- [ ] L002 reddit: update the header comment of src/modules/reddit/prepare.js:9 ("is the spec, as-is").
+- [x] L002 reddit: update the header comment of src/modules/reddit/prepare.js:9 ("is the spec, as-is"). (12-18: PR #373 — the citation named dev-docs/browser/reddit-json.js, which is not in the repo and never was (find, git ls-files, git log --all all empty); both headers state the behavior without it, the old.reddit-advice clause stays)
 - [ ] L002 reddit: consider /api/morechildren.json (about 100 ids per call) for the Path 2 child fetches, if it works signed in from the extension.
 - [ ] L002 reddit: confirm in real Chrome that the worker survives a 60 s first fetch plus the 60 s branch budget; consider showing stopReason or progress.
-- [ ] L002 reddit: move the repeated residual-more, sibling-coverage and long parameter lists in followMore into helpers.
-- [ ] L002 reddit: optionally leave a count-1 more marker when attachSubtree drops a subtree, so notFetched() still counts it.
+- [x] L002 reddit: move the repeated residual-more, sibling-coverage and long parameter lists in followMore into helpers. (12-18: PR #373 — mergeMoreIntoList/mergeIntoExisting/attachSubtree moved inside followMore binding the five shared names; makeResidualMore unifies the three residual-more sites; retryOrCap folds the four requeue-or-hitCap blocks; 54/54 unchanged, reddit smoke green)
+- [x] L002 reddit: optionally leave a count-1 more marker when attachSubtree drops a subtree, so notFetched() still counts it. (12-18: declined in PR #373's area — attachSubtree only drops duplicates and cycle hits, whose comments are already in the save; a marker would count them again as missing, the double-count the merge loop's dedupe exists to prevent)
 - [ ] L003 claude-sessions: comment on renameAll's first-item stop (rename.js:263): why it says "Nothing else was sent."
 - [ ] L003 claude-sessions: renameAll fills failed[] on a first-item uncertain stop while deleteAll and archiveAll return it empty; align if the UI is unified.
 - [ ] L003 claude-sessions: optionally test a mid-run origin stop with an earlier timeoutNotObserved item.
