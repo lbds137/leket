@@ -1,10 +1,10 @@
 ---
 id: TASK-118
 title: 'Review leftovers: all modules, by area'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-17T20:11:00Z'
-updated_date: '2026-12-17T22:12:35Z'
+updated_date: '2026-12-18T16:55:26Z'
 labels:
   - review-lows
 dependencies: []
@@ -56,4 +56,6 @@ Waiting on something, so not for pickup yet:
 <!-- SECTION:NOTES:BEGIN -->
 12-17: ticked L013-c (Google country domains in classifyNavigationUrl/isGoogleHost) — shipped by PR #361; verified COUNTRY_GOOGLE + APEX_COUNTRY_GOOGLE live in src/modules/playbooks/urls.js on the current tree.
 12-18: playbooks area swept — #361 r2 lows 2-6 fixed in PR #367 (page.js exportUpload ownership, downloads.js removeFile-before-erase in both cleanup paths + cancel comment, urls.js /sorry before accounts, start() timeout wording). L013-a/b/d ticked against the code (details on the lines). #367 r1's three lows carried (see roles/leket-carried-lows.md) to the next playbooks PR.
+
+In Progress 12-18: playbooks (#367), discord-collector (#368) and discord-export/summary (#369) PRs shipped; remaining areas in order: messenger (L004 x4 + L001), reddit (3 lines; 2 live-gated defer to the next live session), claude-sessions (L003 x3), smoke chat (L005+L006), popup/youtube (L012 x4), playbooks L013 x3. L009/L010 defer to Lila's TASK-87 hold-contract call.
 <!-- SECTION:NOTES:END -->
