@@ -2582,7 +2582,10 @@ async function scenarios(cdp, downloads) {
     check(JSON.stringify(mineAgain) === JSON.stringify([`${base}.json`, `${base}.md`]),
       `youtube: Save again overwrites the same pair in place, no dedupe copies (found: ${mineAgain.join(", ")})`);
     // #381 r1: the name pin alone would pass if the second save wrote nothing — the
-    // end line only says the downloads completed, so pin the rewrite itself
+    // end line only says the downloads completed, so pin the rewrite itself. Strictly
+    // greater is safe here: the downloads dir is this run's own tmpfs dir (nanosecond
+    // mtimes) and the refocus round-trip sits between the two saves, so the stamps
+    // cannot land in the same clock tick.
     const againJsonAt = statSync(join(downloads, `${base}.json`)).mtimeMs;
     check(againJsonAt > firstJsonAt,
       `youtube: Save again rewrote the json in place, not just re-reported it (mtime ${firstJsonAt} -> ${againJsonAt})`);
