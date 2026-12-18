@@ -54,6 +54,20 @@ test("a purchase takes the ACSM for EPUB and is recorded with its format", async
   assert.equal(r.state.p1.kind, "purchase");
 });
 
+test("a 200 book body from the ACSM slot is recorded as a plain download (TASK-102)", async () => {
+  const h = harness({ library: { purchase: [book("p9", "Nimona")] }, acsm: () => ({ plain: true, format: "epub" }) });
+  const r = await runExport(h.deps);
+  assert.equal(r.ended, "done");
+  // the request carries the title and id so downloadAcsm can name the plain save
+  assert.equal(h.log.downloads[0].title, "Nimona");
+  assert.equal(h.log.downloads[0].id, "p9");
+  assert.equal(r.state.p9.status, "downloaded");
+  assert.equal(r.state.p9.kind, "plain");
+  assert.equal(r.state.p9.source, "purchase");
+  assert.equal(r.state.p9.format, "epub");
+  assert.equal(r.state.p9.error, undefined);
+});
+
 test("an EPUB that comes back as a page is discarded and the PDF is taken instead", async () => {
   const h = harness({
     library: { purchase: [book("p1")] },

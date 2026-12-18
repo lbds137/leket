@@ -25,13 +25,15 @@
 //                        hits the wall-clock deadline (BOOK_TIMEOUT_MS, overridable per
 //                        run with bookTimeoutMs) so a late file can't be claimed later
 //   downloadUrl(req)   → { ok, item, expiresAt, noWord, noAcsm, notAcsm, refused } for an
-//                        ACSM fetch + chrome.downloads save of req (url, filename): ok once
-//                        saved (with expiresAt when <expiration> was parsed), noAcsm on a
-//                        404/non-ACSM page on books.google.com, notAcsm on a non-ACSM 2xx
-//                        off books.google.com, refused when Chrome rejected
+//                        ACSM fetch + chrome.downloads save of req (url, filename, title,
+//                        id): ok once saved (with expiresAt when <expiration> was parsed),
+//                        noAcsm on a 404/non-ACSM page on books.google.com, notAcsm on a
+//                        non-ACSM 2xx off books.google.com, refused when Chrome rejected
 //                        downloads.download(), noWord on timeout (the page cancels it).
-//                        A second { signal } argument aborts the in-flight fetch when the
-//                        book's deadline fires.
+//                        When the 2xx body is itself a real PDF or EPUB (the DRM-free
+//                        case, TASK-102) it is saved as the book and the shape is
+//                        { plain, format } instead. A second { signal } argument aborts
+//                        the in-flight fetch when the book's deadline fires.
 //   discard(item)    drop a finished download that turned out to be no book
 //   pause(ms)        wait between books, in the Books tab (a background page's timers
 //                    are throttled)
@@ -92,7 +94,7 @@ async function saveAcsm(deps, book, authuser, { kind = "purchase", uiCut = "", r
   const errors = [];
   let noAcsmFormats = 0;
   for (const format of ["epub", "pdf"]) {
-    const req = { url: acsmUrl(book.id, format, book.title, authuser), filename: saveName(book.title, book.id, "acsm") };
+    const req = { url: acsmUrl(book.id, format, book.title, authuser), filename: saveName(book.title, book.id, "acsm"), title: book.title, id: book.id };
     let got;
     if (deadlineHit()) throw DEADLINE_ABORT;
     setPhase(`fetching the ${format} ACSM download`);
@@ -106,6 +108,11 @@ async function saveAcsm(deps, book, authuser, { kind = "purchase", uiCut = "", r
     if (deadlineHit()) throw DEADLINE_ABORT;
     if (got && got.ok && isAcsm(got.item)) {
       return { status: "downloaded", format: `acsm-${format}`, ...(got.expiresAt ? { expiresAt: got.expiresAt } : {}) };
+    }
+    if (got && got.plain) {
+      // the ACSM slot answered with the DRM-free book itself (TASK-102): downloadAcsm
+      // has already saved it, so record it like an Export-fallback plain book
+      return { status: "downloaded", kind: "plain", source: kind, format: got.format, triedAcsm: true };
     }
     if (got && (got.noAcsm || got.ok)) {
       // 404 or a non-ACSM page on books.google.com: no such ACSM for this format. If a

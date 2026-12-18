@@ -55,7 +55,13 @@ async function bounded(promise, ms, what) {
   try {
     return await Promise.race([
       promise,
-      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`Chrome didn't answer while ${what}`)), ms); }),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          const err = new Error(`Chrome didn't answer while ${what}`);
+          err.timedOut = true;
+          reject(err);
+        }, ms);
+      }),
     ]);
   } finally {
     clearTimeout(timer);
@@ -106,7 +112,7 @@ async function start() {
     tab = await bounded(chrome.tabs.get(tabId), 10 * 1000, "asking about the tab");
   } catch (err) {
     // a bound that timed out is Chrome being slow, not a closed tab — name it as such
-    say(err instanceof Error && err.message.startsWith("Chrome didn't answer")
+    say(err instanceof Error && err.timedOut
       ? `${err.message} — wait a moment, then press Start export again.`
       : "The Play Books tab is gone — open play.google.com/books, click the toolbar button, and start again.",
       "warn");

@@ -173,6 +173,83 @@ test("downloadAcsm saves a valid ACSM with credentialed fetch and revokes its bl
   assert.deepEqual(revoked, ["blob:test-acsm"]);
 });
 
+test("downloadAcsm saves a 200 EPUB body as the book itself instead of dropping it (TASK-102)", async () => {
+  const d = fakeDownloads({
+    onDownload: async (_req, store) => {
+      store[9] = { id: 9, state: "complete" };
+      return 9;
+    },
+  });
+  const r = await downloadAcsm(
+    { url: "https://books.google.com/books/download/n-epub.acsm?id=v9", filename: "Play Books/N (v9).acsm", title: "Nimona", id: "v9" },
+    {
+      downloads: d.api,
+      fetchImpl: async (url) => fakeResponse({ status: 200, contentType: "application/epub+zip", url, body: "PK epub" }),
+      createObjectURL: () => "blob:plain",
+      revokeObjectURL: () => {},
+    },
+  );
+  assert.deepEqual(r, { plain: true, format: "epub" });
+  assert.deepEqual(d.calls.download, [{ url: "blob:plain", filename: "Play Books/Nimona (v9).epub", conflictAction: "overwrite" }]);
+});
+
+test("downloadAcsm saves a 200 PDF body as the book itself under its pdf name", async () => {
+  const d = fakeDownloads({
+    onDownload: async (_req, store) => {
+      store[10] = { id: 10, state: "complete" };
+      return 10;
+    },
+  });
+  const r = await downloadAcsm(
+    { url: "https://books.google.com/books/download/n-pdf.acsm?id=v9", filename: "Play Books/N (v9).acsm", title: "Nimona", id: "v9" },
+    {
+      downloads: d.api,
+      fetchImpl: async (url) => fakeResponse({ status: 200, contentType: "application/pdf", url, body: "%PDF-1.4" }),
+      createObjectURL: () => "blob:plain-pdf",
+      revokeObjectURL: () => {},
+    },
+  );
+  assert.deepEqual(r, { plain: true, format: "pdf" });
+  assert.deepEqual(d.calls.download, [{ url: "blob:plain-pdf", filename: "Play Books/Nimona (v9).pdf", conflictAction: "overwrite" }]);
+});
+
+test("downloadAcsm still drops a 200 page body and returns the no-ACSM shape", async () => {
+  const d = fakeDownloads({
+    onDownload: async () => { throw new Error("no save expected for a page body"); },
+  });
+  const r = await downloadAcsm(
+    { url: "https://books.google.com/books/download/n-epub.acsm?id=v9", filename: "Play Books/N (v9).acsm", title: "Nimona", id: "v9" },
+    {
+      downloads: d.api,
+      fetchImpl: async (url) => fakeResponse({ status: 200, contentType: "text/html", url, body: "abcd" }),
+      createObjectURL: () => "blob:x",
+      revokeObjectURL: () => {},
+    },
+  );
+  assert.deepEqual(r, { ok: false, noAcsm: true, notAcsm: true, item: { mime: "text/html", fileSize: 4, finalUrl: "https://books.google.com/books/download/n-epub.acsm?id=v9", status: 200 } });
+  assert.deepEqual(d.calls.download, []);
+});
+
+test("downloadAcsm falls back to the no-ACSM shape when the plain save is refused", async () => {
+  const d = fakeDownloads({
+    onDownload: async () => { throw new Error("user refused"); },
+  });
+  const r = await downloadAcsm(
+    { url: "https://books.google.com/books/download/n-epub.acsm?id=v9", filename: "Play Books/N (v9).acsm", title: "Nimona", id: "v9" },
+    {
+      downloads: d.api,
+      fetchImpl: async (url) => fakeResponse({ status: 200, contentType: "application/epub+zip", url, body: "PK epub" }),
+      createObjectURL: () => "blob:plain",
+      revokeObjectURL: () => {},
+    },
+  );
+  assert.equal(r.notAcsm, true);
+  assert.equal(r.noAcsm, true);
+  assert.deepEqual(d.calls.cancel, []);
+  assert.deepEqual(d.calls.removeFile, []);
+  assert.deepEqual(d.calls.erase, []);
+});
+
 test("downloadAcsm cancels and erases a download that times out after starting", async () => {
   const d = fakeDownloads({
     onDownload: async (_req, store) => {

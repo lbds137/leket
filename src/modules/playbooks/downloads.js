@@ -106,10 +106,14 @@ export async function downloadAcsm(req, {
   }
   clearTimeout(timer);
   const checked = classifyAcsmResponse({ status: res.status, ok: true, mime, size: blob.size, finalUrl });
-  if (!checked.ok) return checked;
+  // a 200 whose body is a real PDF or EPUB is the DRM-free book itself, not a failed
+  // ACSM (TASK-102): it is saved below as a plain book instead of being dropped; a
+  // page or an empty body still returns here untouched
+  const plainFmt = checked.ok || !checked.item ? null : bookFormatOf(checked.item);
+  if (!checked.ok && !plainFmt) return checked;
 
   let expiresAt = null;
-  if (blob.size <= ACSM_PARSE_MAX_BYTES && typeof blob.text === "function") {
+  if (checked.ok && blob.size <= ACSM_PARSE_MAX_BYTES && typeof blob.text === "function") {
     try {
       expiresAt = parseAcsmExpiration(await blob.text());
     } catch {
@@ -121,7 +125,10 @@ export async function downloadAcsm(req, {
   // stop a claimed save and leave nothing behind: cancel it, remove its file, then
   // erase its history entry — erase alone drops the entry but not the file, so a save
   // that finished before the abort kept a stray .acsm on disk (r2 review); an
-  // unfinished save has no file, where removeFile just refuses
+  // unfinished save has no file, where removeFile just refuses. The asymmetry with
+  // armUploadWatch is deliberate: an .acsm is never the book, so even a completed save
+  // is dropped here, while armUploadWatch retains a completed download (it may be the
+  // book itself)
   const drop = async (mid) => {
     try { await downloads.cancel(mid); } catch { /* already ended */ }
     try { await downloads.removeFile(mid); } catch { /* no file, or already gone */ }
@@ -129,6 +136,24 @@ export async function downloadAcsm(req, {
   };
   try {
     if (signal && signal.aborted) return { ok: false, item: null, noWord: true };
+    if (plainFmt && req.title != null && req.id != null) {
+      // the plain save mirrors the ACSM save's guards: a deadline firing mid-save
+      // leaves nothing behind, a timeout mid-save is dropped so a late finish can't
+      // land under this book's name, and a refused or interrupted save falls back to
+      // the checked no-ACSM shape whose Export fallback still tries
+      let plainId = null;
+      const saved = await trackDownload(downloads, { url: blobUrl, filename: saveName(req.title, req.id, plainFmt), conflictAction: "overwrite" }, {
+        timeout: timeoutMs,
+        onStart: (mid) => { plainId = mid; },
+      });
+      if (signal && signal.aborted) {
+        if (plainId != null) await drop(plainId);
+        return { ok: false, item: null, noWord: true };
+      }
+      if (saved === true) return { plain: true, format: plainFmt };
+      if (saved === null && plainId != null) await drop(plainId);
+      return checked;
+    }
     let id = null;
     const ok = await trackDownload(downloads, { url: blobUrl, filename: req.filename, conflictAction: "overwrite" }, {
       timeout: timeoutMs,
