@@ -1012,3 +1012,22 @@ test("a stop while a part fails: the failed part keeps its failedPart marking", 
   assert.equal(r.leftBehind, 2, "leftBehind counts the stop's records, not the failed part's");
   assert.equal(r.userStopped, true, "the user's press counts even though a part also failed");
 });
+
+test("a press after a refused part's stop is the refusal's save, not the user's (review #369 r2)", async () => {
+  const big = "x".repeat(40000);
+  const three = exp();
+  three.messages = [1, 2, 3].map((k) => ({ id: String(k), datetime: `2021-01-01T10:0${k - 1}:00.000Z`,
+    attachments: [{ filename: `f${k}.bin`, url: `${CDN}/${k}/f.bin` }] }));
+  // part 1 is refused first (drain applies the stop), then the signal aborts while the
+  // manifest part hands off: the press is a no-op on an already-stopped build, and the
+  // kept-out records stay the refusal's — a summary must not call them the user's choice
+  const ctrl = new AbortController();
+  const handed = [];
+  const r = await build(three, { file: "d.json", wait: 0, gap: 0, partLimit: 60000,
+    fetchFn: fakeFetch({ [`${CDN}/1/f.bin`]: big, [`${CDN}/2/f.bin`]: big, [`${CDN}/3/f.bin`]: big }),
+    signal: ctrl.signal,
+    onPart: async (p) => { handed.push(p.index); if (p.index === 1) return false; ctrl.abort(); return true; } });
+  assert.deepEqual(handed, [1, 2], "the refused part, then the manifest");
+  assert.equal(r.userStopped, false, "the refusal got there first; the press did nothing");
+  assert.equal(r.leftBehind, 3, "every attachment is the refusal's keep-out");
+});

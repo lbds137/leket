@@ -1453,6 +1453,16 @@ async function scenarios(cdp, downloads) {
         && t + " | button " + (b.hidden ? "hidden" : "visible");
     })()`), "the stopped summary", 60000);
     check(end.includes("button hidden"), `discord-save-stop: the build ended with the stopped summary (${end})`);
+    // the lost box words a user stop apart from a failure: it names the stop without the
+    // expiry note, and the count reads without "these" ("so 8 attachments were left
+    // out") — review #369 r2's lost-box findings
+    const box = await evalIn(tab.sessionId, `(() => {
+      const ps = [...document.querySelectorAll("#problems p.warn")].map((p) => p.textContent).join(" | ");
+      return ps || "no warn paragraphs";
+    })()`);
+    check(box.includes("You stopped the save, so 8 attachments were left out")
+      && !box.includes("expire"),
+      `discord-save-stop: the lost box names the stop without the expiry note (${box})`);
     // whatever landed: the readable part always (it downloads before the workers start),
     // possibly an attachment part the stop let finish; the manifest part is always last.
     // the parts download through chrome.downloads asynchronously, so wait for Chrome to
