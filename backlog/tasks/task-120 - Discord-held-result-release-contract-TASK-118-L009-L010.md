@@ -1,0 +1,26 @@
+---
+id: TASK-120
+title: Discord held-result release contract (TASK-118 L009/L010)
+status: Deferred
+assignee: []
+created_date: '2026-12-18T19:48:55Z'
+labels:
+  - discord
+  - needs-lila
+  - owner-decision
+dependencies: []
+priority: medium
+ordinal: 135000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Two TASK-118 lines parked on the hold-contract decision they reopen. Moved here 12-18 when the TASK-118 sweep closed (per Lila, via Deck: the deferred leftovers batch up at a later sitting).
+
+- L009: render()'s release check runs only when unsaved() > 0 (src/modules/discord/collector.js:686), so a held Save result may never be released. Fixing it reopens the TASK-87 hold contract — which render() results are held across later renders, and when they let go — so that contract is decided first.
+- L010 (optional, would also answer L009): a "+K new since save" suffix on the held result.
+
+Trigger: next Leket sitting with Lila — deciding the hold contract is her call.
+Related: TASK-87 (Done) owns the original hold semantics.
+<!-- SECTION:DESCRIPTION:END -->
