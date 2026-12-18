@@ -3,9 +3,10 @@ id: TASK-113
 title: >-
   Play Books: detect free public-domain purchases instead of pressing Export
   into a verification page
-status: To Do
+status: Deferred
 assignee: []
 created_date: '2026-12-14T17:13:11Z'
+updated_date: '2026-12-18T16:55:26Z'
 labels:
   - playbooks
 dependencies: []
@@ -27,3 +28,9 @@ Investigate whether Play Books exposes a reliable signal (card DOM metadata, Exp
 - [ ] #2 Detected public-domain books are not pushed through Export and are recorded in the manifest/summary with a clear get-elsewhere / public-domain disposition
 - [ ] #3 Unit tests cover detection, skipping Export, manifest recording, and preserving Export fallback for paid DRM-free books
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Deferred 12-18 per Lila's standing order (via Deck): blocked on her live v0.21.8 Play Books re-run — the investigation needs the live 404/verification-page behavior on real purchases. Trigger: the re-run is reported (item kept on the role file's Needs Lila list so Deck can chase it).
+<!-- SECTION:NOTES:END -->
