@@ -276,6 +276,10 @@ Layout:
 - `test/smoke/smoke.mjs`: the smoke run (`npm run smoke`).
 - `icons/`: the toolbar and extension icons. `source/logo.svg` draws the 48 and 128 px ones; `source/logo-16.svg` is a simplified version for 16 px, where the full one blurs. Regenerate with `rsvg-convert -w N -h N icons/source/logo.svg -o icons/iconN.png` (`logo-16.svg` for N = 16).
 
+## AI-assisted development
+
+Development is AI-assisted, using several AI models from multiple providers, openly labeled as such. Every change lands by pull request after an independent AI review, the full automated test suite and CI; the maintainer decides product and design questions.
+
 ## License
 
 MIT
