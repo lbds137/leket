@@ -146,7 +146,12 @@ function moreChildIds(d) {
   return ids;
 }
 
-function dedupePath1Mores(candidates, list, excludeIdx, expectedParent, attachedById) {
+// What the sibling "more" placeholders already cover: their child ids are taken as
+// covered, and a parent-matched empty one means the branch's depth is already cut.
+// Both dedupe scans share this shape — dedupePath1Mores over the fetched list,
+// mergeMoreIntoList over the target kids — so this is its one owner. excludeIdx skips
+// the candidate's own slot in the source list; mergeMoreIntoList passes nothing.
+function siblingCoverage(list, expectedParent, excludeIdx = -1) {
   const coveredIds = new Set();
   let hasDepthCut = false;
   for (let i = 0; i < list.length; i++) {
@@ -161,6 +166,12 @@ function dedupePath1Mores(candidates, list, excludeIdx, expectedParent, attached
       hasDepthCut = true;
     }
   }
+  return { coveredIds, hasDepthCut };
+}
+
+function dedupePath1Mores(candidates, list, excludeIdx, expectedParent, attachedById) {
+  const { coveredIds, hasDepthCut: scanCut } = siblingCoverage(list, expectedParent, excludeIdx);
+  let hasDepthCut = scanCut;
   const deduped = [];
   for (const m of candidates) {
     const md = (m && m.data && typeof m.data === "object") ? m.data : {};
@@ -170,17 +181,7 @@ function dedupePath1Mores(candidates, list, excludeIdx, expectedParent, attached
       if (fresh.length === 0) continue;
       for (const id of fresh) coveredIds.add(id);
       const origCount = Number.isFinite(md.count) && md.count > 0 ? md.count : 0;
-      const count = origCount > 0 ? Math.max(fresh.length, origCount - (cids.length - fresh.length)) : fresh.length;
-      deduped.push({
-        ...m,
-        data: {
-          ...md,
-          id: fresh[0],
-          ...(typeof md.name === "string" ? { name: `t1_${fresh[0]}` } : {}),
-          count,
-          children: fresh,
-        },
-      });
+      deduped.push(makeResidualMore(m, md, fresh, origCount, cids.length - fresh.length));
     } else if (t1ParentId(md) && (!expectedParent || md.parent_id === expectedParent)) {
       if (hasDepthCut) continue;
       hasDepthCut = true;
@@ -221,9 +222,11 @@ function countMoreNodes(mores) {
   return total;
 }
 
-// The "more" left standing after a fetch loaded part of a placeholder's ids: it keeps the
-// not-yet-attached ids, its count lowered by what that fetch did load (never below the id
-// count — Reddit's estimate stays a lower bound).
+// The "more" left standing when a placeholder gives up some of its ids — a fetch that
+// loaded part of it, or a dedupe pass handing the uncovered ids to one surviving copy:
+// it keeps the remaining ids, its count lowered by the ids it no longer carries (never
+// below the id count — Reddit's estimate stays a lower bound). The one owner of that
+// count contract; every residual "more" in the save is built here.
 function makeResidualMore(node, d, remainingIds, origCount, deducted) {
   const remainingCount = origCount > 0
     ? Math.max(remainingIds.length, origCount - deducted)
@@ -308,34 +311,13 @@ export async function followMore(data, {
   function mergeMoreIntoList(targetKids, incomingMore, expectedParent) {
     const md = (incomingMore && incomingMore.data && typeof incomingMore.data === "object") ? incomingMore.data : {};
     if (expectedParent && typeof md.parent_id === "string" && md.parent_id !== expectedParent) return false;
-    const existingMoreIds = new Set();
-    let hasDepthCut = false;
-    for (const k of targetKids) {
-      if (!k || k.kind !== "more") continue;
-      const kd = (k.data && typeof k.data === "object") ? k.data : {};
-      const kcids = moreChildIds(kd);
-      if (kcids.length > 0) {
-        for (const id of kcids) existingMoreIds.add(id);
-      } else if (t1ParentId(kd) && kd.parent_id === expectedParent) {
-        hasDepthCut = true;
-      }
-    }
+    const { coveredIds: existingMoreIds, hasDepthCut } = siblingCoverage(targetKids, expectedParent);
     const cids = moreChildIds(md);
     if (cids.length > 0) {
       const fresh = cids.filter((id) => !attachedById.has(id) && !existingMoreIds.has(id));
       if (fresh.length === 0) return false;
       const origCount = Number.isFinite(md.count) && md.count > 0 ? md.count : 0;
-      const count = origCount > 0 ? Math.max(fresh.length, origCount - (cids.length - fresh.length)) : fresh.length;
-      const copy = {
-        ...incomingMore,
-        data: {
-          ...md,
-          id: fresh[0],
-          ...(typeof md.name === "string" ? { name: `t1_${fresh[0]}` } : {}),
-          count,
-          children: fresh,
-        },
-      };
+      const copy = makeResidualMore(incomingMore, md, fresh, origCount, cids.length - fresh.length);
       targetKids.push(copy);
       markMerged();
       queue.push({ list: targetKids, node: copy, expectedParent });
@@ -574,9 +556,9 @@ export async function followMore(data, {
     }
     const { list, node, expectedParent } = queue[qHead++];
     // Requeue this marker for another turn, or record the cap when the fetch budget is spent.
-    const retryOrCap = (n = node, l = list, p = expectedParent) => {
+    const retryOrCap = (n = node) => {
       if (stopped) return;
-      if (fetches < maxFetches) queue.push({ list: l, node: n, expectedParent: p });
+      if (fetches < maxFetches) queue.push({ list, node: n, expectedParent });
       else hitCap = true;
     };
     const idx = list.indexOf(node);
