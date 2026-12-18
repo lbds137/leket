@@ -7,6 +7,10 @@ import { PART_LIMIT } from "./zip.js";
 
 export const FOLDER = "discord-attachments";
 export const MANIFEST = "discord-attachments.json";
+// a record a stop kept out of every part: the manifest lists it unsaved, and summarize()
+// counts these apart from fetch failures so a user-chosen stop can say so (the summary and
+// the export tab import the constant to tell the two kinds of lost record apart)
+export const STOP_ERROR = "not saved — the save stopped early";
 // the only hosts Discord serves attachments from; anything else in an export is not fetched
 const HOSTS = new Set(["cdn.discordapp.com", "media.discordapp.net"]);
 

@@ -163,6 +163,10 @@ test("a user-chosen stop reads as the choice it was, not as a failure (review #3
   const s = summarize({ failed: left, leftBehind: 3, messages: 40, attachments: 3, streamed: true, first: true,
     userStopped: true, results: [{ index: 1, ok: true }, { index: 2, ok: true }] });
   assert.match(s.status, /^Saved 40 messages and 0 of 3 attachments\. You stopped the save, so 3 attachments were left out\./);
+  // the retry the wording names is this tab's: the Discord tab holds the save, and
+  // reloading that one would drop it (review #369 r1)
+  assert.match(s.status, /Reload this tab to save again and fetch them\./);
+  assert.equal(s.allLeftOut, true);
   assert.equal(s.userStopped, true);
   assert.equal(s.release, false, "the save is held for the retry");
   assert.equal(s.close, false);
@@ -173,9 +177,30 @@ test("a user-chosen stop reads as the choice it was, not as a failure (review #3
     userStopped: true, results: [{ index: 1, ok: true }, { index: 2, ok: true }] });
   assert.match(mixed.status, /could not be saved\./);
   assert.match(mixed.status, /The save stopped early/);
+  assert.equal(mixed.allLeftOut, false);
   // no stop, no user wording
   const failed = summarize({ failed: left, leftBehind: 3, messages: 40, attachments: 3, streamed: true, first: true,
     results: [{ index: 1, ok: true }, { index: 2, ok: true }] });
   assert.match(failed.status, /could not be saved\./);
   assert.equal(failed.userStopped, false);
+  assert.equal(failed.allLeftOut, false);
+});
+
+test("a stop beside a part that later saves: the stale-manifest note survives the user-stop wording (review #369 r1)", () => {
+  // a stop lands while part 2 fails; the click then saves part 2, so its records leave
+  // `lost` and only stop-kept records remain — the user-stop wording wins, but the
+  // manifest still lists part 2's files as unsaved, so the stale note must survive
+  const p2 = [rec("p2a.png", { error: "download didn't finish" }), rec("p2b.png", { error: "download didn't finish" })]
+    .map((r) => ({ ...r, failedPart: 2 }));
+  const left = Array.from({ length: 2 }, (_, k) => rec(`f${k}`, { error: "not saved — the save stopped early" }));
+  const base = { failed: [...p2, ...left], leftBehind: 2, messages: 40, attachments: 4,
+    streamed: true, userStopped: true, first: false };
+  const before = summarize({ ...base, results: [{ index: 1, ok: true }, { index: 2, ok: false }] });
+  assert.equal(before.allLeftOut, false, "the failed part's records are still lost");
+  assert.match(before.status, /1 part didn't finish/);
+  const after = summarize({ ...base, results: [{ index: 1, ok: true }, { index: 2, ok: true }] });
+  assert.equal(after.allLeftOut, true, "only stop-kept records remain lost");
+  assert.match(after.status, /You stopped the save, so 2 attachments were left out\./);
+  assert.match(after.status, /Reload this tab to save again and fetch them\./);
+  assert.match(after.status, /discord-attachments\.json was written before part 2 was saved/);
 });

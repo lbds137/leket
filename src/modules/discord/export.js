@@ -1,6 +1,6 @@
 // The export tab: reads the save from the Discord tab's bridge, fetches its attachments,
 // builds the zip and downloads it. It stays open with what happened.
-import { build, STOP_ERROR } from "../../lib/build.js";
+import { build } from "../../lib/build.js";
 import { attachmentList, needsParts, saveName } from "../../lib/files.js";
 import { PART_LIMIT } from "../../lib/zip.js";
 import { createPartDownload } from "../../lib/part.js";
@@ -216,7 +216,7 @@ const humanSize = (b) => b >= 1073741824 ? `${(b / 1073741824).toFixed(1)} GB`
       // userStopped stays the build's own (the closure's): naming it in this destructure
       // would shadow it for the whole statement — the argument's shorthand would read
       // the not-yet-initialized binding and throw (found by the smoke's red run)
-      const { lost, release, close, detail, status, warn } = summarize({
+      const { lost, release, close, detail, status, warn, allLeftOut } = summarize({
         results, failed, leftBehind, records: builtRecords, messages: (exp.messages || []).length,
         attachments: records.length, streamed: stream, first, userStopped });
       // the Discord tab holds the save so that reloading this tab can rebuild it, so it
@@ -233,8 +233,8 @@ const humanSize = (b) => b >= 1073741824 ? `${(b / 1073741824).toFixed(1)} GB`
         p.className = "warn";
         // a stop the user chose reads differently from a failure: the links under a stop
         // are fine (they were just not fetched), so the expiry warning doesn't apply
-        p.textContent = userStopped && lost.every((r) => r.error === STOP_ERROR)
-          ? `You stopped the save, so these ${plural(lost.length, "attachment")} ${lost.length === 1 ? "was" : "were"} left out. Reload the Discord tab and save again to fetch them.`
+        p.textContent = allLeftOut
+          ? `You stopped the save, so these ${plural(lost.length, "attachment")} ${lost.length === 1 ? "was" : "were"} left out. Reload this tab to save again and fetch them.`
           : `${plural(lost.length, "attachment")} could not be saved. Links Discord gives out expire after about a day: reload the Discord tab and save again to retry them.`;
         const ul = document.createElement("ul");
         ul.innerHTML = lost.slice(0, 200).map((r) => `<li>${esc(r.filename)}: ${esc(r.error)}</li>`).join("") +
