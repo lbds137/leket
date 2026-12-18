@@ -4,6 +4,7 @@ title: Conditional cleanups from TASK-118 (L007/L008/L011)
 status: Deferred
 assignee: []
 created_date: '2026-12-18T19:49:00Z'
+updated_date: '2026-12-18T20:39:19Z'
 labels: []
 dependencies: []
 priority: low
@@ -19,3 +20,9 @@ Three TASK-118 lines whose work is correctly not done yet: each waits on a condi
 - L008 media: normalize string counts only if a caller ever sends one. Trigger: a caller that sends a string count appears.
 - L011 playbooks: narrow fromBookHost once the live download hosts are confirmed. Trigger: next Leket sitting with Lila (needs a live session to confirm the hosts).
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+12-18 (Leket, parked-session trigger check): L007 verified still waiting — exactly two release-test files (test/release.test.js:17, test/release-plan.test.js:13) share the scratch(t) helper; cloud-setup.test.js:518 has its own scratch(name) that plants stale fixture files in an existing dir (a different job), so the third-file trigger is not met. L008's trigger is NOT checkable as recorded: the original target (module + function) was lost when the 12-17 sweep reworded the lows into one-liners; searched the bundling commit 78c7367, memory-repo history incl. the pre-sweep roles/leket.md, session-log (L008, 10 hits, all summaries) and the mined corpus — only the terse form survives. Recover the original from the Deck sweep transcript (12-17, Projects-deck, via session-log) or the originating PR review at the next sitting; until re-grounded, treat L008's trigger as unknown, not met. L011 unchanged: next sitting with Lila.
+<!-- SECTION:NOTES:END -->
