@@ -81,7 +81,7 @@ test("a tab that left claude.ai sends nothing, and the first rename says it wasn
   assert.equal(fetched, 0, "no request leaves a tab that isn't on claude.ai");
   assert.equal(done.stopped, true);
   assert.equal(done.uncertain, 0);
-  assert.equal(done.error, "Stopped: the first rename wasn't sent (the tab is on https://example.com, not https://claude.ai). Nothing else was changed.");
+  assert.equal(done.error, "Stopped: the first rename (cse_a) wasn't sent (the tab is on https://example.com, not https://claude.ai). Nothing else was changed.");
   assert.deepEqual(done.failed, []); // first-item stop: the stopped line is the record (TASK-118 L003)
 });
 
@@ -106,7 +106,7 @@ test("an injection that starts after its grace sends nothing: a write can't land
 test("a fetch that fails inside the tab is unanswered: the first rename says it may have taken", async () => {
   const { scripting } = scriptingFor(CLAUDE_ORIGIN, async () => { throw new TypeError("Failed to fetch"); });
   const done = await renameAll([["cse_a", "new"]], { fetch: tabFetch(1, { scripting }) });
-  assert.equal(done.error, "Stopped: the first rename got no answer (Failed to fetch) — it may have taken; check that session. Nothing else was changed.");
+  assert.equal(done.error, "Stopped: the first rename (cse_a) got no answer (Failed to fetch) — it may have taken; check that session. Nothing else was changed.");
 });
 
 test("a tab that never answers fails after the timeout plus grace, as unanswered", async () => {
@@ -191,7 +191,7 @@ test("stalled bodies preserve HTTP status: 200 write succeeds, 403 write reports
   const sendErr = tabFetch(1, { scripting: errStall });
   const rErr = await renameAll([["cse_a", "new"]], { fetch: sendErr });
   assert.equal(rErr.stopped, true);
-  assert.equal(rErr.error, "Stopped: the first rename answered with an error (rename 403). Nothing else was changed.");
+  assert.equal(rErr.error, "Stopped: the first rename (cse_a) answered with an error (rename 403). Nothing else was changed.");
   const dErr = await deleteAll([{ id: "cse_a", title: "doomed" }], { fetch: sendErr });
   assert.equal(dErr.stopped, true);
   assert.equal(dErr.error, "First delete answered with an error (delete 403): stopped, nothing else deleted.");
