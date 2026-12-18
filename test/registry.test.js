@@ -265,6 +265,24 @@ test("the reddit save command re-runs by design: it opens no page, so the popup 
   assert.ok(!m.commands[0].opensPage);
 });
 
+test("opensPage is stay-only, and exactly the two page openers carry it", () => {
+  // #381 r1: the popup's sleep only takes effect inside the `stay` branch, so an
+  // opensPage without stay would be silently ignored — walk every module's commands
+  // and pin both facts: the flag never rides alone, and the set of carriers is exactly
+  // the two openers (a third opener missing the flag fails here too, not just at the
+  // popup).
+  const carriers = [];
+  for (const m of MODULES) {
+    for (const c of m.commands) {
+      if (c.opensPage) {
+        assert.equal(c.stay, true, `${m.id}.${c.id}: opensPage without stay is silently ignored by the popup`);
+        carriers.push(`${m.id}.${c.id}`);
+      }
+    }
+  }
+  assert.deepEqual(carriers.sort(), ["playbooks.export", "youtube.save"]);
+});
+
 test("the Play Books library matches the playbooks module, with or without a filter", () => {
   for (const url of [
     "https://play.google.com/books",

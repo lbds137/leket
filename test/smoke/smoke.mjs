@@ -46,7 +46,7 @@
 import { spawn, execFileSync } from "node:child_process";
 import http from "node:http";
 import zlib from "node:zlib";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -2563,6 +2563,7 @@ async function scenarios(cdp, downloads) {
     check(!!bidi && bidi.replies.length === 2 && bidi.replies[0].text === "the first reply" && bidi.replies[1].text === "the second reply",
       `youtube: the bidi-likes thread parses 1200 likes and keeps its 2 replies (${bidi ? `${bidi.likes_numeric} likes, ${bidi.replies.length} replies` : "thread not found"})`);
     // Save again from the module page brings the video tab back to the front
+    const firstJsonAt = statSync(join(downloads, `${base}.json`)).mtimeMs;
     await evalIn(yp, `chrome.tabs.getCurrent().then((t) => chrome.tabs.update(t.id, { active: true })).then(() => true)`);
     await evalIn(yp, `(() => { document.getElementById("status").textContent = ""; document.getElementById("run").click(); return true; })()`);
     const refocused = await waitFor(() => evalIn(yp,
@@ -2580,6 +2581,11 @@ async function scenarios(cdp, downloads) {
     const mineAgain = landed().filter((f) => f.startsWith(base));
     check(JSON.stringify(mineAgain) === JSON.stringify([`${base}.json`, `${base}.md`]),
       `youtube: Save again overwrites the same pair in place, no dedupe copies (found: ${mineAgain.join(", ")})`);
+    // #381 r1: the name pin alone would pass if the second save wrote nothing — the
+    // end line only says the downloads completed, so pin the rewrite itself
+    const againJsonAt = statSync(join(downloads, `${base}.json`)).mtimeMs;
+    check(againJsonAt > firstJsonAt,
+      `youtube: Save again rewrote the json in place, not just re-reported it (mtime ${firstJsonAt} -> ${againJsonAt})`);
   });
 
   // ---- youtube, the older A/B: ytd-transcript-segment-renderer segments, and replies
@@ -2702,6 +2708,10 @@ async function scenarios(cdp, downloads) {
     check(!pbPopupLine.warn && pbPopupLine.role === "status"
       && /background tab/i.test(pbPopupLine.t) && /switch to it/i.test(pbPopupLine.t) && /keep this Play Books tab in front/i.test(pbPopupLine.t),
     `playbooks: popup stays open with background-tab notice (${JSON.stringify(pbPopupLine)})`);
+    // #381 r1: the second opener's button sleeps too — the youtube check alone could not
+    // catch the flag being dropped from this module's command
+    const pbBtnAsleep = await evalIn(pbPopup.sessionId, `document.querySelector("#card button").disabled`);
+    check(pbBtnAsleep === true, `playbooks: the popup's export button sleeps after opening the page (${pbBtnAsleep})`);
     await evalIn(pbPopup.sessionId, "window.close()").catch(() => {});
     await waitFor(async () => !(await cdp.send("Target.getTargets")).targetInfos.some((t) => t.targetId === pbPopup.targetId),
       "the playbooks popup to close", 10000);
