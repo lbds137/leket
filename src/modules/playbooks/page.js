@@ -102,8 +102,14 @@ async function start() {
   if (running) return;
   if (tabId == null) { say(NO_TAB, "warn"); return; }
   let tab;
-  try { tab = await bounded(chrome.tabs.get(tabId), 10 * 1000, "asking about the tab"); } catch {
-    say("The Play Books tab is gone — open play.google.com/books, click the toolbar button, and start again.", "warn");
+  try {
+    tab = await bounded(chrome.tabs.get(tabId), 10 * 1000, "asking about the tab");
+  } catch (err) {
+    // a bound that timed out is Chrome being slow, not a closed tab — name it as such
+    say(err instanceof Error && err.message.startsWith("Chrome didn't answer")
+      ? `${err.message} — wait a moment, then press Start export again.`
+      : "The Play Books tab is gone — open play.google.com/books, click the toolbar button, and start again.",
+      "warn");
     return;
   }
   const mod = match(tab.url);
@@ -228,20 +234,30 @@ async function start() {
       },
       exportUpload: async (book, { acceptAcsm = false, requireId = false } = {}) => {
         disarmExportWatches();
-        watch = armUploadWatch(book, { downloads: chrome.downloads, acceptAcsm, requireId });
-        navWatch = armNavWatch();
+        const w = armUploadWatch(book, { downloads: chrome.downloads, acceptAcsm, requireId });
+        const nw = armNavWatch();
+        watch = w;
+        navWatch = nw;
+        // The failure paths disarm only watches this attempt still owns: a deadline can
+        // fire while the press is pending, and the next book's exportUpload arms its own
+        // watches before this late throw (or not-ok press) settles — the shared
+        // disarmExportWatches() would kill those instead (r2 review).
+        const disarmIfMine = () => {
+          if (watch === w) { w.disarm(); watch = null; }
+          if (navWatch === nw) { nw.disarm(); navWatch = null; }
+        };
         let pressed;
         try {
           pressed = await inject(exportUpload, [book.id, {}], 60 * 1000);
         } catch (err) {
-          const nav = await currentNavState(navWatch);
-          disarmExportWatches();
+          const nav = await currentNavState(nw);
+          disarmIfMine();
           if (nav.navigated) return { ok: false, navigatedAway: true, ...(nav.url ? { navigatedTo: nav.url } : {}) };
           throw err;
         }
         if (!pressed || !pressed.ok) {
-          const nav = await currentNavState(navWatch);
-          disarmExportWatches();
+          const nav = await currentNavState(nw);
+          disarmIfMine();
           if (nav.navigated) return { ok: false, navigatedAway: true, ...(nav.url ? { navigatedTo: nav.url } : {}) };
         }
         return pressed || { ok: false, reason: "nothing came back from the Play Books tab" };

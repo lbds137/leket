@@ -118,6 +118,15 @@ export async function downloadAcsm(req, {
   }
 
   const blobUrl = createObjectURL(blob);
+  // stop a claimed save and leave nothing behind: cancel it, remove its file, then
+  // erase its history entry — erase alone drops the entry but not the file, so a save
+  // that finished before the abort kept a stray .acsm on disk (r2 review); an
+  // unfinished save has no file, where removeFile just refuses
+  const drop = async (mid) => {
+    try { await downloads.cancel(mid); } catch { /* already ended */ }
+    try { await downloads.removeFile(mid); } catch { /* no file, or already gone */ }
+    try { await downloads.erase({ id: mid }); } catch { /* already gone */ }
+  };
   try {
     if (signal && signal.aborted) return { ok: false, item: null, noWord: true };
     let id = null;
@@ -126,20 +135,18 @@ export async function downloadAcsm(req, {
       onStart: (mid) => { id = mid; },
     });
     if (signal && signal.aborted) {
-      // the deadline fired while the save ran (or just before it started): don't leave
-      // a .acsm for a book the run already recorded failed
-      if (id != null) {
-        try { await downloads.cancel(id); } catch { /* already ended */ }
-        try { await downloads.erase({ id }); } catch { /* already gone */ }
-      }
+      // the deadline fired while the save ran (or just before it started): leave
+      // nothing — not even the history entry or a finished file — for a book the run
+      // already recorded failed
+      if (id != null) await drop(id);
       return { ok: false, item: null, noWord: true };
     }
     if (ok === null) {
       if (id != null) {
-        // still running after the timeout: stop it, so a late finish can't land under
-        // this book's name while the next run retries it
-        try { await downloads.cancel(id); } catch { /* already ended */ }
-        try { await downloads.erase({ id }); } catch { /* already gone */ }
+        // never finished within the timeout: stop it, so a late finish can't land
+        // under this book's name while the next run retries it (a save that completed
+        // right at the timeout is unverified too, so its file goes as well)
+        await drop(id);
       }
       return { ok: false, item: null, noWord: true };
     }
@@ -253,9 +260,10 @@ export function armUploadWatch(book, { downloads, finishMs = UPLOAD_FINISH_MS, s
   // download is RETAINED — its file and history stay, since it may be the book itself,
   // and a failed record's next retry overwrites it — while only a confirmed interrupted
   // download is erased, so nothing unfinished lands under this book's name after the run
-  // gave up on it. An unknown state (the search never answered) is left alone: erasing
-  // an unknown download could erase a completed book. Returns what it did, for the
-  // deadline's failure record.
+  // gave up on it. When the search never answers, the state is unknown, so only the
+  // erase is skipped — erasing an unknown download could erase a completed book — while
+  // the cancel still fires, where it is harmless on a completed download. Returns what
+  // it did, for the deadline's failure record.
   const cancel = async () => {
     disarm();
     if (downloadId == null) return { cancelled: false };

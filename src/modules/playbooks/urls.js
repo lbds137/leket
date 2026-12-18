@@ -244,6 +244,12 @@ export function classifyNavigationUrl(url) {
     if (u.protocol !== "http:" && u.protocol !== "https:") return "other";
     const h = u.hostname.toLowerCase();
     const core = h.startsWith("accounts.") ? h.slice("accounts.".length) : h;
+    const isGoogle = core === "google.com" || core.endsWith(".google.com") || COUNTRY_GOOGLE.test(core);
+    if (!isGoogle) return "other";
+    // a /sorry path is a captcha wall whichever Google host serves it, accounts. label
+    // included, so this check runs before the sign-in classification (r2 review: the
+    // accounts branch used to answer first and reclassify /sorry pages)
+    if (/^\/sorry(?:\/|$)/i.test(u.pathname)) return "captcha";
     if (h.startsWith("accounts.")) {
       // only the sign-in host itself ends the run: accounts.google.com and its country
       // apexes. accounts.books.google.com and the like are other Google services with
@@ -251,9 +257,6 @@ export function classifyNavigationUrl(url) {
       const apex = core === "google.com" || APEX_COUNTRY_GOOGLE.test(core);
       return apex ? "signed-out" : "other";
     }
-    const isGoogle = core === "google.com" || core.endsWith(".google.com") || COUNTRY_GOOGLE.test(core);
-    if (!isGoogle) return "other";
-    if (/^\/sorry(?:\/|$)/i.test(u.pathname)) return "captcha";
     return "other";
   } catch {
     return "other";

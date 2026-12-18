@@ -207,6 +207,10 @@ test("describePageUrl strips queries/hashes/data payloads, handles withheld URLs
   assert.equal(classifyNavigationUrl("https://accounts.google.com/ServiceLogin?continue=x"), "signed-out");
   assert.equal(classifyNavigationUrl("https://www.google.com/sorry/index?continue=x"), "captcha");
   assert.equal(classifyNavigationUrl("https://google.com/sorry"), "captcha");
+  // a /sorry path is a captcha wall on the accounts hosts too: it classifies before the
+  // sign-in host check, not after it (r2 review)
+  assert.equal(classifyNavigationUrl("https://accounts.google.com/sorry/index?continue=x"), "captcha");
+  assert.equal(classifyNavigationUrl("https://accounts.books.google.com/sorry/"), "captcha");
   assert.equal(classifyNavigationUrl("https://books.googleusercontent.com/error"), "other");
   assert.equal(classifyNavigationUrl("chrome-error://chromewebdata/"), "other");
 

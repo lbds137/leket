@@ -7,7 +7,7 @@ import { parseAcsmExpiration, classifyAcsmResponse, downloadAcsm, armUploadWatch
 function fakeDownloads({ onDownload, items = {} } = {}) {
   const naming = new Set();
   const changed = new Set();
-  const calls = { download: [], cancel: [], erase: [] };
+  const calls = { download: [], cancel: [], erase: [], removeFile: [] };
   const store = { ...items };
   return {
     calls,
@@ -29,8 +29,18 @@ function fakeDownloads({ onDownload, items = {} } = {}) {
       search: async ({ id }) => (store[id] ? [store[id]] : []),
       cancel: async (id) => {
         calls.cancel.push(id);
-        // Chrome's cancel leaves the entry interrupted
-        if (store[id]) store[id] = { ...store[id], state: "interrupted" };
+        // Chrome refuses to cancel anything not in progress (a completed download
+        // included), and leaves an in-progress entry interrupted
+        const it = store[id];
+        if (!it || it.state !== "in_progress") throw new Error("not in progress");
+        store[id] = { ...it, state: "interrupted" };
+      },
+      removeFile: async (id) => {
+        calls.removeFile.push(id);
+        // Chrome only removes the file of a completed download
+        const it = store[id];
+        if (!it || it.state !== "complete") throw new Error("no file to remove");
+        delete store[id];
       },
       erase: async (q) => { calls.erase.push(q); },
     },
@@ -234,7 +244,37 @@ test("downloadAcsm cancels and erases a save that lands after the deadline fired
   const r = await p;
   assert.deepEqual(r, { ok: false, item: null, noWord: true }, "a save that lands into a fired deadline is dropped");
   assert.deepEqual(d.calls.cancel, [7], "the stray .acsm is cancelled");
+  assert.deepEqual(d.calls.removeFile, [7], "a save that finished before the abort loses its file too");
+  assert.equal(d.store[7], undefined, "no stray .acsm file stays on disk");
   assert.deepEqual(d.calls.erase, [{ id: 7 }], "and its history entry erased");
+});
+
+test("downloadAcsm also drops the file when the save completed right at the save timeout", async () => {
+  const d = fakeDownloads({
+    onDownload: async (_req, store) => {
+      store[42] = { id: 42, state: "in_progress" };
+      return 42;
+    },
+  });
+  // the download completes in the store mid-wait, without emitting onChanged, so
+  // trackDownload still answers null at the timeout — the unverified file must not
+  // stay on disk
+  setTimeout(() => { d.store[42] = { id: 42, state: "complete" }; }, 5);
+  const r = await downloadAcsm(
+    { url: "https://books.google.com/books/download/a-epub.acsm?id=v1", filename: "Play Books/A (v1).acsm" },
+    {
+      downloads: d.api,
+      fetchImpl: async (url) => fakeResponse({ status: 200, contentType: "application/vnd.adobe.adept+xml", url, body: "<acsm/>" }),
+      createObjectURL: () => "blob:just-at-timeout",
+      revokeObjectURL: () => {},
+      timeoutMs: 15,
+    },
+  );
+  assert.deepEqual(r, { ok: false, item: null, noWord: true });
+  assert.deepEqual(d.calls.cancel, [42]);
+  assert.deepEqual(d.calls.removeFile, [42], "a save that finished right at the timeout loses its file too");
+  assert.equal(d.store[42], undefined, "no stray .acsm file stays on disk");
+  assert.deepEqual(d.calls.erase, [{ id: 42 }]);
 });
 
 test("downloadAcsm marks a rejected downloads.download() as refused, distinct from interrupted", async () => {
