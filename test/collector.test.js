@@ -129,6 +129,7 @@ const WARM = [
   ["dm", [], { BRIDGE: "1", JUMP: "stall" }],
   ["dm", [], { BRIDGE: "1", JUMP: "late-anchor" }],
   ["guild-hidden", [], { BRIDGE: "1", JUMP: "save-race" }],
+  ["dm", [], { JUMP: "giveup-edit", NO_ROUTE: "1", JUMP_SKEW: "1" }],
   ["dm", [], { JUMP: "fallback-empty", NO_ROUTE: "1", JUMP_SKEW: "1" }],
   ["dm", [], { JUMP: "bad" }],
   ["dm", [], { JUMP: "other" }],
@@ -459,6 +460,7 @@ test("when the route lands but the anchor never enters seen, the climb starts af
   assert.equal(page.assignBefore, null, "nothing navigates");
   assert.equal(page.sawRuns, 1, "one climb ran, not a stop-start stutter");
   assert.equal(page.start_at, "2021-01-09");
+  assert.equal(page.saveDisabledAfter, false, "Save is usable again once the settle has ended");
   assert.match(page.status, /Handed to the export tab/);
 });
 
@@ -468,6 +470,7 @@ test("a Save pressed while a settle is in flight finishes first; the settle neit
   // saveNow is still reading seen
   const page = await runPage("guild-hidden", [], { BRIDGE: "1", JUMP: "save-race" });
   assert.match(page.armedLabel, /^Jump and discard \d+ messages\?$/, "the pre-route ask came first");
+  assert.equal(page.saveDisabledMidSettle, true, "Save is held while the settle runs");
   assert.equal(page.autoDuringSave, "Auto-scroll", "no climb started while the save was in flight");
   assert.ok(page.islandMessages > 0, "the in-flight save carried its island whole");
   assert.equal(page.sawRuns, 1, "one climb ran, after the save");
@@ -506,6 +509,16 @@ test("a Save in flight disables Jump", async () => {
   const page = await runPage("dm", [], { JUMP: "during-save" });
   assert.equal(page.disabledDuringSave, true, "no armed press can land mid-handover");
   assert.equal(page.armedLabel, "Jump", "the save disarms any standing ask");
+});
+
+test("after a give-up, Save works again without another Jump press (review #368 round 2)", async () => {
+  // the give-up runs inside the settle's own timeout: its spent timer id used to stay
+  // set, so syncButtons kept Save disabled until a second press re-armed Jump — and a
+  // user who stayed by editing the field could never save what the page had collected
+  const page = await runPage("dm", [], { JUMP: "giveup-edit", NO_ROUTE: "1", JUMP_SKEW: "1" });
+  assert.equal(page.armedLabel, "Jump and discard 7 messages?", "the pre-route ask came first");
+  assert.match(page.reloadLabel, /^Jump and discard/, "the give-up armed the reload offer");
+  assert.equal(page.saveDisabledAfterEdit, false, "Save came back when the settle ended");
 });
 
 test("with nothing collected, the fallback reloads without asking", async () => {

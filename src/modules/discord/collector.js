@@ -923,6 +923,10 @@
       syncButtons(); // the settle is over: Save may run again (review #368)
     };
     const settle = () => {
+      // the id counts only while a callback is scheduled: null it at every tick's start,
+      // so every end reads as ended — a spent id left set held Save disabled for good
+      // after a give-up, which runs inside its own timeout (review #368 round 2)
+      jumpSettleTimer = null;
       if (closed) return; // the panel is gone; nothing left to drive
       // a Save in flight finishes first (review r4): the reset below would empty the
       // seen the save is reading, and the autoBtn press would start a climb under it.
@@ -961,17 +965,15 @@
       if (problem) { // the fill fixed "start at", but "stop at" can still block the climb: say so
         clearJump();
         announce(`Jump moved the view, but the climb didn't start: ${problem}`);
-        jumpSettleTimer = null;
-        syncButtons();
+        syncButtons(); // the tick nulled the settle's id: Save is usable again
         return;
       }
       clearJump();
       if (withoutAnchor) {
-        announce("Jumped, but the linked message didn't load within 20 s — the climb started from the top of the view; check the chunk's range against the link once the save is in.");
+        announce("Jumped, but the linked message didn't load in time — the climb started from the top of the view; check the chunk's range against the link once the save is in.");
       }
       harvest(); // the anchor page is mounted but maybe not yet observed: collect it now
       autoBtn.click(); // idle: the climb starts from the anchor
-      jumpSettleTimer = null;
     };
     // Discord routes a same-origin link click in place; this is that click
     const a = document.createElement("a");
