@@ -2,7 +2,7 @@
 // permissions in manifest.json), then write the JSON, the readable page and the manifest,
 // then the files. Kept apart from the page so the tests can run it under node.
 import { ZipWriter, crc32 } from "./zip.js";
-import { FOLDER, MANIFEST, attachmentList, fetchable } from "./files.js";
+import { FOLDER, MANIFEST, STOP_ERROR, attachmentList, fetchable } from "./files.js";
 import { render } from "./render.js";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -84,11 +84,6 @@ export async function fetchFile(url, { fetchFn = fetch, tries = 5, wait = 3000, 
   return { error: last };
 }
 
-// a record a stop kept out of every part: the manifest lists it unsaved, and summarize()
-// counts these apart from fetch failures so a user-chosen stop can say so (export.js and
-// summary.js import the constant to tell the two kinds of lost record apart)
-export const STOP_ERROR = "not saved — the save stopped early";
-
 // From an export to the zip(s). Two ways, chosen by whether an `onPart` is given:
 //
 // Without one (small saves), everything is fetched into memory, then packed as it always
@@ -110,8 +105,9 @@ export const STOP_ERROR = "not saved — the save stopped early";
 // last one seals.
 export async function build(exp, { file, attachments = true, timeZone = "UTC", partLimit, fetchFn, wait, idle,
   // signal: a user stop (the export tab passes it only for streamed saves — the Stop
-  // button; a small save has no button yet). Its listener is removed when build returns,
-  // so a signal may outlive the build it stopped.
+  // button; a small save has no button yet). Its listener is removed when build returns
+  // normally (a build that throws leaves it attached: firing it touches only that
+  // build's own dead state), so a signal may outlive the build it stopped.
   concurrency = 2, gap = restBetweenFiles, onProgress = () => {}, onPart, signal = null } = {}) {
   const records = attachments ? attachmentList(exp) : [];
   const stream = !!onPart && records.length > 0;
@@ -301,9 +297,10 @@ export async function build(exp, { file, attachments = true, timeZone = "UTC", p
   // save stopped by the signal counts too: summarize() needs the count to hold the tab
   // and say so, instead of releasing a save where nothing landed (review round 2)
   const leftBehind = records.filter((r) => r.error === STOP_ERROR).length;
-  // the user's own stop (the press, whenever it landed) as against a refused part's:
-  // the summary words the two differently (review #363 r3). A signal that aborted after
-  // everything was already saved reads false — there was no stop to report.
+  // the user's own stop (the press, whenever it landed before build returned) as against
+  // a refused part's: the summary words the two differently (review #363 r3). A press
+  // during the final manifest drain reads true too — harmless, since nothing was left
+  // out and the clean summary wins.
   const userStopped = stopped && !!signal?.aborted;
   let res;
   if (stream) {

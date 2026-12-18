@@ -1449,7 +1449,7 @@ async function scenarios(cdp, downloads) {
       // stays open to show it) — review #363 r3's wording split
       const t = s.textContent || "";
       return t.includes("You stopped the save") && t.includes("left out")
-        && t.includes("save again")
+        && t.includes("Reload this tab to save again")
         && t + " | button " + (b.hidden ? "hidden" : "visible");
     })()`), "the stopped summary", 60000);
     check(end.includes("button hidden"), `discord-save-stop: the build ended with the stopped summary (${end})`);
