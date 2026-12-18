@@ -24,16 +24,20 @@
 //                        disarm its upload/navigation watchers, called once when a book
 //                        hits the wall-clock deadline (BOOK_TIMEOUT_MS, overridable per
 //                        run with bookTimeoutMs) so a late file can't be claimed later
-//   downloadUrl(req)   → { ok, item, expiresAt, noWord, noAcsm, notAcsm, refused } for an
-//                        ACSM fetch + chrome.downloads save of req (url, filename, title,
-//                        id): ok once saved (with expiresAt when <expiration> was parsed),
-//                        noAcsm on a 404/non-ACSM page on books.google.com, notAcsm on a
-//                        non-ACSM 2xx off books.google.com, refused when Chrome rejected
+//   downloadUrl(req)   → { ok, item, expiresAt, noWord, noAcsm, notAcsm, refused,
+//                        plainSave } for an ACSM fetch + chrome.downloads save of req
+//                        (url, filename, title, id): ok once saved (with expiresAt when
+//                        <expiration> was parsed), noAcsm on a 404/non-ACSM page on
+//                        books.google.com, notAcsm on a non-ACSM 2xx off
+//                        books.google.com, refused when Chrome rejected
 //                        downloads.download(), noWord on timeout (the page cancels it).
 //                        When the 2xx body is itself a real PDF or EPUB (the DRM-free
 //                        case, TASK-102) it is saved as the book and the shape is
-//                        { plain, format } instead. A second { signal } argument aborts
-//                        the in-flight fetch when the book's deadline fires.
+//                        { plain, format } instead; when that plain save itself is
+//                        refused, interrupted or timed out the shape falls back to the
+//                        no-ACSM one with plainSave naming which ("refused" | "timeout"
+//                        | "interrupted"). A second { signal } argument aborts the
+//                        in-flight fetch when the book's deadline fires.
 //   discard(item)    drop a finished download that turned out to be no book
 //   pause(ms)        wait between books, in the Books tab (a background page's timers
 //                    are throttled)
@@ -81,6 +85,14 @@ class DeadlineAbort extends Error {
 }
 const DEADLINE_ABORT = new DeadlineAbort();
 
+// the ACSM slot answered with the book body itself and its direct plain save then
+// failed (downloadUrl's plainSave field): name the real cause in the error instead of
+// a bare "no ACSM" that hides it
+const PLAIN_SAVE_WORDS = { refused: "Chrome refused it", timeout: "it timed out", interrupted: "it was interrupted" };
+const plainSaveCause = (got) => (got && got.plainSave
+  ? `; the direct save failed (${PLAIN_SAVE_WORDS[got.plainSave] || got.plainSave})`
+  : "");
+
 // A purchase or family-shared book through the ACSM endpoint: the EPUB first. Only a
 // clean "no ACSM" answer (HTTP 404 or an HTML/non-ACSM page on books.google.com) moves
 // on to the PDF; when both EPUB and PDF answer with no ACSM (as DRM-free purchases do),
@@ -112,11 +124,14 @@ async function saveAcsm(deps, book, authuser, { kind = "purchase", uiCut = "", r
     if (got && got.plain) {
       // the ACSM slot answered with the DRM-free book itself (TASK-102): downloadAcsm
       // has already saved it, so record it like an Export-fallback plain book
-      return { status: "downloaded", kind: "plain", source: kind, format: got.format, triedAcsm: true };
+      return { status: "downloaded", kind: "plain", source: kind, format: got.format };
     }
     if (got && (got.noAcsm || got.ok)) {
-      // 404 or a non-ACSM page on books.google.com: no such ACSM for this format. If a
-      // caller still saved a non-ACSM file (got.ok), discard it.
+      // 404 or a non-ACSM page on books.google.com: no such ACSM for this format.
+      // got.ok reaching here means downloadUrl answered ok for a non-ACSM body —
+      // classifyAcsmResponse no longer produces that (the body would be saved plain
+      // instead), so the discard is contract-drift protection the deps seam can still
+      // simulate
       if (got.ok && got.item) {
         if (deadlineHit()) throw DEADLINE_ABORT;
         await deps.discard(got.item);
@@ -125,11 +140,11 @@ async function saveAcsm(deps, book, authuser, { kind = "purchase", uiCut = "", r
       const detail = got.item && got.item.status === 404
         ? `HTTP 404, ${describeDownload(got.item)}`
         : describeDownload(got.item);
-      errors.push(`${format}: Play Books answered with no ACSM (${detail})`);
+      errors.push(`${format}: Play Books answered with no ACSM (${detail})${plainSaveCause(got)}`);
       continue;
     }
     if (got && got.notAcsm) {
-      errors.push(`${format}: Play Books answered with no ACSM (${describeDownload(got.item)})`);
+      errors.push(`${format}: Play Books answered with no ACSM (${describeDownload(got.item)})${plainSaveCause(got)}`);
     } else if (got && got.item && got.item.status && got.item.status !== 200) {
       errors.push(`${format}: Play Books answered HTTP ${got.item.status} (${describeDownload(got.item)})`);
     } else if (got && got.refused) {

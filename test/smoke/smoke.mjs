@@ -578,7 +578,9 @@ document.addEventListener("click", (e) => {
 // scenario) and five more behind "show all": one saves as an EPUB ACSM, one's EPUB
 // answers with a page and its PDF saves, one has neither ACSM nor Export, one's ACSM URL
 // 404s (DRM-free) and falls back to its Export dialog to save a plain EPUB, and one's
-// direct ACSM URLs 404 yet its Export dialog serves an ADEPT ACSM
+// direct ACSM URLs 404 yet its Export dialog serves an ADEPT ACSM; spP's ACSM endpoint
+// answers with the DRM-free EPUB itself (TASK-102) while its card has no Export item,
+// so only the direct save can land it
 const PB_FIRST_100 = Array.from({ length: 100 }, (_, i) => [`spd${String(i).padStart(3, "0")}`, `Smoke Done ${i}`]);
 const PB_MORE = [
   ["spA", "Smoke Purchase A"],
@@ -589,6 +591,7 @@ const PB_MORE = [
   ["spM", "Smoke Purchase Mismatch"],
   ["spD", "Smoke Purchase Plain"],
   ["spE", "Smoke Purchase Export ACSM"],
+  ["spP", "Smoke Purchase ACSM Plain"],
 ];
 const pbPurchases = pbLibrary("Smoke library purchases", PB_FIRST_100, {
   more: PB_MORE,
@@ -599,6 +602,7 @@ const pbPurchases = pbLibrary("Smoke library purchases", PB_FIRST_100, {
     spM: [["Read", "trap"], ["Export", "dialog"]],
     spD: [["Read", "trap"], ["Export", "dialog"]],
     spE: [["Read", "trap"], ["Export", "dialog"]],
+    spP: [["Read", "trap"], ["Add to shelves", "trap"]],
   },
   dialogs: {
     spF: [["Export as EPUB", "navigate"], ["Export as PDF", "trap"]],
@@ -756,6 +760,8 @@ const WEB = new Map([
   [pbAcsm("spD", "epub", "Smoke Purchase Plain"), { status: 404, type: "text/html", body: html("not found") }],
   [pbAcsm("spD", "pdf", "Smoke Purchase Plain"), { status: 404, type: "text/html", body: html("not found") }],
   [`${SMOKE_PB_PLAIN_BASE}spD.epub?id=spD`, { type: "application/epub+zip", disposition: 'attachment; filename="Smoke Purchase Plain.epub"', body: "PK smoke plain epub" }],
+  [pbAcsm("spP", "epub", "Smoke Purchase ACSM Plain"), { type: "application/epub+zip", body: "PK smoke acsm-plain epub" }],
+  [pbAcsm("spP", "pdf", "Smoke Purchase ACSM Plain"), { status: 404, type: "text/html", body: html("not found") }],
   // the deadline fixture's books (plain-spX's request is parked in HANGS, never routed)
   [pbAcsm("spX", "epub", "Smoke Deadline Stall"), { status: 404, type: "text/html", body: html("not found") }],
   [pbAcsm("spX", "pdf", "Smoke Deadline Stall"), { status: 404, type: "text/html", body: html("not found") }],
@@ -2583,9 +2589,8 @@ async function scenarios(cdp, downloads) {
       `youtube: Save again overwrites the same pair in place, no dedupe copies (found: ${mineAgain.join(", ")})`);
     // #381 r1: the name pin alone would pass if the second save wrote nothing — the
     // end line only says the downloads completed, so pin the rewrite itself. Strictly
-    // greater is safe here: the downloads dir is this run's own tmpfs dir (nanosecond
-    // mtimes) and the refocus round-trip sits between the two saves, so the stamps
-    // cannot land in the same clock tick.
+    // greater is safe here: a whole save round-trip (refocus included) sits between the
+    // two writes, so the stamps cannot land in the same clock tick.
     const againJsonAt = statSync(join(downloads, `${base}.json`)).mtimeMs;
     check(againJsonAt > firstJsonAt,
       `youtube: Save again rewrote the json in place, not just re-reported it (mtime ${firstJsonAt} -> ${againJsonAt})`);
@@ -2758,7 +2763,7 @@ async function scenarios(cdp, downloads) {
     check(/^ok \| Finished\./.test(end), `playbooks: the run finishes (it said: ${end})`);
     const folder = join(downloads, "Play Books");
     const files = existsSync(folder) ? readdirSync(folder).filter((f) => !f.endsWith(".crdownload")).sort() : [];
-    const want = ["Smoke Family One (sf1).acsm", "Smoke Purchase A (spA).acsm", "Smoke Purchase B (spB).acsm",
+    const want = ["Smoke Family One (sf1).acsm", "Smoke Purchase A (spA).acsm", "Smoke Purchase ACSM Plain (spP).epub", "Smoke Purchase B (spB).acsm",
       "Smoke Purchase Export ACSM (spE).acsm", "Smoke Purchase Grace (spG).epub", "Smoke Purchase Mismatch (spM).epub",
       "Smoke Purchase Plain (spD).epub",
       "Smoke Upload Four (su4).epub", "Smoke Upload One (su1).pdf", "playbooks-manifest.json"];
@@ -2792,11 +2797,13 @@ async function scenarios(cdp, downloads) {
       `playbooks: manifest records extension version and last run settings (v=${m.version}, last_run_settings=${JSON.stringify(m.last_run_settings)})`);
     const row = (id) => m.books.find((b) => b.id === id) || {};
     // a failed row carries its error, so an unexpected failure says why in the log
-    const got = ["spA", "spB", "spC", "spF", "spG", "spM", "spD", "spE", "su1", "su2", "su3", "su4", "sf1"].map((id) => `${id}:${row(id).status}/${row(id).format}`).join(" ");
-    const why = ["su1", "su4", "spA", "spB", "spG", "spM", "spD", "spE", "sf1"].filter((id) => row(id).status === "failed").map((id) => `${id}: ${row(id).error}`).join("; ");
-    check(got === "spA:downloaded/acsm-epub spB:downloaded/acsm-pdf spC:failed/null spF:failed/null spG:downloaded/epub spM:downloaded/epub spD:downloaded/epub spE:downloaded/acsm-epub su1:downloaded/pdf su2:failed/null su3:failed/null su4:downloaded/epub sf1:downloaded/acsm-epub",
+    const spP = join(folder, "Smoke Purchase ACSM Plain (spP).epub");
+    check(existsSync(spP) && readFileSync(spP, "utf8").includes("PK smoke acsm-plain epub"), "playbooks: an ACSM slot that answers with the DRM-free EPUB itself saves it directly (TASK-102)");
+    const got = ["spA", "spB", "spC", "spF", "spG", "spM", "spD", "spE", "spP", "su1", "su2", "su3", "su4", "sf1"].map((id) => `${id}:${row(id).status}/${row(id).format}`).join(" ");
+    const why = ["su1", "su4", "spA", "spB", "spG", "spM", "spD", "spE", "spP", "sf1"].filter((id) => row(id).status === "failed").map((id) => `${id}: ${row(id).error}`).join("; ");
+    check(got === "spA:downloaded/acsm-epub spB:downloaded/acsm-pdf spC:failed/null spF:failed/null spG:downloaded/epub spM:downloaded/epub spD:downloaded/epub spE:downloaded/acsm-epub spP:downloaded/epub su1:downloaded/pdf su2:failed/null su3:failed/null su4:downloaded/epub sf1:downloaded/acsm-epub",
       `playbooks: the manifest records each book's outcome (${got})${why ? ` — ${why}` : ""}`);
-    check(m.counts.total === 113 && row("spA").title === "Smoke Purchase A" && row("spA").author === "Smoke Author" && row("spA").kind === "purchase" && row("spD").kind === "plain" && row("spE").kind === "purchase" && row("su1").kind === "upload" && row("sf1").kind === "family",
+    check(m.counts.total === 114 && row("spA").title === "Smoke Purchase A" && row("spA").author === "Smoke Author" && row("spA").kind === "purchase" && row("spD").kind === "plain" && row("spP").kind === "plain" && row("spE").kind === "purchase" && row("su1").kind === "upload" && row("sf1").kind === "family",
       `playbooks: the manifest has every book with its title, author and kind (${m.counts.total} books, spA.kind=${row("spA").kind})`);
     check(/Export opened another page \(outside Play Books\) instead of starting a download/.test(row("spF").error || "") && !/secret/.test(row("spF").error || ""),
       `playbooks: Export tab navigation to non-permitted host is detected, reported cleanly without query, and recovered so spD/spE/uploads succeed (${row("spF").error})`);
@@ -2806,8 +2813,8 @@ async function scenarios(cdp, downloads) {
       `playbooks: the refused uploads say why (${row("su2").error} / ${row("su3").error})`);
     check(/^epub: Play Books answered with no ACSM \(text\/html.*; pdf: Play Books answered with no ACSM \(text\/html/.test(row("spC").error || ""),
       `playbooks: a book with neither ACSM says what came back instead (${row("spC").error})`);
-    check(/Listed 108 purchases, 4 uploads, 2 family-shared books \(1 also in an earlier filter\)\./.test(end || ""), `playbooks: the end line says how many books each filter listed and notes overlap (${end})`);
-    check(row("spA").expiresAt === ACSM_EXPIRES && row("spB").expiresAt === ACSM_EXPIRES && row("sf1").expiresAt === ACSM_EXPIRES && row("spD").expiresAt === undefined && row("spE").expiresAt === undefined && row("su1").expiresAt === undefined,
+    check(/Listed 109 purchases, 4 uploads, 2 family-shared books \(1 also in an earlier filter\)\./.test(end || ""), `playbooks: the end line says how many books each filter listed and notes overlap (${end})`);
+    check(row("spA").expiresAt === ACSM_EXPIRES && row("spB").expiresAt === ACSM_EXPIRES && row("sf1").expiresAt === ACSM_EXPIRES && row("spD").expiresAt === undefined && row("spP").expiresAt === undefined && row("spE").expiresAt === undefined && row("su1").expiresAt === undefined,
       `playbooks: expiresAt is recorded on direct acsm-* rows only (spA=${row("spA").expiresAt}, spE=${row("spE").expiresAt}, spD=${row("spD").expiresAt})`);
 
     // opt-in re-download of expired ACSMs: mark only spA expired (keep spB, spd* fresh and spD plain)
@@ -2830,10 +2837,10 @@ async function scenarios(cdp, downloads) {
       return !p.hidden && /^(Finished|Stopped)/.test(p.textContent) && [p.className, p.textContent].join(" | "); })()`),
     "the playbooks re-download end line", 60000).catch(soft((e) => e.message));
     const rerunReqs = requested.slice(reqMark);
-    check(/^ok \| Finished\. This run: 1 book saved, 107 already done\./.test(end2 || ""),
+    check(/^ok \| Finished\. This run: 1 book saved, 108 already done\./.test(end2 || ""),
       `playbooks: opt-in re-download refreshes only the expired ACSM (it said: ${end2})`);
     check(rerunReqs.includes(pbAcsm("spA", "epub", "Smoke Purchase A"))
-      && !rerunReqs.some((u) => /[?&]id=(spB|spD|spE|spd)/.test(u)),
+      && !rerunReqs.some((u) => /[?&]id=(spB|spD|spE|spP|spd)/.test(u)),
       "playbooks: opt-in re-download fetched spA and skipped unexpired/plain/recent-export books");
     const m2 = JSON.parse(readFileSync(mfile, "utf8"));
     const spA2 = m2.books.find((b) => b.id === "spA") || {};

@@ -245,9 +245,108 @@ test("downloadAcsm falls back to the no-ACSM shape when the plain save is refuse
   );
   assert.equal(r.notAcsm, true);
   assert.equal(r.noAcsm, true);
+  assert.equal(r.plainSave, "refused", "the cause rides to the error text");
   assert.deepEqual(d.calls.cancel, []);
   assert.deepEqual(d.calls.removeFile, []);
   assert.deepEqual(d.calls.erase, []);
+});
+
+test("downloadAcsm never saves a book body on a request with no title or id", async () => {
+  const d = fakeDownloads({
+    onDownload: async () => { throw new Error("no save expected without a title and id to name the file by"); },
+  });
+  const r = await downloadAcsm(
+    { url: "https://books.google.com/books/download/n-epub.acsm?id=v9", filename: "Play Books/N (v9).acsm" },
+    {
+      downloads: d.api,
+      fetchImpl: async (url) => fakeResponse({ status: 200, contentType: "application/epub+zip", url, body: "PK epub" }),
+      createObjectURL: () => "blob:x",
+      revokeObjectURL: () => {},
+    },
+  );
+  assert.equal(r.ok, false);
+  assert.equal(r.notAcsm, true);
+  assert.equal(r.plainSave, undefined);
+  assert.deepEqual(d.calls.download, [], "a book body without a name falls back like a page, never to the .acsm save");
+});
+
+test("downloadAcsm drops a plain save the deadline caught mid-save", async () => {
+  const d = fakeDownloads({
+    onDownload: async (_req, store) => {
+      store[13] = { id: 13, state: "in_progress" };
+      return 13;
+    },
+  });
+  const ctrl = new AbortController();
+  const p = downloadAcsm(
+    { url: "https://books.google.com/books/download/n-epub.acsm?id=v9", filename: "Play Books/N (v9).acsm", title: "Nimona", id: "v9" },
+    {
+      downloads: d.api,
+      fetchImpl: async (url) => fakeResponse({ status: 200, contentType: "application/epub+zip", url, body: "PK epub" }),
+      createObjectURL: () => "blob:plain",
+      revokeObjectURL: () => {},
+      signal: ctrl.signal,
+    },
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(d.calls.download.length, 1, "the plain save started before the deadline fired");
+  assert.equal(d.calls.download[0].filename, "Play Books/Nimona (v9).epub");
+  ctrl.abort();
+  d.store[13] = { id: 13, state: "complete" };
+  d.emitChanged({ id: 13, state: { current: "complete" } });
+  const r = await p;
+  assert.deepEqual(r, { ok: false, item: null, noWord: true }, "a plain save landing into a fired deadline is dropped whole");
+  assert.deepEqual(d.calls.cancel, [13]);
+  assert.deepEqual(d.calls.removeFile, [13], "even the finished book goes: the run already failed it");
+  assert.equal(d.store[13], undefined, "no file stays under the book's name");
+  assert.deepEqual(d.calls.erase, [{ id: 13 }]);
+});
+
+test("downloadAcsm drops a plain save that times out and reports the timeout cause", async () => {
+  const d = fakeDownloads({
+    onDownload: async (_req, store) => {
+      store[14] = { id: 14, state: "in_progress" };
+      return 14;
+    },
+  });
+  const r = await downloadAcsm(
+    { url: "https://books.google.com/books/download/n-epub.acsm?id=v9", filename: "Play Books/N (v9).acsm", title: "Nimona", id: "v9" },
+    {
+      downloads: d.api,
+      fetchImpl: async (url) => fakeResponse({ status: 200, contentType: "application/epub+zip", url, body: "PK epub" }),
+      createObjectURL: () => "blob:slow",
+      revokeObjectURL: () => {},
+      timeoutMs: 15,
+    },
+  );
+  assert.equal(r.ok, false);
+  assert.equal(r.noAcsm, true);
+  assert.equal(r.plainSave, "timeout");
+  assert.deepEqual(d.calls.cancel, [14], "the timed-out plain save is stopped");
+  assert.deepEqual(d.calls.erase, [{ id: 14 }], "no file to remove on an unfinished save, so the entry just goes");
+});
+
+test("downloadAcsm marks an interrupted plain save with its cause, leaving the entry to the tray", async () => {
+  const d = fakeDownloads({
+    onDownload: async (_req, store) => {
+      store[15] = { id: 15, state: "interrupted" };
+      return 15;
+    },
+  });
+  const r = await downloadAcsm(
+    { url: "https://books.google.com/books/download/n-epub.acsm?id=v9", filename: "Play Books/N (v9).acsm", title: "Nimona", id: "v9" },
+    {
+      downloads: d.api,
+      fetchImpl: async (url) => fakeResponse({ status: 200, contentType: "application/epub+zip", url, body: "PK epub" }),
+      createObjectURL: () => "blob:cut",
+      revokeObjectURL: () => {},
+    },
+  );
+  assert.equal(r.ok, false);
+  assert.equal(r.noAcsm, true);
+  assert.equal(r.plainSave, "interrupted");
+  assert.deepEqual(d.calls.cancel, [], "an interrupted plain save needs no cancel");
+  assert.deepEqual(d.calls.erase, [], "its entry stays in the tray, like an interrupted ACSM save");
 });
 
 test("downloadAcsm cancels and erases a download that times out after starting", async () => {
