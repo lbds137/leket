@@ -6,7 +6,7 @@ title: >-
 status: Deferred
 assignee: []
 created_date: '2026-12-14T01:37:03Z'
-updated_date: '2026-12-18T16:55:07Z'
+updated_date: '2026-12-18T20:54:44Z'
 labels:
   - playbooks
 dependencies: []
@@ -28,4 +28,6 @@ PR #350 review 3 (PASS) suggests a stopgap until this is settled: check bookForm
 Update 2026-12-13 (Deck verified on mzwtDwAAQBAJ): settled the DRM-free purchase question — yes, some purchases are DRM-free plain EPUBs. Their ACSM URL returns 404 text/html for both epub and pdf (not a 200 EPUB/PDF), while the card menu Export dialog offers EPUB and PDF and downloads a plain EPUB (no adept encryption, only Adobe font obfuscation). UI click fallback fix is tracked in TASK-105. Still open here: confirm CONTENT_HOST (books.googleusercontent.com) on real uploads (and plain-EPUB purchase exports).
 
 Deferred 12-18 per Lila's standing order (via Deck): blocked on her live v0.21.8 Play Books re-run — the run's manifest failed-purchases feed the ACSM DRM-free check. Trigger: the re-run is reported (item kept on the role file's Needs Lila list so Deck can chase it).
+
+12-18 (Leket, from the run-1 manifest on disk - ~/Downloads/Play Books/playbooks-manifest.json, v0.21.8, exported 12-14 17:15Z, 815 books: 721 downloaded / 94 failed): the trigger check has run. Zero instances of real-content-in-the-ACSM-slot across all 94 failed records - every no-ACSM error is HTTP 404 text/html from books.google.com. Finding 8 answered too: no unsure-upload errors at all (131 uploads downloaded clean; the 5 upload failures are Export navigations), so no sharded-host evidence. saveAcsm still discards a non-ACSM body (run.js:113-116, only isAcsm counts) in 0.21.9. The recorded trigger condition (if any such errors) is measured UNMET on run 1; disposition (ship the keep-file stopgap anyway / mark obsolete / keep waiting) asked via the formal channel 12-18.
 <!-- SECTION:NOTES:END -->
