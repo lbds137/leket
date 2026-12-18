@@ -269,8 +269,10 @@ test("opensPage is stay-only, and exactly the two page openers carry it", () => 
   // #381 r1: the popup's sleep only takes effect inside the `stay` branch, so an
   // opensPage without stay would be silently ignored — walk every module's commands
   // and pin both facts: the flag never rides alone, and the set of carriers is exactly
-  // the two openers (a third opener missing the flag fails here too, not just at the
-  // popup).
+  // the two openers. What this catches: one of those two dropping the flag (reddened in
+  // #381's r2), or a third command adding it. It cannot catch a new opener MISSING the
+  // flag — the walk collects commands by the flag itself — that is each opener's own
+  // popup smoke check's job (the sleeps assertion, written when the opener lands).
   const carriers = [];
   for (const m of MODULES) {
     for (const c of m.commands) {
