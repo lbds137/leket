@@ -40,10 +40,10 @@ How to use it: a PR that touches one of these areas can take any of its lines. T
 - [ ] L012 popup: disable or relabel a stay button after a successful background open (popup.js:28-29), so a second click doesn't open a duplicate page.
 - [ ] L012 youtube: on auto-start, also check that the window is focused, or document the trade-off (page.js:66).
 - [ ] L012 smoke: clean up or note the second save's downloads, and optionally cover #bg-tab-note hidden on a bare open.
-- [ ] L013 playbooks: let a navigated purchase or family Export also set requireExportId, or cut uploads after their first navigation (run.js).
-- [ ] L013 playbooks: unit test for { noDownload: true, tabCrashed: true } from awaitUpload; smoke cover for a closed or crashed tab if feasible.
+- [x] L013 playbooks: let a navigated purchase or family Export also set requireExportId, or cut uploads after their first navigation (run.js). (12-18: upload half shipped in PR #361 — run.js cuts uploads on first nav; purchase-nav-arms-requireId half declined by #361's design, pinned at test/playbooks-run.test.js:1187,1203)
+- [x] L013 playbooks: unit test for { noDownload: true, tabCrashed: true } from awaitUpload; smoke cover for a closed or crashed tab if feasible. (12-18: unit test shipped in PR #361 — test/playbooks-run.test.js:1173,1179 pins run.js:245-247; smoke half declined — needs a closed real tab mid-scenario, unit tier pins the run-side handling)
 - [x] L013 playbooks: recognize Google country domains in classifyNavigationUrl and isGoogleHost (urls.js). (done in PR #361: COUNTRY_GOOGLE/APEX_COUNTRY_GOOGLE in urls.js, verified on main 12-17)
-- [ ] L013 playbooks: say in the mismatchedId and missingId errors that Chrome may have saved the refused file in the main Downloads folder.
+- [x] L013 playbooks: say in the mismatchedId and missingId errors that Chrome may have saved the refused file in the main Downloads folder. (12-18: shipped in PR #361 — the note is in both errors at run.js:252,260; checked against main before ticking)
 
 Waiting on something, so not for pickup yet:
 - [ ] L007 release tests: share the scratch helper once a third test file needs it.
@@ -55,4 +55,5 @@ Waiting on something, so not for pickup yet:
 
 <!-- SECTION:NOTES:BEGIN -->
 12-17: ticked L013-c (Google country domains in classifyNavigationUrl/isGoogleHost) — shipped by PR #361; verified COUNTRY_GOOGLE + APEX_COUNTRY_GOOGLE live in src/modules/playbooks/urls.js on the current tree.
+12-18: playbooks area swept — #361 r2 lows 2-6 fixed in PR #367 (page.js exportUpload ownership, downloads.js removeFile-before-erase in both cleanup paths + cancel comment, urls.js /sorry before accounts, start() timeout wording). L013-a/b/d ticked against the code (details on the lines). #367 r1's three lows carried (see roles/leket-carried-lows.md) to the next playbooks PR.
 <!-- SECTION:NOTES:END -->
