@@ -4,7 +4,7 @@ title: 'Review leftovers: all modules, by area'
 status: In Progress
 assignee: []
 created_date: '2026-12-17T20:11:00Z'
-updated_date: '2026-12-18T16:55:26Z'
+updated_date: '2026-12-18T17:55:26Z'
 labels:
   - review-lows
 dependencies: []
@@ -19,7 +19,7 @@ Small leftovers from reviews of merged PRs, gathered here so they are visible. T
 
 How to use it: a PR that touches one of these areas can take any of its lines. Tick a line when it ships (add the PR number) or when it is declined (add the reason). Check the line against the code first; a line marked "not confirmed" needs that most. The task is done when every line is ticked.
 
-- [ ] L001 messenger docs: mark the Discord-mirror wording in docs/messenger-spec.md (:240, :264) as historical (optional).
+- [x] L001 messenger docs: mark the Discord-mirror wording in docs/messenger-spec.md (:240, :264) as historical (optional). (12-18: both passages annotated in PR #372; the original text stands as the record)
 - [ ] L002 reddit: update the header comment of src/modules/reddit/prepare.js:9 ("is the spec, as-is").
 - [ ] L002 reddit: consider /api/morechildren.json (about 100 ids per call) for the Path 2 child fetches, if it works signed in from the extension.
 - [ ] L002 reddit: confirm in real Chrome that the worker survives a 60 s first fetch plus the 60 s branch budget; consider showing stopReason or progress.
@@ -28,10 +28,10 @@ How to use it: a PR that touches one of these areas can take any of its lines. T
 - [ ] L003 claude-sessions: comment on renameAll's first-item stop (rename.js:263): why it says "Nothing else was sent."
 - [ ] L003 claude-sessions: renameAll fills failed[] on a first-item uncertain stop while deleteAll and archiveAll return it empty; align if the UI is unified.
 - [ ] L003 claude-sessions: optionally test a mid-run origin stop with an earlier timeoutNotObserved item.
-- [ ] L004 messenger: hasAdminCta (read.js:101) treats any array as true, including [0, 0]; use i64(v) > 0n and pin it.
-- [ ] L004 messenger: isSenderlessAdmin (read.js:125, collector.js:150, :673) reads a sender_id that hasn't loaded yet as senderless; document it or require "0".
-- [ ] L004 messenger: test the DOM adminNotice (collector.js:1048-1051) with sender_id null.
-- [ ] L004 messenger: optionally pin the video-harvest externalAbort catch (collector.js:1188).
+- [x] L004 messenger: hasAdminCta (read.js:101) treats any array as true, including [0, 0]; use i64(v) > 0n and pin it. (12-18: PR #372 — ids decode through i64, undecodable = no CTA, strings keep the trim check; [0, 0] and [0, 5] pinned in test/messenger-read.test.js)
+- [x] L004 messenger: isSenderlessAdmin (read.js:125, collector.js:150, :673) reads a sender_id that hasn't loaded yet as senderless; document it or require "0". (12-18: documented in PR #372 — the read.js comment owns the not-hydrated case and points at the collector's re-read; require-"0" declined, it would reclassify the live-seen null-id notice)
+- [x] L004 messenger: test the DOM adminNotice (collector.js:1048-1051) with sender_id null. (12-18: PR #372 — e2ee-cipher-admin-noid fixture variant; test 36c pins sender_id null, admin true from the layout, first-read completion, raw_fields without senderId)
+- [x] L004 messenger: optionally pin the video-harvest externalAbort catch (collector.js:1188). (12-18: declined in PR #372's area — the guard's class spans :600/:1120/:1188 and the deciding disjunct, an external abort while the page is open and unmoved, is not honestly reachable in the fixture; revisit if the guard changes)
 - [ ] L005 smoke chat: reword the pass-2 wired() comment (keep the call as a guard), and the "stale or unwired" message so it points at the hook; mark the first paragraph of TASK-100's notes superseded.
 - [ ] L006 smoke chat: the read-backs after __releaseTabsGet() can run before the page's late-prefill decision (both passes); this needs a completion signal that also fires on the skip path, so product code.
 - [ ] L009 discord: render()'s release check runs only when unsaved() > 0 (collector.js:686), so a held Save result may never be released; this reopens the TASK-87 hold contract, so decide that first.
@@ -58,4 +58,6 @@ Waiting on something, so not for pickup yet:
 12-18: playbooks area swept — #361 r2 lows 2-6 fixed in PR #367 (page.js exportUpload ownership, downloads.js removeFile-before-erase in both cleanup paths + cancel comment, urls.js /sorry before accounts, start() timeout wording). L013-a/b/d ticked against the code (details on the lines). #367 r1's three lows carried (see roles/leket-carried-lows.md) to the next playbooks PR.
 
 In Progress 12-18: playbooks (#367), discord-collector (#368) and discord-export/summary (#369) PRs shipped; remaining areas in order: messenger (L004 x4 + L001), reddit (3 lines; 2 live-gated defer to the next live session), claude-sessions (L003 x3), smoke chat (L005+L006), popup/youtube (L012 x4), playbooks L013 x3. L009/L010 defer to Lila's TASK-87 hold-contract call.
+
+12-18: messenger area shipped as PR #372 (L004a-c + L001; L004d declined — reason on the line). Reddit area scoped for its PR: prepare.js:9 and test/reddit.test.js:5 cite dev-docs/browser/reddit-json.js, which is not in the repo and never was (find on disk, git ls-files, git log --all — all empty); reword to drop the phantom citation, keep the old.reddit-advice clause (alive at prepare.js:788/:804/:822/:832). attachSubtree's 8-param list at 4 call sites (prepare.js:265/:288/:320/:597/:723) becomes helpers (L002). The morechildren.json and 60s-survival lines stay live-gated, deferred to the next live session.
 <!-- SECTION:NOTES:END -->
