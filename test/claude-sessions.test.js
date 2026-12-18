@@ -258,7 +258,7 @@ test("renameAll renames each session with a PUT and reads it back before countin
   assert.equal(new Set(calls.map((c) => c.opts.signal)).size, calls.length, "a fresh timeout signal per fetch");
 });
 
-test("a read-back that shows the old title fails that rename", async () => {
+test("a read-back that shows the old title stops the run at the first rename", async () => {
   const { fetch } = apiFetch([
     ["PUT", "/v1/code/sessions/session_a", () => ({})],
     ["GET", "/v1/code/sessions/session_a", () => ({ json: { response_shape: { title: "still the old one" } } })],
