@@ -241,40 +241,44 @@ export async function renameAll(list, { fetch: doFetch = fetch, timeoutMs = 60_0
     } catch (err) {
       const isUncertain = Boolean(err.uncertain);
       if (i === 0) {
+        // The stopped line is the only record (aligned with deleteAll and archiveAll):
+        // nothing goes into failed[] on a first-item stop — the panel would show the
+        // item twice (a row and the stopped line), and the line already names the
+        // session and the check to make.
         if (err.notSent) {
-          failed.push(`${id}: not sent (${err.message})`);
           return { ok, failed, uncertain: 0, stopped: true,
             error: `Stopped: the first rename wasn't sent (${err.message}). Nothing else was changed.` };
         }
         if (err.accepted) {
-          failed.push(`${id}: ${err.message}`);
           return { ok, failed, uncertain: 1, stopped: true,
             error: `Stopped: the first rename was accepted, but its check failed (${err.message}) — it may have taken (the server can also normalise a title); check that session. Nothing else was changed.` };
         }
         if (err.unanswered) {
-          failed.push(`${id}: ${err.message}`);
           return { ok, failed, uncertain: 1, stopped: true,
             error: `Stopped: the first rename got no answer (${err.message}) — it may have taken; check that session. Nothing else was changed.` };
         }
         if (err.kind === "timeoutNotObserved") {
+          // "sent", not "changed": the only first-item stop whose read-back observation can
+          // still be overturned — a late commit may land after this message — so the closing
+          // claims what the run did (exactly one request went out, none since) and leaves the
+          // first rename's state to the late-commit clause. TASK-97 set this form for the
+          // 408/504 first-item stops of all three halves (delete.js and archive.js carry it);
+          // where the read-back settles the outcome (confirmedNotTaken below), the closing is
+          // the state claim.
           const detail = err.diag ? ` (${err.diag})` : "";
-          failed.push(`${id}: ${err.message} — a late commit is still possible; check that session`);
           return { ok, failed, uncertain: 1, stopped: true,
             error: `Stopped: the first rename answered ${err.status}${detail} and read back "${err.readBack}" — a late commit is still possible; check that session. Nothing else was sent.` };
         }
         if (err.kind === "confirmedNotTaken") {
           const detail = err.diag ? ` (${err.diag})` : "";
-          failed.push(`${id}: ${err.message}`);
           return { ok, failed, uncertain: 0, stopped: true,
             error: `Stopped: the first rename answered ${err.status}${detail} and read back "${err.readBack}" — it didn't take. Nothing else was changed.` };
         }
         if (err.kind === "errorUnverified") {
           const detail = err.diag ? ` (${err.diag})` : "";
-          failed.push(`${id}: ${err.message} — it may have taken; check that session`);
           return { ok, failed, uncertain: 1, stopped: true,
             error: `Stopped: the first rename answered ${err.status}${detail}, and its check failed (${err.checkError}) — it may have taken; check that session. Nothing else was changed.` };
         }
-        failed.push(`${id}: ${err.message}`);
         return { ok, failed, uncertain: 0, stopped: true,
           error: `Stopped: the first rename answered with an error (${err.message}). Nothing else was changed.` };
       }

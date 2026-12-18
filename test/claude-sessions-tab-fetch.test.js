@@ -82,7 +82,7 @@ test("a tab that left claude.ai sends nothing, and the first rename says it wasn
   assert.equal(done.stopped, true);
   assert.equal(done.uncertain, 0);
   assert.equal(done.error, "Stopped: the first rename wasn't sent (the tab is on https://example.com, not https://claude.ai). Nothing else was changed.");
-  assert.deepEqual(done.failed, ["cse_a: not sent (the tab is on https://example.com, not https://claude.ai)"]);
+  assert.deepEqual(done.failed, []); // first-item stop: the stopped line is the record (TASK-118 L003)
 });
 
 test("a read follows redirects; only writes refuse them", async () => {

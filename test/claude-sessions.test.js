@@ -265,7 +265,11 @@ test("a read-back that shows the old title fails that rename", async () => {
   ]);
   const done = await renameAll([["cse_a", "New a"]], { fetch });
   assert.equal(done.ok, 0);
-  assert.match(done.failed[0], /read back "still the old one"/);
+  // a first-item stop: the stopped line is the record, failed[] stays empty (TASK-118
+  // L003 — aligned with deleteAll/archiveAll, which return no row for their first item)
+  assert.equal(done.stopped, true);
+  assert.match(done.error, /read back "still the old one"/);
+  assert.deepEqual(done.failed, []);
 });
 
 test("a failed first rename (4xx error, 5xx verified not taken, 5xx unverified, or PUT unanswered) stops the whole list", async () => {
@@ -278,7 +282,7 @@ test("a failed first rename (4xx error, 5xx verified not taken, 5xx unverified, 
   const r403 = await renameAll([["cse_a", "New a"], ["session_b", "New b"]], { fetch: fetch403 });
   assert.equal(r403.stopped, true, "the first rename's failure stops the list");
   assert.equal(r403.error, "Stopped: the first rename answered with an error (rename 403: forbidden). Nothing else was changed.");
-  assert.deepEqual(r403.failed, ["cse_a: rename 403: forbidden"]);
+  assert.deepEqual(r403.failed, []);
   assert.deepEqual(puts, [], "session_b was never touched");
   assert.equal(r403.ok, 0);
   assert.equal(r403.uncertain, 0);
@@ -294,7 +298,7 @@ test("a failed first rename (4xx error, 5xx verified not taken, 5xx unverified, 
   assert.equal(r500Not.ok, 0);
   assert.equal(r500Not.uncertain, 0);
   assert.equal(r500Not.error, 'Stopped: the first rename answered 500 (server exploded) and read back "old a" — it didn\'t take. Nothing else was changed.');
-  assert.deepEqual(r500Not.failed, ['cse_a: rename 500: server exploded (read back "old a")']);
+  assert.deepEqual(r500Not.failed, []);
   assert.deepEqual(puts, []);
 
   // 504 and 408 where read-back shows old title -> uncertain (a 408/504 read-back isn't proof)
@@ -310,7 +314,7 @@ test("a failed first rename (4xx error, 5xx verified not taken, 5xx unverified, 
     assert.equal(rTimeout.ok, 0);
     assert.equal(rTimeout.uncertain, 1);
     assert.equal(rTimeout.error, `Stopped: the first rename answered ${status} (${text}) and read back "old a" — a late commit is still possible; check that session. Nothing else was sent.`);
-    assert.deepEqual(rTimeout.failed, [`cse_a: rename ${status}: ${text} (read back "old a") — a late commit is still possible; check that session`]);
+    assert.deepEqual(rTimeout.failed, []);
     assert.deepEqual(puts, []);
   }
   assert.equal(isTimeoutHttpError(408), true);
@@ -336,9 +340,39 @@ test("a failed first rename (4xx error, 5xx verified not taken, 5xx unverified, 
   assert.equal(thrown.stopped, true);
   // a PUT that throws may still have reached the server: no "didn't take" claim
   assert.equal(thrown.error, "Stopped: the first rename got no answer (network down) — it may have taken; check that session. Nothing else was changed.");
-  assert.deepEqual(thrown.failed, ["cse_a: network down"]);
+  assert.deepEqual(thrown.failed, []);
   assert.equal(thrown.ok, 0);
   assert.equal(thrown.uncertain, 1);
+});
+
+test("a mid-run origin stop counts an earlier timeoutNotObserved item in its summary (TASK-118 L003)", async () => {
+  // b's 504 read back its old title: uncertain, recorded, the run goes on; c's refusal is
+  // the origin stop. The stop summary must carry b as "may have taken", and d must never
+  // be probed.
+  const refused = async () => ({ ok: false, status: 0, refused: true, originRefused: true, text: async () => "not sent: the tab is on example.com" });
+  const probed = [];
+  const { calls, fetch } = apiFetch([
+    ["PUT", "/v1/code/sessions/session_a", () => ({})],
+    ["GET", "/v1/code/sessions/session_a", () => ({ json: { response_shape: { title: "New a" } } })],
+    ["PUT", "/v1/code/sessions/session_b", () => ({ status: 504, text: "gateway timeout" })],
+    ["GET", "/v1/code/sessions/session_b", () => ({ json: { response_shape: { title: "old b" } } })],
+  ]);
+  const done = await renameAll(
+    [["cse_a", "New a"], ["cse_b", "New b"], ["cse_c", "New c"], ["session_d", "New d"]],
+    { fetch: async (url, opts) => (new URL(url).pathname.startsWith("/v1/code/sessions/session_a")
+      || new URL(url).pathname.startsWith("/v1/code/sessions/session_b") ? fetch(url, opts) : (probed.push(url), refused())) },
+  );
+  assert.equal(done.stopped, true);
+  assert.equal(done.ok, 1);
+  assert.equal(done.uncertain, 1);
+  assert.deepEqual(done.failed, [
+    `cse_b: rename 504: gateway timeout (read back "old b") — a late commit is still possible; check that session`,
+    "cse_c: not sent (the tab is on example.com)",
+  ]);
+  assert.equal(done.error,
+    "Stopped after 1/4 renamed; 1 may have taken (check those sessions): the tab left claude.ai on cse_c (not sent: the tab is on example.com). 1 later session was not sent.");
+  assert.equal(calls.length, 4); // a's PUT+read-back, b's PUT+read-back
+  assert.equal(probed.length, 1); // only c was probed before the stop — d was never touched
 });
 
 test("TASK-77: stub applies rename then answers 500 — read-back proves it took (first and later)", async () => {
@@ -416,7 +450,7 @@ test("a read-back MISMATCH or throw at index 0 after a 2xx PUT stops with the ac
     done.error,
     'Stopped: the first rename was accepted, but its check failed (read back "old a") — it may have taken (the server can also normalise a title); check that session. Nothing else was changed.',
   );
-  assert.deepEqual(done.failed, ['cse_a: read back "old a"']);
+  assert.deepEqual(done.failed, []);
   assert.deepEqual(puts, ["a"], "session_b's PUT never fired");
   assert.equal(done.ok, 0);
 
@@ -431,7 +465,7 @@ test("a read-back MISMATCH or throw at index 0 after a 2xx PUT stops with the ac
     checkThrew.error,
     "Stopped: the first rename was accepted, but its check failed (read-back boom) — it may have taken (the server can also normalise a title); check that session. Nothing else was changed.",
   );
-  assert.deepEqual(checkThrew.failed, ["cse_a: read-back boom"]);
+  assert.deepEqual(checkThrew.failed, []);
   assert.equal(checkThrew.ok, 0);
 });
 
