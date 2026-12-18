@@ -934,7 +934,7 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
       lis.push(el({ id: `chat-messages-${CHANNEL}-${neighbour.id}`, parentElement: scrollEl,
         "__reactFiber$x": { memoizedProps: { message: neighbour }, return: null } }));
       await mutated();
-      // the settle's grace is ~20 ticks; wait for the climb it starts on the landed page
+      // the settle's grace is 80 ticks (20 s); wait for the climb it starts on the landed page
       let climbStarted = false;
       for (let i = 0; i < 4000 && !climbStarted; i++) {
         if (autoButton().textContent === "Stop") climbStarted = true;
@@ -944,6 +944,7 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
       return void process.stdout.write(JSON.stringify({
         armedLabel, climbStarted, assignBefore: assigns.at(-1) ?? null,
         reloadLabel: /^Jump and discard/.test(jumpBtn.textContent) ? jumpBtn.textContent : null,
+        saveDisabledAfter: save.disabled, // the settle is over: Save must be back (review #368 r2)
         pathname: sandbox.location.pathname, ...r,
       }));
     }
@@ -984,7 +985,10 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
       lis.push(el({ id: `chat-messages-${CHANNEL}-${jumped.id}`, parentElement: scrollEl,
         "__reactFiber$x": { memoizedProps: { message: jumped }, return: null } }));
       await mutated(); // the anchor renders into the still-mounted page
-      const saving = save.onclick(); // the save opens its bar wait now
+      const saveDisabledMidSettle = save.disabled; // held while the settle runs (review #368 r2)
+      const saving = save.onclick(); // the save opens its bar wait now (the direct call
+      // ignores disabled — in the real tab the button can't be clicked mid-settle, so
+      // the settle's saving-check below is defence)
       await sleep(40); // mid-wait: without the settle's saving-check a tick starts the climb here
       const autoDuringSave = autoButton().textContent;
       await saving;
@@ -999,7 +1003,31 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
       }
       const r = await runAndSave();
       return void process.stdout.write(JSON.stringify({
-        armedLabel, autoDuringSave, islandMessages: island.messages.length, ...r,
+        armedLabel, autoDuringSave, saveDisabledMidSettle, islandMessages: island.messages.length, ...r,
+      }));
+    }
+    // giveup-edit: the route never lands (NO_ROUTE) and the clock skips past the give-up
+    // (JUMP_SKEW): Jump arms the reload offer — and once it has, Save must be usable
+    // again without another Jump press. Round 2's regression: the spent settle-timer id
+    // stayed set through giveUp(), so syncButtons kept Save disabled until a new jump
+    // (review #368 round 2, finding 1 — this scenario reddened it).
+    if (process.env.JUMP === "giveup-edit") {
+      jumpBox.value = link;
+      jumpBtn.onclick();
+      const armedLabel = jumpBtn.textContent; // the pre-route ask (7 collected)
+      jumpBtn.onclick(); // the confirm: discard, route — NO_ROUTE keeps the tab put
+      await mutated(); // the <a>-append harvest re-collects the still-mounted island,
+      // so the give-up has something to offer keeping (e2e's race, review #368 r2)
+      for (let i = 0; i < 4000; i++) {
+        if (/^Jump and discard/.test(jumpBtn.textContent)) break; // the give-up re-armed
+        await sleep(1);
+      }
+      const reloadLabel = jumpBtn.textContent;
+      jumpBox.value = ""; // editing the field disarms the offer
+      for (const fn of jumpBox.listeners.input || []) fn({ type: "input" });
+      const saveDisabledAfterEdit = save.disabled;
+      return void process.stdout.write(JSON.stringify({
+        armedLabel, reloadLabel, saveDisabledAfterEdit, jumpError: jumpErr(),
       }));
     }
     if (process.env.JUMP === "fallback-empty") {
