@@ -306,6 +306,7 @@ test("onPart false stops the save: nothing downloads after the failed part, the 
   assert.equal(unsaved.length, 2, "everything not in a downloaded part is listed unsaved");
   assert.equal(r.saved, 0);
   assert.equal(r.failed.length, 4);
+  assert.equal(r.userStopped, false, "a refused part's stop is not the user's (review #363 r3)");
 });
 
 test("a fetch in flight when the save stops still counts as failed", async () => {
@@ -916,6 +917,7 @@ test("an abort signal stops the stream save after the part in flight: the rest i
   assert.equal(r.leftBehind, 2);
   assert.equal(r.failed.length, 2, "the returned failed counts the left-behind records");
   assert.equal(r.failed.length, r.records.filter((m) => m.error).length);
+  assert.equal(r.userStopped, true, "the aborting signal is the user's stop (review #363 r3)");
 });
 
 test("an abort during a small save keeps the readable save and lists every attachment unsaved", async () => {
@@ -952,6 +954,7 @@ test("an abort during a small save keeps the readable save and lists every attac
   // the stop kept all four out of the save: summarize() holds the tab and says so
   // (a leftBehind of 0 would release it with nothing saved — review round 2)
   assert.equal(r.leftBehind, 4);
+  assert.equal(r.userStopped, true, "a stopped small save reports the user's stop too");
 });
 
 test("a signal already aborted before build() keeps the readable part and stops the rest", async () => {
@@ -1007,4 +1010,5 @@ test("a stop while a part fails: the failed part keeps its failedPart marking", 
   assert.equal(r.saved, 0);
   assert.equal(r.failed.length, 3);
   assert.equal(r.leftBehind, 2, "leftBehind counts the stop's records, not the failed part's");
+  assert.equal(r.userStopped, true, "the user's press counts even though a part also failed");
 });
