@@ -67,7 +67,10 @@ const openYouTubePage = async (tab, { tabs = chrome.tabs } = {}) => {
   const page = chrome.runtime.getURL("src/modules/youtube/page.html");
   const url = tab && tab.id != null ? `${page}?tab=${tab.id}` : page;
   await tabs.create({ url, active: false });
-  return "Opened the YouTube save page in a background tab — the save is starting now. Keep this YouTube tab in front while it runs so Chrome doesn't throttle it.";
+  return tab && tab.id != null
+    ? "Opened the YouTube save page in a background tab — the save is starting now. Keep this YouTube tab in front while it runs so Chrome doesn't throttle it."
+    // a bare page has no video tab to read: it refuses there, and says so
+    : "Opened the YouTube save page without a video tab — the page explains how to start from one.";
 };
 
 // Like the YouTube page, the Play Books page drives the tab the popup matched (one
@@ -78,7 +81,10 @@ const openPlayBooksPage = async (tab, { tabs = chrome.tabs } = {}) => {
   const page = chrome.runtime.getURL("src/modules/playbooks/page.html");
   const url = tab && tab.id != null ? `${page}?tab=${tab.id}` : page;
   await tabs.create({ url, active: false });
-  return "Opened the Play Books export page in a background tab — switch to it to pick options and start the export. Keep this Play Books tab in front while it runs so Chrome doesn't throttle it.";
+  return tab && tab.id != null
+    ? "Opened the Play Books export page in a background tab — switch to it to pick options and start the export. Keep this Play Books tab in front while it runs so Chrome doesn't throttle it."
+    // a bare page has no library tab to export: it refuses there, and says so
+    : "Opened the Play Books export page without a library tab — the page explains how to start from one.";
 };
 
 export const COMMANDS = {

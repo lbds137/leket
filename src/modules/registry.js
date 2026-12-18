@@ -181,7 +181,10 @@ export const MODULES = [
     },
     title: "YouTube",
     blurb: "Save this video's transcript and comments, replies included, as Markdown with JSON alongside.",
-    commands: [{ id: "save", label: "Save transcript and comments", stay: true }],
+    // opensPage: the popup's button sleeps for good after a success — a repeat click
+    // would open a duplicate page driving the same video. The reddit save stays a
+    // run-in-place command and keeps re-running by design.
+    commands: [{ id: "save", label: "Save transcript and comments", stay: true, opensPage: true }],
   },
   {
     id: "playbooks",
@@ -202,7 +205,7 @@ export const MODULES = [
     },
     title: "Google Play Books",
     blurb: "Export every book in your library through Play Books' own Export, one download per book, with a manifest of what was saved.",
-    commands: [{ id: "export", label: "Export the library", stay: true }],
+    commands: [{ id: "export", label: "Export the library", stay: true, opensPage: true }],
   },
 ];
 
