@@ -126,10 +126,13 @@ const WARM = [
   ["dm", [], { BRIDGE: "1", JUMP: "discard-state" }],
   ["dm", [], { JUMP: "during-save" }],
   ["dm", [], { JUMP: "close-during-settle", NO_ROUTE: "1" }],
-  ["dm", [], { JUMP: "stall", JUMP_SKEW: "1" }],
+  ["dm", [], { BRIDGE: "1", JUMP: "stall" }],
+  ["guild-hidden", [], { BRIDGE: "1", JUMP: "save-race" }],
   ["dm", [], { JUMP: "fallback-empty", NO_ROUTE: "1", JUMP_SKEW: "1" }],
   ["dm", [], { JUMP: "bad" }],
   ["dm", [], { JUMP: "other" }],
+  ["dm", [], { JUMP: "other", OTHER_GUILD: "@me" }],
+  ["dm", [], { JUMP: "other", OTHER_GUILD: "555" }],
   ["dm", [], { JUMP: "intent", JUMP_INTENT: "1" }],
   ["dm", [], { JUMP: "intent", JUMP_INTENT: "foreign" }],
   ["dm", [], { JUMP: "intent", JUMP_INTENT: "stale" }],
@@ -443,15 +446,31 @@ test("closing the panel mid-settle ends the settle with it", async () => {
   assert.equal(page.intentAfter, null, "the reload intent dies with the panel");
 });
 
-test("when the route lands but the anchor never renders, the reload is offered armed like a Close", async () => {
-  const page = await runPage("dm", [], { JUMP: "stall", JUMP_SKEW: "1" });
+test("when the route lands but the anchor never enters seen, the climb starts after the grace, without a reload", async () => {
+  // the anchor row never renders (a blocked author's message folded behind a bar): the
+  // old give-up offered the reload here, but the reload lands on the same anchor behind
+  // the same bar — a loop. The settle's grace now runs out into a climb on the landed page.
+  const page = await runPage("dm", [], { BRIDGE: "1", JUMP: "stall" });
   assert.equal(page.armedLabel, "Jump and discard 7 messages?", "the pre-route ask came first");
   assert.equal(page.pathname, "/channels/@me/600/797253304320000000", "the route landed; only the anchor was missing");
-  assert.equal(page.reloadLabel, "Jump and discard 1 message?", "the give-up asks again — one neighbour the partial page collected");
-  assert.match(page.spokenAtArm, /Press Jump again to reload/);
-  assert.equal(page.assignBefore, null, "nothing navigates while the offer waits");
-  assert.equal(page.assignAfter, "https://discord.com/channels/@me/600/797253304320000000", "the armed press reloads onto the jump");
-  assert.equal(JSON.parse(page.intentAfter).day, "2021-01-09", "the intent rides the reload");
+  assert.equal(page.climbStarted, true, "the grace ran out and the climb started on the landed page");
+  assert.equal(page.reloadLabel, null, "no reload is offered for a landed route");
+  assert.equal(page.assignBefore, null, "nothing navigates");
+  assert.equal(page.sawRuns, 1, "one climb ran, not a stop-start stutter");
+  assert.equal(page.start_at, "2021-01-09");
+  assert.match(page.status, /Handed to the export tab/);
+});
+
+test("a Save pressed while a settle is in flight finishes first; the settle neither resets nor starts the climb under it", async () => {
+  // the save's bar wait is the window (guild-hidden's bars hold it open): without the
+  // settle's saving-check a mid-wait tick resets the chunk and starts the climb while
+  // saveNow is still reading seen
+  const page = await runPage("guild-hidden", [], { BRIDGE: "1", JUMP: "save-race" });
+  assert.match(page.armedLabel, /^Jump and discard \d+ messages\?$/, "the pre-route ask came first");
+  assert.equal(page.autoDuringSave, "Auto-scroll", "no climb started while the save was in flight");
+  assert.ok(page.islandMessages > 0, "the in-flight save carried its island whole");
+  assert.equal(page.sawRuns, 1, "one climb ran, after the save");
+  assert.match(page.status, /Handed to the export tab/);
 });
 
 test("the confirmed discard resets the whole chunk's provenance, not just its messages", async () => {
@@ -494,12 +513,17 @@ test("a link that is not a message link says what to paste instead", async () =>
 });
 
 test("a link to another conversation is refused", async () => {
-  const page = await runPage("dm", [], { JUMP: "other" });
-  assert.equal(page.jumpError, "The link points at another conversation — open it in this tab, then paste it here.");
-  assert.equal(page.pathname, "/channels/@me/600");
-  assert.equal(page.startAt, "");
-  assert.equal(page.intentAfter, null);
-  assert.equal(page.focused, true);
+  // the guild segment is read too (r4): "@me" mismatches on the channel only, "555" on
+  // the guild only, and the default link mismatches both
+  for (const env of [{ JUMP: "other" }, { JUMP: "other", OTHER_GUILD: "@me" }, { JUMP: "other", OTHER_GUILD: "555" }]) {
+    const page = await runPage("dm", [], env);
+    assert.equal(page.jumpError, "The link points at another conversation — open it in this tab, then paste it here.");
+    assert.equal(page.pathname, "/channels/@me/600");
+    assert.equal(page.startAt, "");
+    assert.equal(page.intentAfter, null);
+    assert.equal(page.focused, true);
+    assert.equal(page.jumpInvalid, "true");
+  }
 });
 
 test("a reload after the jump fills “start at” from the intent and waits for the press", async () => {
