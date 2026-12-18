@@ -1,10 +1,10 @@
 ---
 id: TASK-122
 title: Magic-byte sniff before trusting a MIME-labelled book body
-status: To Do
+status: Deferred
 assignee: []
 created_date: '2026-12-18T21:33:46Z'
-updated_date: '2026-12-18T21:52:28Z'
+updated_date: '2026-12-18T22:59:22Z'
 labels:
   - playbooks
 dependencies: []
@@ -29,4 +29,6 @@ claude-review r1 finding 6 on PR #384 (declined there, filed here): bookFormatOf
 
 <!-- SECTION:NOTES:BEGIN -->
 claude-review r2 on PR #384 (merged): when the sniff lands, add the final-host allowlist (books.google.com / googleusercontent) beside the magic-byte check, so the direct ACSM-slot plain save and the Export-path plain save share one trust gate instead of two.
+
+Deferred 12-18 per Lila. Trigger: the next PR that changes a Play Books download path (TASK-113's PR is the likely one); land it there for both paths together.
 <!-- SECTION:NOTES:END -->
