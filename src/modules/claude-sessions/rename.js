@@ -243,19 +243,19 @@ export async function renameAll(list, { fetch: doFetch = fetch, timeoutMs = 60_0
       if (i === 0) {
         // The stopped line is the only record (aligned with deleteAll and archiveAll):
         // nothing goes into failed[] on a first-item stop — the panel would show the
-        // item twice (a row and the stopped line), and the line already names the
-        // session and the check to make.
+        // item twice (a row and the stopped line). Every line names the session: this
+        // is the entry orderRenames moved to the front, often not the first line pasted.
         if (err.notSent) {
           return { ok, failed, uncertain: 0, stopped: true,
-            error: `Stopped: the first rename wasn't sent (${err.message}). Nothing else was changed.` };
+            error: `Stopped: the first rename (${id}) wasn't sent (${err.message}). Nothing else was changed.` };
         }
         if (err.accepted) {
           return { ok, failed, uncertain: 1, stopped: true,
-            error: `Stopped: the first rename was accepted, but its check failed (${err.message}) — it may have taken (the server can also normalise a title); check that session. Nothing else was changed.` };
+            error: `Stopped: the first rename (${id}) was accepted, but its check failed (${err.message}) — it may have taken (the server can also normalise a title); check that session. Nothing else was changed.` };
         }
         if (err.unanswered) {
           return { ok, failed, uncertain: 1, stopped: true,
-            error: `Stopped: the first rename got no answer (${err.message}) — it may have taken; check that session. Nothing else was changed.` };
+            error: `Stopped: the first rename (${id}) got no answer (${err.message}) — it may have taken; check that session. Nothing else was changed.` };
         }
         if (err.kind === "timeoutNotObserved") {
           // "sent", not "changed": the only first-item stop whose read-back observation can
@@ -267,20 +267,20 @@ export async function renameAll(list, { fetch: doFetch = fetch, timeoutMs = 60_0
           // the state claim.
           const detail = err.diag ? ` (${err.diag})` : "";
           return { ok, failed, uncertain: 1, stopped: true,
-            error: `Stopped: the first rename answered ${err.status}${detail} and read back "${err.readBack}" — a late commit is still possible; check that session. Nothing else was sent.` };
+            error: `Stopped: the first rename (${id}) answered ${err.status}${detail} and read back "${err.readBack}" — a late commit is still possible; check that session. Nothing else was sent.` };
         }
         if (err.kind === "confirmedNotTaken") {
           const detail = err.diag ? ` (${err.diag})` : "";
           return { ok, failed, uncertain: 0, stopped: true,
-            error: `Stopped: the first rename answered ${err.status}${detail} and read back "${err.readBack}" — it didn't take. Nothing else was changed.` };
+            error: `Stopped: the first rename (${id}) answered ${err.status}${detail} and read back "${err.readBack}" — it didn't take. Nothing else was changed.` };
         }
         if (err.kind === "errorUnverified") {
           const detail = err.diag ? ` (${err.diag})` : "";
           return { ok, failed, uncertain: 1, stopped: true,
-            error: `Stopped: the first rename answered ${err.status}${detail}, and its check failed (${err.checkError}) — it may have taken; check that session. Nothing else was changed.` };
+            error: `Stopped: the first rename (${id}) answered ${err.status}${detail}, and its check failed (${err.checkError}) — it may have taken; check that session. Nothing else was changed.` };
         }
         return { ok, failed, uncertain: 0, stopped: true,
-          error: `Stopped: the first rename answered with an error (${err.message}). Nothing else was changed.` };
+          error: `Stopped: the first rename (${id}) answered with an error (${err.message}). Nothing else was changed.` };
       }
       if (isUncertain) {
         uncertain++;
