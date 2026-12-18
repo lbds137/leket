@@ -143,8 +143,10 @@ export function lateNote({ marker, ok, name, size, stopped, doneLine, savedMB, r
 // 5xx/408 whose read-back failed, or 408/504 whose read-back didn't show the change)
 // is counted apart from confirmed failures: calling it "failed" would tell her it didn't
 // happen. A zero count gets no clause, and renameDoneLine carries one parenthetical at most.
-// The unstopped precondition is load-bearing for `refused = failed.length - uncertain`: a
-// stopped first item returns failed [] with uncertain 1, which would read −1 here.
+// The unstopped precondition is load-bearing: a stopped first item returns failed []
+// with uncertain 1, which would hit the early return and print "every one read back"
+// (a false all-clear). The `refused` arithmetic also assumes every uncertain item is
+// in failed[]; the caller's stopped branch is what keeps that input from reaching here.
 export function renameDoneLine({ ok, failed, uncertain = 0 }, total) {
   if (!failed.length) return { text: `Done: ${ok}/${total} renamed, every one read back.`, cls: "ok" };
   const refused = failed.length - uncertain;
