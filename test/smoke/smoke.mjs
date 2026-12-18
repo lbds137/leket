@@ -1982,15 +1982,16 @@ async function scenarios(cdp, downloads) {
       }`,
     }, lp);
     await evalIn(lp, `location.replace(location.pathname + "?tab=${chatTabId}"), true`);
-    await waitFor(() => evalIn(lp, `typeof window.__releaseTabsGet === "function"`), "delayed chrome.tabs.get in prefill", 10000);
+    await waitFor(() => evalIn(lp, `typeof window.__releaseTabsGet === "function" && window.__chatPrefill !== undefined`), "delayed chrome.tabs.get in prefill", 10000);
     const editedValue = JSON.stringify([[CHAT_OK, "edited before prefill", "smoke"]]);
     await evalIn(lp, `(() => { const box = document.getElementById("chats");
       box.value = ${JSON.stringify(editedValue)};
       box.dispatchEvent(new Event("input")); return true; })()`);
-    const afterLate = await evalIn(lp, `(async () => { await window.__releaseTabsGet(); await Promise.resolve(); await Promise.resolve();
+    const afterLate = await evalIn(lp, `(async () => { window.__releaseTabsGet(); await window.__chatPrefill;
       return { value: document.getElementById("chats").value, hidden: document.getElementById("outputs-prefill").hidden }; })()`);
-    // hidden is initially true, so checking it after tabs.get guards against the late
-    // prefill unhiding #outputs-prefill alongside overwriting #chats
+    // the page's prefill promise settles on the skip path too, so this read-back runs only
+    // after prefill has fully decided; hidden is initially true, so checking it guards
+    // against the late prefill unhiding #outputs-prefill alongside overwriting #chats
     check(afterLate.value === editedValue && afterLate.hidden === true,
       `chat: a late tabs.get resolution does not overwrite edited #chats (${JSON.stringify(afterLate)})`);
 
@@ -1998,15 +1999,16 @@ async function scenarios(cdp, downloads) {
     // the outgoing document may already carry both the release hook and a wired button, so it
     // is marked stale in the same eval that navigates; the wait then resolves only on a
     // replacement whose own prefill has called the wrapped tabs.get (parse done, module ran
-    // that far) — wired() adds the listener, and the click rechecks both, so a lost race
-    // throws here instead of reddening as a five-second status timeout
+    // that far) — page.js adds the listener and wired() merely confirms it is attached, and
+    // the click rechecks both, so a lost race throws here instead of reddening as a
+    // five-second status timeout
     await evalIn(lp, `window.__chatStale = true, location.replace(location.pathname + "?tab=${chatTabId}"), true`);
-    await waitFor(() => evalIn(lp, `!window.__chatStale && typeof window.__releaseTabsGet === "function"`), "replacement document reached delayed chrome.tabs.get before click", 10000);
+    await waitFor(() => evalIn(lp, `!window.__chatStale && typeof window.__releaseTabsGet === "function" && window.__chatPrefill !== undefined`), "replacement document reached delayed chrome.tabs.get before click", 10000);
     await wired(lp, "outputs-run", "chat-late-click");
-    await evalIn(lp, `(() => { if (window.__chatStale || typeof window.__releaseTabsGet !== "function") throw new Error("the click's document went stale or unwired");
+    await evalIn(lp, `(() => { if (window.__chatStale || typeof window.__releaseTabsGet !== "function") throw new Error("the click's document went stale (__chatStale set — a newer navigation began) or lost its __releaseTabsGet hook");
       document.getElementById("outputs-run").click(); return true; })()`);
     await waitFor(() => evalIn(lp, `!document.getElementById("outputs-status").hidden`), "click-before-prefill status line", 5000);
-    const afterClickRace = await evalIn(lp, `(async () => { await window.__releaseTabsGet(); await Promise.resolve(); await Promise.resolve();
+    const afterClickRace = await evalIn(lp, `(async () => { window.__releaseTabsGet(); await window.__chatPrefill;
       return { value: document.getElementById("chats").value, hidden: document.getElementById("outputs-prefill").hidden }; })()`);
     check(afterClickRace.value === "" && afterClickRace.hidden === true,
       `chat: clicking #outputs-run before tabs.get resolves blocks late prefill (${JSON.stringify(afterClickRace)})`);

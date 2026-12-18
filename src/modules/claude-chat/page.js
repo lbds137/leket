@@ -54,7 +54,10 @@ const prefill = async () => {
     prefillNote.hidden = false;
   } catch { /* tab gone or unreadable: leave box empty */ }
 };
-prefill();
+// readable by the smoke's prefill-race scenarios: awaiting the prefill itself is an
+// exact completion signal on every outcome (filled, skipped, tab gone) — counting
+// microtask hops after tabs.get resolves is not
+window.__chatPrefill = prefill();
 
 // a button sleeps while its run is in flight, so a double click can't double-download
 const busy = async (button, run) => {
