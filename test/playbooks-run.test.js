@@ -68,6 +68,38 @@ test("a 200 book body from the ACSM slot is recorded as a plain download (TASK-1
   assert.equal(r.state.p9.error, undefined);
 });
 
+test("a failed direct save of a book body names the cause and still falls back to PDF and Export", async () => {
+  const BODY = { ok: false, noAcsm: true, notAcsm: true, plainSave: "interrupted", item: { mime: "application/epub+zip", fileSize: 50000, finalUrl: "https://books.google.com/books/download/p1-epub.acsm", status: 200 } };
+  const NOT_FOUND = { ok: false, noAcsm: true, item: { mime: "text/html", fileSize: -1, finalUrl: "https://books.google.com/books/download/p1-pdf.acsm", status: 404 } };
+  const h = harness({
+    library: { purchase: [book("p1")] },
+    acsm: (_id, format) => (format === "epub" ? BODY : NOT_FOUND),
+    upload: () => ({ press: { ok: false, reason: "no Export in the menu" }, item: null }),
+  });
+  const r = await runExport(h.deps);
+  assert.equal(r.state.p1.status, "failed");
+  assert.equal(
+    r.state.p1.error,
+    "epub: Play Books answered with no ACSM (application/epub+zip, 50000 bytes, from books.google.com); the direct save failed (it was interrupted)"
+      + "; pdf: Play Books answered with no ACSM (HTTP 404, text/html, unknown size, from books.google.com); Export fallback: no Export in the menu",
+    "the epub attempt's error says what really happened to the direct save",
+  );
+});
+
+test("an off-host book body whose direct save failed names the cause too", async () => {
+  const BODY = { ok: false, noAcsm: false, notAcsm: true, plainSave: "refused", item: { mime: "application/epub+zip", fileSize: 50000, finalUrl: "https://accounts.google.com/ServiceLogin", status: 200 } };
+  const h = harness({
+    library: { purchase: [book("p1")] },
+    acsm: () => BODY,
+  });
+  const r = await runExport(h.deps);
+  assert.equal(r.state.p1.status, "failed");
+  assert.equal(
+    r.state.p1.error,
+    "epub: Play Books answered with no ACSM (application/epub+zip, 50000 bytes, from accounts.google.com); the direct save failed (Chrome refused it)",
+  );
+});
+
 test("an EPUB that comes back as a page is discarded and the PDF is taken instead", async () => {
   const h = harness({
     library: { purchase: [book("p1")] },
