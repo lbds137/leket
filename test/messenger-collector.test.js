@@ -775,15 +775,15 @@ test("36c. an admin notice with a sender id of its own does not make a 1:1 a gro
     assert.equal(notice.admin, scenario !== "e2ee-cipher-admin-hostless", scenario);
     assert.equal(notice.time === null, scenario !== "e2ee-cipher-admin-timed", scenario);
     // TASK-78: a row with no time keeps the names of its store fields (once each), never a value
-    if (notice.time === null && scenario !== "e2ee-cipher-admin-noid") {
+    if (notice.time === null) {
       assert.ok(notice.raw_fields.includes("messageId") && !notice.raw_fields.includes("timestampMs"), scenario);
       assert.equal(new Set(notice.raw_fields).size, notice.raw_fields.length, scenario);
       assert.ok(notice.raw_fields.every((f) => /^[A-Za-z]\w*$/.test(f)), scenario);
-    }
-    if (scenario === "e2ee-cipher-admin-noid") {
-      // the first read predates the DOM layout's admin flag, so TASK-78's read history
-      // keeps raw_fields — and senderId is absent from them: the store never had the id
-      assert.ok(notice.raw_fields.includes("messageId") && !notice.raw_fields.includes("senderId"), scenario);
+      if (scenario === "e2ee-cipher-admin-noid") {
+        // the first read predates the DOM layout's admin flag, so TASK-78's read history
+        // keeps raw_fields — and senderId is absent from them: the store never had the id
+        assert.ok(!notice.raw_fields.includes("senderId"), scenario);
+      }
     }
     assert.equal(page.export.messages.find((m) => m.id === "msg-002").raw_fields, undefined, scenario);
     assert.equal(page.export.group_warning, false, scenario);

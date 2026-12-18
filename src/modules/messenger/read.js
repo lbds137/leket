@@ -199,9 +199,9 @@
   }
 
   // A system/encryption notice carries admin: true, no sender name, and no participant id
-  // (null or "0"). A participant row whose name and id have not hydrated yet is not told
-  // apart here; with admin false it only skews the group count until the collector's
-  // re-read corrects it (collector.js isNotice's known-limit note owns that limit).
+  // (null or "0"). An admin-flagged participant row whose name and id have not hydrated
+  // yet also reads as senderless here; if its text was read before the id arrived, the
+  // collector treats it as read and it saves with a null id.
   function isSenderlessAdmin(m) {
     const sid = m && m.sender_id != null ? String(m.sender_id) : null;
     return Boolean(m && m.admin === true && !oneLine(m.sender) && (sid === null || sid === "0"));
