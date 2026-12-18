@@ -1987,12 +1987,14 @@ async function scenarios(cdp, downloads) {
     await evalIn(lp, `(() => { const box = document.getElementById("chats");
       box.value = ${JSON.stringify(editedValue)};
       box.dispatchEvent(new Event("input")); return true; })()`);
-    const afterLate = await evalIn(lp, `(async () => { window.__releaseTabsGet(); await window.__chatPrefill;
-      return { value: document.getElementById("chats").value, hidden: document.getElementById("outputs-prefill").hidden }; })()`);
+    const afterLate = await evalIn(lp, `(async () => { const released = await window.__releaseTabsGet(); await window.__chatPrefill;
+      return { released, value: document.getElementById("chats").value, hidden: document.getElementById("outputs-prefill").hidden }; })()`);
     // the page's prefill promise settles on the skip path too, so this read-back runs only
     // after prefill has fully decided; hidden is initially true, so checking it guards
-    // against the late prefill unhiding #outputs-prefill alongside overwriting #chats
-    check(afterLate.value === editedValue && afterLate.hidden === true,
+    // against the late prefill unhiding #outputs-prefill alongside overwriting #chats.
+    // released pins that the real tabs.get answered: a swallowed rejection must not let
+    // these checks pass on a page that never raced at all (#379 r1)
+    check(afterLate.released === true && afterLate.value === editedValue && afterLate.hidden === true,
       `chat: a late tabs.get resolution does not overwrite edited #chats (${JSON.stringify(afterLate)})`);
 
     // click before prefill resolves: runSeq > 0 blocks the late fill and keeps the note hidden
@@ -2008,9 +2010,9 @@ async function scenarios(cdp, downloads) {
     await evalIn(lp, `(() => { if (window.__chatStale || typeof window.__releaseTabsGet !== "function") throw new Error("the click's document went stale (__chatStale set — a newer navigation began) or lost its __releaseTabsGet hook");
       document.getElementById("outputs-run").click(); return true; })()`);
     await waitFor(() => evalIn(lp, `!document.getElementById("outputs-status").hidden`), "click-before-prefill status line", 5000);
-    const afterClickRace = await evalIn(lp, `(async () => { window.__releaseTabsGet(); await window.__chatPrefill;
-      return { value: document.getElementById("chats").value, hidden: document.getElementById("outputs-prefill").hidden }; })()`);
-    check(afterClickRace.value === "" && afterClickRace.hidden === true,
+    const afterClickRace = await evalIn(lp, `(async () => { const released = await window.__releaseTabsGet(); await window.__chatPrefill;
+      return { released, value: document.getElementById("chats").value, hidden: document.getElementById("outputs-prefill").hidden }; })()`);
+    check(afterClickRace.released === true && afterClickRace.value === "" && afterClickRace.hidden === true,
       `chat: clicking #outputs-run before tabs.get resolves blocks late prefill (${JSON.stringify(afterClickRace)})`);
 
     await cdp.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: lateScriptId }, lp);
@@ -2500,6 +2502,10 @@ async function scenarios(cdp, downloads) {
     check(!ytPopupLine.warn && ytPopupLine.role === "status"
       && /background tab/i.test(ytPopupLine.t) && /keep this YouTube tab in front/i.test(ytPopupLine.t),
     `youtube: popup stays open with background-tab notice (${JSON.stringify(ytPopupLine)})`);
+    // L012: an opener's button sleeps for good after its success — a repeat click would
+    // open a duplicate page driving the same video; a fresh popup wakes it
+    const ytBtnAsleep = await evalIn(popup.sessionId, `document.querySelector("#card button").disabled`);
+    check(ytBtnAsleep === true, `youtube: the popup's save button sleeps after opening the page (${ytBtnAsleep})`);
     const ytBgNote = await evalIn(yp, `document.getElementById("bg-tab-note")?.textContent || ""`);
     check(/opened behind your YouTube tab on purpose/i.test(ytBgNote) && /throttles background tabs/i.test(ytBgNote),
       `youtube: page header explains background-tab open (${ytBgNote})`);
@@ -2567,6 +2573,13 @@ async function scenarios(cdp, downloads) {
       return !p.hidden && (p.textContent.startsWith("Saved ") || p.className === "warn") && p.textContent; })()`),
     "the youtube Save again end line", 30000).catch(soft((e) => e.message));
     check(endAgain.startsWith("Saved "), `youtube: Save again completes cleanly (it said: ${endAgain})`);
+    // the second save rewrites the same video: the page's downloads carry
+    // conflictAction: "overwrite" (page.js), so the same pair is rewritten in place —
+    // no " (1)" dedupe copies pile up, and no renamed copy appears. The files leave
+    // with the work dir at run end; only their names are pinned here.
+    const mineAgain = landed().filter((f) => f.startsWith(base));
+    check(JSON.stringify(mineAgain) === JSON.stringify([`${base}.json`, `${base}.md`]),
+      `youtube: Save again overwrites the same pair in place, no dedupe copies (found: ${mineAgain.join(", ")})`);
   });
 
   // ---- youtube, the older A/B: ytd-transcript-segment-renderer segments, and replies

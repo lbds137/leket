@@ -61,7 +61,11 @@ const run = async ({ focus = true } = {}) => {
     // background tab's timers); pressing "Save again" here always brings the video tab
     // and its window forward (even across windows), whereas the initial background-tab
     // auto-start skips windows.update when the video tab is already active so the
-    // toolbar popup stays open to show its notice
+    // toolbar popup stays open to show its notice. An active tab in an unfocused window
+    // is skipped too (auto-start only, `focus` false): an active tab is not a background
+    // tab, so its timers are not the throttled kind — the trade-off is that a window
+    // fully covered by others can still be occlusion-throttled, which the give-up
+    // budget below absorbs rather than chasing window focus on every auto-start
     say("Reading the transcript and comments from the YouTube tab… keep both tabs open and the video in front. Its own corner panel says how far along it is.");
     if (focus || !tab.active) {
       try {

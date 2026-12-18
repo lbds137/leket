@@ -25,9 +25,12 @@ const run = async (module, command, tab, button, show) => {
     const done = await handler(tab);
     if (command.stay) {
       // the command has a result to show: keep the card open with what came of it
-      // (its message, or its error) instead of closing over the result
+      // (its message, or its error) instead of closing over the result. An opener's
+      // repeat click would open a duplicate page driving the same tab, so its button
+      // sleeps for good — a fresh popup wakes it; a run-in-place command (reddit's
+      // save) re-runs by design, so its button wakes here
       show(done || "Done");
-      button.disabled = false;
+      button.disabled = !!command.opensPage;
     } else {
       window.close(); // launched: the collector's panel is on the tab now
     }

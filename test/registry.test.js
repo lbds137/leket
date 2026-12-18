@@ -222,6 +222,7 @@ test("the youtube save command opens the module's own page inactive, with the ta
     assert.deepEqual(m.commands.map((c) => c.id), ["save"]);
     assert.equal(m.commands[0].label, "Save transcript and comments");
     assert.equal(m.commands[0].stay, true);
+    assert.equal(m.commands[0].opensPage, true);
     const said = await COMMANDS.youtube.save({ id: 7 }, { tabs });
     assert.equal(said, "Opened the YouTube save page in a background tab — the save is starting now. Keep this YouTube tab in front while it runs so Chrome doesn't throttle it.");
     assert.deepEqual(created, [
@@ -235,7 +236,8 @@ test("the youtube save command opens the module's own page inactive, with the ta
 test("the youtube save command without a tab opens the bare page and says so", async () => {
   // a tabless open (the tests — the popup always passes its matched tab) still opens
   // the page — it explains itself there — with no ?tab= query at all, and inactive all
-  // the same.
+  // the same. The message says what the bare open really is: the page has no video tab
+  // and refuses there (L012: it must not claim a save is starting).
   const created = [];
   globalThis.chrome = {
     runtime: { getURL: (p) => `chrome-extension://test-extension-id/${p}` },
@@ -243,13 +245,24 @@ test("the youtube save command without a tab opens the bare page and says so", a
   const tabs = { create: async (o) => { created.push(o); return { id: 9 }; } };
   try {
     const said = await COMMANDS.youtube.save(undefined, { tabs });
-    assert.equal(said, "Opened the YouTube save page in a background tab — the save is starting now. Keep this YouTube tab in front while it runs so Chrome doesn't throttle it.");
+    assert.equal(said, "Opened the YouTube save page without a video tab — the page explains how to start from one.");
     assert.deepEqual(created, [
       { url: "chrome-extension://test-extension-id/src/modules/youtube/page.html", active: false },
     ]);
   } finally {
     delete globalThis.chrome; // the stub never leaks past this test
   }
+});
+
+test("the reddit save command re-runs by design: it opens no page, so the popup keeps its button awake", () => {
+  // opensPage marks an opener whose repeat click would open a duplicate page driving
+  // the same tab. The reddit save runs in place (a re-save picks up a thread's new
+  // comments), so it must NOT carry the flag: the popup's stay branch re-enables its
+  // button after every success.
+  const m = match("https://www.reddit.com/r/x/comments/def456/a_gallery/");
+  assert.ok(m && m.id === "reddit", `no reddit match for the gallery post`);
+  assert.equal(m.commands[0].stay, true);
+  assert.ok(!m.commands[0].opensPage);
 });
 
 test("the Play Books library matches the playbooks module, with or without a filter", () => {
@@ -289,9 +302,13 @@ test("the playbooks export command opens the module's own page inactive, with th
     const m = match("https://play.google.com/books");
     assert.ok(m && m.id === "playbooks");
     assert.equal(m.commands[0].stay, true);
+    assert.equal(m.commands[0].opensPage, true);
     const want = "Opened the Play Books export page in a background tab — switch to it to pick options and start the export. Keep this Play Books tab in front while it runs so Chrome doesn't throttle it.";
     assert.equal(await COMMANDS.playbooks.export({ id: 7 }, { tabs }), want);
-    assert.equal(await COMMANDS.playbooks.export(undefined, { tabs }), want);
+    // a tabless open opens the bare page and says what it really is (L012: no export
+    // is starting — the page has no library tab and refuses there)
+    assert.equal(await COMMANDS.playbooks.export(undefined, { tabs }),
+      "Opened the Play Books export page without a library tab — the page explains how to start from one.");
     assert.deepEqual(created, [
       { url: "chrome-extension://test-extension-id/src/modules/playbooks/page.html?tab=7", active: false },
       { url: "chrome-extension://test-extension-id/src/modules/playbooks/page.html", active: false },
