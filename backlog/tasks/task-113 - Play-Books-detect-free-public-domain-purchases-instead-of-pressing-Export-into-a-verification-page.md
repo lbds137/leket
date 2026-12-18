@@ -6,7 +6,7 @@ title: >-
 status: Deferred
 assignee: []
 created_date: '2026-12-14T17:13:11Z'
-updated_date: '2026-12-18T20:54:50Z'
+updated_date: '2026-12-18T21:06:35Z'
 labels:
   - playbooks
 dependencies: []
@@ -35,4 +35,6 @@ Investigate whether Play Books exposes a reliable signal (card DOM metadata, Exp
 Deferred 12-18 per Lila's standing order (via Deck): blocked on her live v0.21.8 Play Books re-run — the investigation needs the live 404/verification-page behavior on real purchases. Trigger: the re-run is reported (item kept on the role file's Needs Lila list so Deck can chase it).
 
 12-18 (Leket, run-1 manifest on disk, v0.21.8): the 94 failures decompose into six live shapes - (1) 47 purchases: 404 on both formats, Export skipped by the unsure cutoff TASK-111 shipped (downstream casualties, Export never pressed); (2) 25 books (20 family + 5 purchase): 404, menu opened, but no item matched exportLabels (driver.js:104 knows only Export and its Hebrew transliteration), last item read the Hebrew Add-to-shelves label, page language was known so unknownLang is NOT set - the family-heavy skew hints family or Hebrew menu labels differ; (3) 10: 404, Export navigated the tab to a books.google.com/books/download/NAME.epub|pdf URL (URL recorded, no download started - a distinct shape from the verification page); (4) 4 purchases + (5) 5 uploads: Export navigated away with the URL withheld (the error shows the describePageUrl empty-url wording, urls.js:200 - Chrome withheld tab.url outside host_permissions, so classifyNavigationUrl never saw the page; calling these the verification page is inference, not recorded); (6) 3: 404, dialog offered no EPUB/PDF button (driver.js:164). All failures ran in the last 9 minutes of the run (17:06-17:15Z), matching the failed-only end pass. Feeds AC#1: at least four shapes need live sorting; the rerun ask now names 0.21.9.
+
+12-18 16:02 EST, Lila (via Deck relay) will read the real Export label off Nimona (purchase) and Animate Literacies (family) in her library; bullet added to the role file Needs Lila. Task itself stays deferred on her 0.21.9 rerun.
 <!-- SECTION:NOTES:END -->

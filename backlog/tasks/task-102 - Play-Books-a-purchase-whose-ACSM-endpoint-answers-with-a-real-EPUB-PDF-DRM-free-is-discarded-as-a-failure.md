@@ -3,10 +3,10 @@ id: TASK-102
 title: >-
   Play Books: a purchase whose ACSM endpoint answers with a real EPUB/PDF
   (DRM-free) is discarded as a failure
-status: Deferred
+status: In Progress
 assignee: []
 created_date: '2026-12-14T01:37:03Z'
-updated_date: '2026-12-18T20:54:44Z'
+updated_date: '2026-12-18T21:12:08Z'
 labels:
   - playbooks
 dependencies: []
@@ -30,4 +30,6 @@ Update 2026-12-13 (Deck verified on mzwtDwAAQBAJ): settled the DRM-free purchase
 Deferred 12-18 per Lila's standing order (via Deck): blocked on her live v0.21.8 Play Books re-run — the run's manifest failed-purchases feed the ACSM DRM-free check. Trigger: the re-run is reported (item kept on the role file's Needs Lila list so Deck can chase it).
 
 12-18 (Leket, from the run-1 manifest on disk - ~/Downloads/Play Books/playbooks-manifest.json, v0.21.8, exported 12-14 17:15Z, 815 books: 721 downloaded / 94 failed): the trigger check has run. Zero instances of real-content-in-the-ACSM-slot across all 94 failed records - every no-ACSM error is HTTP 404 text/html from books.google.com. Finding 8 answered too: no unsure-upload errors at all (131 uploads downloaded clean; the 5 upload failures are Export navigations), so no sharded-host evidence. saveAcsm still discards a non-ACSM body (run.js:113-116, only isAcsm counts) in 0.21.9. The recorded trigger condition (if any such errors) is measured UNMET on run 1; disposition (ship the keep-file stopgap anyway / mark obsolete / keep waiting) asked via the formal channel 12-18.
+
+12-18 16:02 EST, Lila answered the disposition ask (via Deck relay): ship the stopgap - saveAcsm keeps a real EPUB/PDF body instead of deleting it, recorded like the untyped-upload case, with a unit test. Task moves to in-progress; PR also folds the three #367 r1 carried lows (same area).
 <!-- SECTION:NOTES:END -->
