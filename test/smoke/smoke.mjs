@@ -1472,10 +1472,11 @@ async function scenarios(cdp, downloads) {
       "import json,sys,zipfile; print(zipfile.ZipFile(sys.argv[1]).read(sys.argv[2]).decode())",
       manifestZip, "discord-attachments.json"], { encoding: "utf8" }));
     const stoppedCount = manifest.filter((r) => r.error === "not saved — the save stopped early").length;
-    // the hang is always among the unsaved; a fast click lands before any attachment
-    // part seals, so all 8 can be there
-    check(stoppedCount >= 1 && stoppedCount <= 8,
-      `discord-save-stop: the manifest lists the kept-out attachments unsaved (${stoppedCount} of 8; the hung one is always among them)`);
+    // all 8, always: no attachment part can seal before the hung fetch (the bodies are
+    // nowhere near the part limit), so the stop keeps every one of them out of the save
+    // (review #363 r3: the range let a wrong unsaved-list regression through)
+    check(stoppedCount === 8,
+      `discord-save-stop: the manifest lists every attachment unsaved (${stoppedCount} of 8)`);
     const firstZip = join(downloads, parts[0]);
     const names = JSON.parse(execFileSync("python3", ["-I", "-c",
       "import json,sys,zipfile; print(json.dumps(zipfile.ZipFile(sys.argv[1]).namelist()))", firstZip], { encoding: "utf8" }));

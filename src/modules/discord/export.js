@@ -1,6 +1,6 @@
 // The export tab: reads the save from the Discord tab's bridge, fetches its attachments,
 // builds the zip and downloads it. It stays open with what happened.
-import { build } from "../../lib/build.js";
+import { build, STOP_ERROR } from "../../lib/build.js";
 import { attachmentList, needsParts, saveName } from "../../lib/files.js";
 import { PART_LIMIT } from "../../lib/zip.js";
 import { createPartDownload } from "../../lib/part.js";
@@ -74,6 +74,10 @@ const humanSize = (b) => b >= 1073741824 ? `${(b / 1073741824).toFixed(1)} GB`
       stopAsked.textContent = "Stop saving";
       stopAsked.style.cssText = "margin-top:12px;padding:8px 16px;font-size:16px;cursor:pointer";
       stopAsked.addEventListener("click", () => {
+        // A press after the last attachment part is away can't stop anything — the save
+        // finishes clean and the summary says so (the tab may close). The exact moment
+        // the workers finish isn't visible here, and disabling earlier would close the
+        // real stop window of the last part's fill (review #363 r3: accepted there).
         stopAsked.disabled = true;
         stopAsked.textContent = "Stopping…";
         stopCtrl.abort();
@@ -181,7 +185,7 @@ const humanSize = (b) => b >= 1073741824 ? `${(b / 1073741824).toFixed(1)} GB`
       return result.ok;
     } : undefined;
     // the build's own records (each small-save file noting its part), not this tab's list
-    const { parts, failed, leftBehind, records: builtRecords } = await build(exp, {
+    const { parts, failed, leftBehind, records: builtRecords, userStopped } = await build(exp, {
       file, attachments, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       onProgress: ({ phase, done, failed: bad }) => {
         if (phase === "fetch") { fetchDone = done; fetchFailed = bad || 0; }
@@ -209,9 +213,9 @@ const humanSize = (b) => b >= 1073741824 ? `${(b / 1073741824).toFixed(1)} GB`
     // the summary, from where things stand now: drawn once the build is over, and again
     // whenever a click or a late finish saves a part (perhaps before the build was over)
     render = (first = false) => {
-      const { lost, release, close, detail, status, warn } = summarize({
+      const { lost, release, close, detail, status, warn, userStopped } = summarize({
         results, failed, leftBehind, records: builtRecords, messages: (exp.messages || []).length,
-        attachments: records.length, streamed: stream, first });
+        attachments: records.length, streamed: stream, first, userStopped });
       // the Discord tab holds the save so that reloading this tab can rebuild it, so it
       // lets go only once every part is down and nothing was left out of every part by a
       // stopped save (reloading this tab is how to get those)
@@ -224,7 +228,11 @@ const humanSize = (b) => b >= 1073741824 ? `${(b / 1073741824).toFixed(1)} GB`
       if (lost.length) {
         const p = document.createElement("p");
         p.className = "warn";
-        p.textContent = `${plural(lost.length, "attachment")} could not be saved. Links Discord gives out expire after about a day: reload the Discord tab and save again to retry them.`;
+        // a stop the user chose reads differently from a failure: the links under a stop
+        // are fine (they were just not fetched), so the expiry warning doesn't apply
+        p.textContent = userStopped && lost.every((r) => r.error === STOP_ERROR)
+          ? `You stopped the save, so these ${plural(lost.length, "attachment")} ${lost.length === 1 ? "was" : "were"} left out. Reload the Discord tab and save again to fetch them.`
+          : `${plural(lost.length, "attachment")} could not be saved. Links Discord gives out expire after about a day: reload the Discord tab and save again to retry them.`;
         const ul = document.createElement("ul");
         ul.innerHTML = lost.slice(0, 200).map((r) => `<li>${esc(r.filename)}: ${esc(r.error)}</li>`).join("") +
           (lost.length > 200 ? `<li>… and ${lost.length - 200} more (all listed in discord-attachments.json)</li>` : "");

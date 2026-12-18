@@ -2,6 +2,7 @@
 // click on a part's link does, and the summary drawn from where the save stands.
 
 import { plural } from "./plural.js";
+import { STOP_ERROR } from "./build.js";
 
 // a click on a part's link, before Chrome is asked anything. "ignore": saved, or a click
 // is already being answered; "starting" / "downloading": a tracked download is under way
@@ -39,12 +40,14 @@ export function endStep({ ok, saved, latest, inFlight }) {
 // The summary, from where things stand now. results: one { index, ok } per part handed to
 // a download; failed: the build's records with an error; leftBehind: records a stopped
 // streamed save kept out of every part; records: all the build's records, where a small
-// save's notes which part each file went into (part). first: the build has just returned
-// (later calls follow a click or a late finish that saved a part).
+// save's notes which part each file went into (part). userStopped: the build's own flag
+// (the save was stopped by the Stop button, not by a refused part) — a stop that left
+// records out is then worded as the user's choice, not as a failure. first: the build has
+// just returned (later calls follow a click or a late finish that saved a part).
 // Returns lost (the records still not saved), release (every part is down and nothing is
 // left out, so the Discord tab can let go of the save), close (all done on the first
 // draw), detail and status (the page's two lines) and warn (status is a warning).
-export function summarize({ results, failed, leftBehind = 0, records = [], messages, attachments, streamed, first }) {
+export function summarize({ results, failed, leftBehind = 0, records = [], messages, attachments, streamed, first, userStopped }) {
   const badParts = results.filter((r) => !r.ok);
   // a streamed part's files are marked as in it until it downloads: once that part is
   // saved (by a click, or a download that finished late), they are saved after all
@@ -84,7 +87,13 @@ export function summarize({ results, failed, leftBehind = 0, records = [], messa
     warn = !!staleNote;
   } else {
     const stopped = leftBehind ? ` The save stopped early, so ${leftBehind} of them never got into a part: save again from the Discord tab for those.` : "";
-    status = `${savedText} This tab stays open because ${plural(lost.length, "attachment")} could not be saved.${stopped}${staleNote}`;
+    // a stop the user chose reads differently from a failure: when everything lost was
+    // kept out by the stop (not a fetch that failed on its own), say so as the choice it
+    // was (review #363 r3)
+    const allLeftOut = userStopped && lost.every((r) => r.error === STOP_ERROR);
+    status = allLeftOut
+      ? `${savedText} You stopped the save, so ${plural(lost.length, "attachment")} ${lost.length === 1 ? "was" : "were"} left out. Reload the Discord tab and save again to fetch them.`
+      : `${savedText} This tab stays open because ${plural(lost.length, "attachment")} could not be saved.${stopped}${staleNote}`;
   }
-  return { lost, release, close, detail, status, warn };
+  return { lost, release, close, detail, status, warn, userStopped: !!userStopped };
 }

@@ -157,3 +157,25 @@ test("part 1 not saved: the messages aren't counted as saved, in either kind of 
     results: [{ index: 1, ok: false }] });
   assert.match(alone.status, /^The 40 messages are in part 1, which isn't saved yet/);
 });
+
+test("a user-chosen stop reads as the choice it was, not as a failure (review #363 r3)", () => {
+  const left = Array.from({ length: 3 }, (_, k) => rec(`f${k}`, { error: "not saved — the save stopped early" }));
+  const s = summarize({ failed: left, leftBehind: 3, messages: 40, attachments: 3, streamed: true, first: true,
+    userStopped: true, results: [{ index: 1, ok: true }, { index: 2, ok: true }] });
+  assert.match(s.status, /^Saved 40 messages and 0 of 3 attachments\. You stopped the save, so 3 attachments were left out\./);
+  assert.equal(s.userStopped, true);
+  assert.equal(s.release, false, "the save is held for the retry");
+  assert.equal(s.close, false);
+  // a genuine failure beside the stop keeps the failure wording: those links may be gone,
+  // so the expiry warning still applies to them
+  const mixed = summarize({ failed: [rec("gone.mp4", { error: "link expired or gone (HTTP 404)" }), ...left],
+    leftBehind: 3, messages: 40, attachments: 4, streamed: true, first: true,
+    userStopped: true, results: [{ index: 1, ok: true }, { index: 2, ok: true }] });
+  assert.match(mixed.status, /could not be saved\./);
+  assert.match(mixed.status, /The save stopped early/);
+  // no stop, no user wording
+  const failed = summarize({ failed: left, leftBehind: 3, messages: 40, attachments: 3, streamed: true, first: true,
+    results: [{ index: 1, ok: true }, { index: 2, ok: true }] });
+  assert.match(failed.status, /could not be saved\./);
+  assert.equal(failed.userStopped, false);
+});

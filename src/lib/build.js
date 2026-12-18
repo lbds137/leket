@@ -84,6 +84,11 @@ export async function fetchFile(url, { fetchFn = fetch, tries = 5, wait = 3000, 
   return { error: last };
 }
 
+// a record a stop kept out of every part: the manifest lists it unsaved, and summarize()
+// counts these apart from fetch failures so a user-chosen stop can say so (export.js and
+// summary.js import the constant to tell the two kinds of lost record apart)
+export const STOP_ERROR = "not saved — the save stopped early";
+
 // From an export to the zip(s). Two ways, chosen by whether an `onPart` is given:
 //
 // Without one (small saves), everything is fetched into memory, then packed as it always
@@ -105,12 +110,11 @@ export async function fetchFile(url, { fetchFn = fetch, tries = 5, wait = 3000, 
 // last one seals.
 export async function build(exp, { file, attachments = true, timeZone = "UTC", partLimit, fetchFn, wait, idle,
   // signal: a user stop (the export tab passes it only for streamed saves — the Stop
-  // button; a small save has no button yet). One signal per build: the stop listener
-  // below is not removed when build returns (review round 2)
+  // button; a small save has no button yet). Its listener is removed when build returns,
+  // so a signal may outlive the build it stopped.
   concurrency = 2, gap = restBetweenFiles, onProgress = () => {}, onPart, signal = null } = {}) {
   const records = attachments ? attachmentList(exp) : [];
   const stream = !!onPart && records.length > 0;
-  const STOP_ERROR = "not saved — the save stopped early";
   // the writer hands sealed parts to the queue; the drain passes them on one at a time
   let zip = new ZipWriter({ ...(partLimit ? { partLimit } : {}),
     ...(stream ? {
@@ -130,13 +134,17 @@ export async function build(exp, { file, attachments = true, timeZone = "UTC", p
   // the stop as a signal, for the fetches: a worker retrying a 503 stops at once
   // instead of holding the manifest back through its back-off
   const halt = new AbortController();
-  // a user stop from the export tab: the same stop as a failed part, minus the
-  // failed-part marking — the part in flight downloads fine and counts saved
-  const stopNow = () => {
-    if (stopped) return;
+  // the stop itself, unguarded: a refused part applies it mid-loop, where a guarded
+  // helper would skip clearing the queue; stopNow carries the guard (review #363 r3)
+  const doStop = () => {
     stopped = true;
     halt.abort();
     sealedParts.length = 0;
+  };
+  // a user stop from the export tab: the same stop as a failed part, minus the
+  // failed-part marking — the part in flight downloads fine and counts saved
+  const stopNow = () => {
+    if (!stopped) doStop();
   };
   // the export tab arms the signal when the button shows, before build() runs, so the
   // signal can already be aborted here — an aborted signal fires no event, the flag
@@ -165,9 +173,7 @@ export async function build(exp, { file, attachments = true, timeZone = "UTC", p
           // never holds on to the parts it has already handed off
           entry.blob = null;
           if (ok === false) {
-            stopped = true;
-            halt.abort();
-            sealedParts.length = 0;
+            doStop();
             // the failed part's own files are named by part, and the line must stay true
             // after the export tab has closed; failedPart is the same fact for the export
             // tab to read (the manifest doesn't carry it)
@@ -295,9 +301,19 @@ export async function build(exp, { file, attachments = true, timeZone = "UTC", p
   // save stopped by the signal counts too: summarize() needs the count to hold the tab
   // and say so, instead of releasing a save where nothing landed (review round 2)
   const leftBehind = records.filter((r) => r.error === STOP_ERROR).length;
-  if (stream) return { parts: handedOff.map(({ name, index }) => ({ name, index })), records,
-    saved: records.length - failed, failed: records.filter((r) => r.error), leftBehind };
-  const named = parts.map((blob, i) => ({ blob, index: i + 1,
-    name: parts.length === 1 ? `${base}.zip` : `${base}-part${i + 1}-of-${parts.length}.zip` }));
-  return { parts: named, records, saved: records.length - failed, failed: records.filter((r) => r.error), leftBehind };
+  // the user's own stop (the press, whenever it landed) as against a refused part's:
+  // the summary words the two differently (review #363 r3). A signal that aborted after
+  // everything was already saved reads false — there was no stop to report.
+  const userStopped = stopped && !!signal?.aborted;
+  let res;
+  if (stream) {
+    res = { parts: handedOff.map(({ name, index }) => ({ name, index })), records,
+      saved: records.length - failed, failed: records.filter((r) => r.error), leftBehind, userStopped };
+  } else {
+    const named = parts.map((blob, i) => ({ blob, index: i + 1,
+      name: parts.length === 1 ? `${base}.zip` : `${base}-part${i + 1}-of-${parts.length}.zip` }));
+    res = { parts: named, records, saved: records.length - failed, failed: records.filter((r) => r.error), leftBehind, userStopped };
+  }
+  signal?.removeEventListener("abort", stopNow);
+  return res;
 }
