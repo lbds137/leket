@@ -101,6 +101,7 @@ const WARM = [
   ["e2ee-cipher", ["Messenger | Facebook"]],
   ["e2ee-cipher-admin-timed"],
   ["e2ee-cipher-admin-hostless"],
+  ["e2ee-cipher-admin-noid"],
   ["e2ee-cipher-group"],
   ["idle-focus-move"],
   ["move-twice"],
@@ -765,24 +766,35 @@ test("36b. the fallback download's status counts the texts that stayed encrypted
 test("36c. an admin notice with a sender id of its own does not make a 1:1 a group, by either of its marks (TASK-60)", async () => {
   const GROUP = "This looks like a group conversation; groups aren't checked yet.";
   // both marks, as seen live: no time and no name, and the { cta, message } layout
-  for (const scenario of ["e2ee-cipher", "e2ee-cipher-admin-timed", "e2ee-cipher-admin-hostless"]) {
+  for (const scenario of ["e2ee-cipher", "e2ee-cipher-admin-timed", "e2ee-cipher-admin-hostless", "e2ee-cipher-admin-noid"]) {
     const page = await runPage(scenario);
     const notice = page.export.messages.find((m) => m.id === "msg-019");
-    // the row still carries the sender id that used to count as a third person
-    assert.equal(notice.sender_id, "1", scenario);
+    // the row still carries the sender id that used to count as a third person; in
+    // -admin-noid the id field never loads, so the notice reads sender_id null (L004c)
+    assert.equal(notice.sender_id, scenario === "e2ee-cipher-admin-noid" ? null : "1", scenario);
     assert.equal(notice.admin, scenario !== "e2ee-cipher-admin-hostless", scenario);
     assert.equal(notice.time === null, scenario !== "e2ee-cipher-admin-timed", scenario);
     // TASK-78: a row with no time keeps the names of its store fields (once each), never a value
-    if (notice.time === null) {
+    if (notice.time === null && scenario !== "e2ee-cipher-admin-noid") {
       assert.ok(notice.raw_fields.includes("messageId") && !notice.raw_fields.includes("timestampMs"), scenario);
       assert.equal(new Set(notice.raw_fields).size, notice.raw_fields.length, scenario);
       assert.ok(notice.raw_fields.every((f) => /^[A-Za-z]\w*$/.test(f)), scenario);
+    }
+    if (scenario === "e2ee-cipher-admin-noid") {
+      // the first read predates the DOM layout's admin flag, so TASK-78's read history
+      // keeps raw_fields — and senderId is absent from them: the store never had the id
+      assert.ok(notice.raw_fields.includes("messageId") && !notice.raw_fields.includes("senderId"), scenario);
     }
     assert.equal(page.export.messages.find((m) => m.id === "msg-002").raw_fields, undefined, scenario);
     assert.equal(page.export.group_warning, false, scenario);
     assert.ok(!page.statusAfterSweep.includes(GROUP), scenario);
     // the shape alone (no layout seen) may be a person's row still loading: read again
     if (scenario === "e2ee-cipher-admin-hostless") assert.ok(page.fiberReads["msg-019"] >= 2, scenario);
+    // the { cta, message } layout completes the row on its first read — the null id of
+    // -admin-noid doesn't hold it back (L004c)
+    if (scenario === "e2ee-cipher" || scenario === "e2ee-cipher-admin-noid") {
+      assert.equal(page.fiberReads["msg-019"], 1, scenario);
+    }
   }
   // nor is the notice taken for the other person when a generic tab title is named from them
   const named = await runPage("e2ee-cipher", ["Messenger | Facebook"]);

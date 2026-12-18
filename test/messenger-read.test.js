@@ -365,7 +365,8 @@ test("TASK-78: a message Leket can't explain keeps its store field names, never 
     if (bits === 128) assert.equal(n.text, "🎉");
   }
   // a timeless senderless admin notice (senderId 0 or missing) sets admin: true and omits raw_fields
-  for (const mark of [{ isAdminMessage: true }, { adminMsgCtaId: "1" }, { adminMsgCtaType: "e2ee" }]) {
+  // (the [0, 5] mark is the id's word-pair encoding: a real pair id counts — TASK-118 L004a)
+  for (const mark of [{ isAdminMessage: true }, { adminMsgCtaId: "1" }, { adminMsgCtaId: [0, 5] }, { adminMsgCtaType: "e2ee" }]) {
     const n = R.normalize({ ...base, timestampMs: [0, 0], senderId: [0, 0], displayedContentTypes: [0, 1], text: "Encrypted.", ...mark });
     assert.equal(n.admin, true);
     assert.equal(R.isSenderlessAdmin(n), true);
@@ -373,7 +374,8 @@ test("TASK-78: a message Leket can't explain keeps its store field names, never 
     assert.ok(!("raw_fields" in n), `senderless admin notice omits raw_fields for ${JSON.stringify(mark)}`);
   }
   // falsy/empty/string-false defaults must NOT classify an ordinary row as admin
-  for (const nonMark of [{ isAdminMessage: false }, { isAdminMessage: "false" }, { adminMsgCtaId: "" }, { adminMsgCtaId: 0 }, { adminMsgCtaType: "" }]) {
+  // ([0, 0] is the pair encoding of zero: it was Boolean-true and read as a CTA — L004a)
+  for (const nonMark of [{ isAdminMessage: false }, { isAdminMessage: "false" }, { adminMsgCtaId: "" }, { adminMsgCtaId: 0 }, { adminMsgCtaId: [0, 0] }, { adminMsgCtaType: "" }]) {
     const n = R.normalize({ ...base, displayedContentTypes: [0, 1], ...nonMark });
     assert.equal(n.admin, false, `non-admin default ${JSON.stringify(nonMark)}`);
   }

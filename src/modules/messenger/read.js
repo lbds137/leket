@@ -98,7 +98,9 @@
       : stored;
     const time = toIso(message.timestampMs);
     const kinds = contentKinds(message.displayedContentTypes);
-    const hasAdminCta = (v) => (typeof v === "string" ? v.trim() !== "" : typeof v === "number" ? v > 0 : Boolean(v));
+    // the id types the store uses: a plain string, or the [hi, lo] word pair (a [0, 0]
+    // pair is zero, not a CTA), numbers and bigints. Anything undecodable counts as no CTA
+    const hasAdminCta = (v) => (typeof v === "string" ? v.trim() !== "" : (i64(v) ?? 0n) > 0n);
     const admin = message.isAdminMessage === true || hasAdminCta(message.adminMsgCtaId) || hasAdminCta(message.adminMsgCtaType);
     const out = {
       id: message.messageId != null ? String(message.messageId) : null,
@@ -197,7 +199,9 @@
   }
 
   // A system/encryption notice carries admin: true, no sender name, and no participant id
-  // (null or "0"). Distinct from a participant-attributed admin row whose name failed to load.
+  // (null or "0"). A participant row whose name and id have not hydrated yet is not told
+  // apart here; with admin false it only skews the group count until the collector's
+  // re-read corrects it (collector.js isNotice's known-limit note owns that limit).
   function isSenderlessAdmin(m) {
     const sid = m && m.sender_id != null ? String(m.sender_id) : null;
     return Boolean(m && m.admin === true && !oneLine(m.sender) && (sid === null || sid === "0"));

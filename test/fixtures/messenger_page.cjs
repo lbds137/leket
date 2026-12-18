@@ -405,7 +405,7 @@ function matchesSelector(el, sel) {
   return false;
 }
 
-const isE2ee = ["e2ee-cipher", "e2ee-cipher-weakref-cleared", "e2ee-cipher-noack", "e2ee-cipher-admin-timed", "e2ee-cipher-admin-hostless", "e2ee-cipher-group"].includes(scenario);
+const isE2ee = ["e2ee-cipher", "e2ee-cipher-weakref-cleared", "e2ee-cipher-noack", "e2ee-cipher-admin-timed", "e2ee-cipher-admin-hostless", "e2ee-cipher-admin-noid", "e2ee-cipher-group"].includes(scenario);
 const TOTAL_ROWS = scenario === "short" ? 5 : scenario === "one" ? 1 : scenario === "pin" ? 0 : 60;
 const rowSpecs = [];
 
@@ -422,10 +422,11 @@ for (let i = 0; i < TOTAL_ROWS; i++) {
   // e2ee-cipher: row 18 is an admin notice, shaped as seen live (11-29): a sender id of its
   // own, no time and no sender name. Each -admin-* variant keeps one of its two marks:
   // -admin-timed has a time (its { cta, message } layout is the only mark), -admin-hostless
-  // draws its text through a direct text component (no time and no name are the only marks).
+  // draws its text through a direct text component (no time and no name are the only marks),
+  // -admin-noid keeps the layout but its id field never loads (sender_id null; L004c).
   const isAdminRow = isE2ee && i === 18;
   if (isAdminRow) {
-    senderIdNum = 1;
+    senderIdNum = scenario === "e2ee-cipher-admin-noid" ? null : 1;
     senderName = null;
     outgoing = false;
   }
@@ -511,7 +512,7 @@ function buildRowDom(spec) {
   const message = {
     messageId: spec.id,
     timestampMs: spec.ts === null ? undefined : msPair(spec.ts),
-    senderId: [0, spec.senderIdNum],
+    senderId: spec.senderIdNum === null ? undefined : [0, spec.senderIdNum],
     text: spec.text || undefined,
     isUnsent: spec.isUnsent,
     editCount: spec.editCount,
