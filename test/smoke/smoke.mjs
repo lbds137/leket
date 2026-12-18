@@ -1444,10 +1444,12 @@ async function scenarios(cdp, downloads) {
     const end = await waitFor(() => evalIn(tab.sessionId, `(() => {
       const s = document.getElementById("status");
       const b = ${stopBtn};
-      // the stop with no failed part lands in the summary's lost branch: the status names
-      // the stop, the count, and the retry path (and the tab stays open to show it)
+      // the stop with no failed part lands in the summary's user-stop branch: the status
+      // names the stop as the choice it was, the count, and the retry path (and the tab
+      // stays open to show it) — review #363 r3's wording split
       const t = s.textContent || "";
-      return t.includes("The save stopped early") && t.includes("save again from the Discord tab")
+      return t.includes("You stopped the save") && t.includes("left out")
+        && t.includes("save again")
         && t + " | button " + (b.hidden ? "hidden" : "visible");
     })()`), "the stopped summary", 60000);
     check(end.includes("button hidden"), `discord-save-stop: the build ended with the stopped summary (${end})`);
