@@ -3,10 +3,10 @@ id: TASK-102
 title: >-
   Play Books: a purchase whose ACSM endpoint answers with a real EPUB/PDF
   (DRM-free) is discarded as a failure
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-14T01:37:03Z'
-updated_date: '2026-12-18T21:33:10Z'
+updated_date: '2026-12-18T21:52:23Z'
 labels:
   - playbooks
 dependencies: []
@@ -34,4 +34,6 @@ Deferred 12-18 per Lila's standing order (via Deck): blocked on her live v0.21.8
 12-18 16:02 EST, Lila answered the disposition ask (via Deck relay): ship the stopgap - saveAcsm keeps a real EPUB/PDF body instead of deleting it, recorded like the untyped-upload case, with a unit test. Task moves to in-progress; PR also folds the three #367 r1 carried lows (same area).
 
 claude-review r1 on PR #384 (2026-12-18): record-shape divergence recorded. Lila approved the stopgap as worded ('keep the file, record failed like the untyped-upload case'); the pre-fix code path never saved anything (classifyAcsmResponse returns checked before any save), so there was no file to keep — the fix as shipped saves the body AS the book (status downloaded, kind plain, source purchase/family, format epub/pdf, like an Export-fallback plain save) and only falls back to Export when the direct save itself fails. Substance of her answer (don't drop the book) is kept; the record shape is the divergence. Review findings applied: 1 smoke scenario (spP, red-first proof on the cloud VM), 2/3/4/5/7 code+test fixes (drop-comment truth for the plain caller, title/id folded into plainFmt so an unnamed request can't write a book body under .acsm, plainSave cause field threaded into both no-ACSM error sites, dead triedAcsm removed, abort/timeout/unnamed/cause unit tests), 8 = this note (+ Done at merge), 6 declined for this PR (magic-byte sniff; Export path shares the trust model) — filed as its own backlog task.
+
+Merged: PR #384 (adcf08ad), claude-review r2 VERDICT PASS on 6950b063, 2026-12-18. R2 lows dispositioned: TASK-122 gains the host-allowlist suggestion; the err.timedOut test gap is carried low (roles/leket-carried-lows.md); the stale-PR-body finding was fixed by the pre-merge body rewrite (gh pr edit). Divergence record above stands; re-flagged to Lila at merge.
 <!-- SECTION:NOTES:END -->

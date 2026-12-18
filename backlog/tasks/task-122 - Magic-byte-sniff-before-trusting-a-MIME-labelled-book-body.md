@@ -4,7 +4,9 @@ title: Magic-byte sniff before trusting a MIME-labelled book body
 status: To Do
 assignee: []
 created_date: '2026-12-18T21:33:46Z'
-labels: []
+updated_date: '2026-12-18T21:52:28Z'
+labels:
+  - playbooks
 dependencies: []
 priority: low
 ordinal: 137000
@@ -22,3 +24,9 @@ claude-review r1 finding 6 on PR #384 (declined there, filed here): bookFormatOf
 - [ ] #2 A real EPUB (PK) and PDF (%PDF-) body still saves through both paths
 - [ ] #3 The check is unit-tested and, if it changes a download flow, smoke-proven red-first
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+claude-review r2 on PR #384 (merged): when the sniff lands, add the final-host allowlist (books.google.com / googleusercontent) beside the magic-byte check, so the direct ACSM-slot plain save and the Export-path plain save share one trust gate instead of two.
+<!-- SECTION:NOTES:END -->
