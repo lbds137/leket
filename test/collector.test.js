@@ -127,6 +127,7 @@ const WARM = [
   ["dm", [], { JUMP: "during-save" }],
   ["dm", [], { JUMP: "close-during-settle", NO_ROUTE: "1" }],
   ["dm", [], { BRIDGE: "1", JUMP: "stall" }],
+  ["dm", [], { BRIDGE: "1", JUMP: "late-anchor" }],
   ["guild-hidden", [], { BRIDGE: "1", JUMP: "save-race" }],
   ["dm", [], { JUMP: "fallback-empty", NO_ROUTE: "1", JUMP_SKEW: "1" }],
   ["dm", [], { JUMP: "bad" }],
@@ -470,6 +471,19 @@ test("a Save pressed while a settle is in flight finishes first; the settle neit
   assert.equal(page.autoDuringSave, "Auto-scroll", "no climb started while the save was in flight");
   assert.ok(page.islandMessages > 0, "the in-flight save carried its island whole");
   assert.equal(page.sawRuns, 1, "one climb ran, after the save");
+  assert.match(page.status, /Handed to the export tab/);
+});
+
+test("the anchor rendering mid-grace is used: the climb starts from the link, start at filled (review #368)", async () => {
+  // between e2e (renders at once) and stall (renders at never): the route lands, a few
+  // ticks of the grace pass, then the anchor's row mounts — the settle takes it instead
+  // of running out into an anchorless climb
+  const page = await runPage("dm", [], { BRIDGE: "1", JUMP: "late-anchor" });
+  assert.equal(page.armedLabel, "Jump and discard 7 messages?", "the pre-route ask came first");
+  assert.equal(page.pathname, "/channels/@me/600/797253304320000000", "the route landed");
+  assert.equal(page.climbStarted, true, "the climb started once the anchor rendered");
+  assert.equal(page.sawRuns, 1, "one climb ran");
+  assert.equal(page.start_at, "2021-01-09", "start at filled from the link's day, not left empty");
   assert.match(page.status, /Handed to the export tab/);
 });
 

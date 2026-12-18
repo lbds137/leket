@@ -860,7 +860,13 @@
   // one settle loop at a time: a second Jump cancels the first's, and Close ends it —
   // both before a stray tick could click the button under the user (round 1)
   let jumpSettleTimer = null;
-  const cancelJumpSettle = () => { if (jumpSettleTimer) { clearTimeout(jumpSettleTimer); jumpSettleTimer = null; } };
+  const cancelJumpSettle = () => {
+    if (jumpSettleTimer) {
+      clearTimeout(jumpSettleTimer);
+      jumpSettleTimer = null;
+      syncButtons(); // Save was held while the settle ran (review #368)
+    }
+  };
   // the armed ask (round 2, one state for both): >0 while Jump owes a confirmation —
   // before the route (discard the pre-jump harvest, then jump in place) or after a route
   // that gave up (discard what the partial page collected, then reload there). The count
@@ -914,6 +920,7 @@
       const n = unsaved();
       if (n === 0) { location.assign(`${location.origin}${target}`); return; } // nothing collected to lose
       armJump(n, target, anchor, true);
+      syncButtons(); // the settle is over: Save may run again (review #368)
     };
     const settle = () => {
       if (closed) return; // the panel is gone; nothing left to drive
@@ -921,24 +928,30 @@
       // seen the save is reading, and the autoBtn press would start a climb under it.
       // The wait doesn't spend the give-up budget — the save is the tab's own work.
       if (saving) { started = Date.now(); jumpSettleTimer = setTimeout(settle, 250); return; }
-      if (!landedAt) {
-        if (location.pathname !== target) {
-          if (Date.now() - started > 20000) return giveUp();
-          jumpSettleTimer = setTimeout(settle, 250);
-          return;
-        }
-        landedAt = Date.now();
+      if (location.pathname !== target) {
+        // un-landed: still routing — or moved elsewhere during the grace (another
+        // click, back navigation), then wait for the route again, the un-landed way
+        // (review #368). The give-up budget covers the whole wait, as before.
+        landedAt = 0;
+        anchorTicks = 0;
+        if (Date.now() - started > 20000) return giveUp();
+        jumpSettleTimer = setTimeout(settle, 250);
+        return;
       }
+      if (!landedAt) landedAt = Date.now();
       // landed: the anchor may still be rendering, or it may never be collected at all
       // (its author blocked or ignored, the row folded behind a bar — review r4;
-      // reloading over such an anchor would loop). A grace of ~5 s of ticks, then the
-      // climb starts without it.
-      if (!seen.has(anchor) && anchorTicks < 20) {
+      // reloading over such an anchor would loop). A grace of 80 ticks × 250 ms = 20 s,
+      // the give-up's old budget for route + anchor (review #368: 5 s left a slow fetch
+      // no room), then the climb starts without it — announced, so a wrong chunk isn't
+      // silent.
+      if (!seen.has(anchor) && anchorTicks < 80) {
         anchorTicks += 1;
         jumpSettleTimer = setTimeout(settle, 250);
         return;
       }
       if (timer || pausedHidden) { autoBtn.click(); jumpSettleTimer = setTimeout(settle, 250); return; }
+      const withoutAnchor = !seen.has(anchor);
       // the anchor page is the mounted one: anything harvested while the route's fetch
       // was in flight belonged to the old view, so the chunk resets again here, and this
       // harvest collects the new page (round 3 — the confirm's discard alone loses the
@@ -949,9 +962,13 @@
         clearJump();
         announce(`Jump moved the view, but the climb didn't start: ${problem}`);
         jumpSettleTimer = null;
+        syncButtons();
         return;
       }
       clearJump();
+      if (withoutAnchor) {
+        announce("Jumped, but the linked message didn't load within 20 s — the climb started from the top of the view; check the chunk's range against the link once the save is in.");
+      }
       harvest(); // the anchor page is mounted but maybe not yet observed: collect it now
       autoBtn.click(); // idle: the climb starts from the anchor
       jumpSettleTimer = null;
@@ -963,6 +980,7 @@
     a.click();
     a.remove();
     settle();
+    syncButtons(); // Save waits while the settle runs (review #368: its result line would be wiped)
   };
   const jumpBtn = btn("Jump", () => {
     cancelJumpSettle();
@@ -1482,7 +1500,11 @@
   const CLOSE_ASKING = { background: "#f28b82", color: "#1e1f22", borderColor: "#f28b82", fontWeight: "600" };
   const CLOSE_ASK_SPOKEN = "Close and discard the unsaved messages? Press Close again to discard.";
   function syncButtons() {
-    saveBtn.disabled = saving || seen.size === 0;
+    // Save too while a jump settle is in flight (review #368): a save landing mid-settle
+    // would have its result line wiped by the settle's reset, and what it captured would
+    // be whatever half-routed view was mounted at the time
+    const settling = jumpSettleTimer != null;
+    saveBtn.disabled = saving || settling || seen.size === 0;
     saveBtn.style.opacity = saveBtn.disabled ? "0.5" : "";
     saveBtn.style.cursor = saveBtn.disabled ? "not-allowed" : "pointer";
     // Jump too: an armed press mid-save would discard past savedCount's bookkeeping and
