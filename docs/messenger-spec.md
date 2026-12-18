@@ -237,7 +237,9 @@ of its three triggers and omits the key otherwise.
   An unknown command is still refused. Update the registry comment that names the three
   places a worker command lives.
 - `src/modules/messenger/bridge.js`: a new file. It leaves the Discord bridge untouched,
-  because the Discord flow is mirrored and battle-tested. It differs in one way: the
+  because the Discord flow is mirrored and battle-tested. (Historical wording: this spec
+  was written while the Discord console mirror was maintained; the mirror retired 12-05
+  and nothing mirrors now.) It differs in one way: the
   collector posts `{ type: "leket:messenger-export", id, file, json, files: [{ name, blob }] }`.
   Blobs survive `window.postMessage` structured cloning. The bridge holds the JSON string
   in 8 MiB string chunks, as Discord's does, and each file as its Blob. It answers
@@ -261,7 +263,8 @@ of its three triggers and omits the key otherwise.
   open `messenger/export.html` only while `match(url)` is the messenger module (a thread
   page): facebook.com's other pages share the window the bridge listens on. Anything else
   gets `{ ok: false, reason: "not-a-thread" }`. The message shape stays the same, so `discord/collector.js` and
-  `discord/bridge.js` don't change, and there is no diff to mirror.
+  `discord/bridge.js` don't change, and there is no diff to mirror. (The mirror practice is
+  historical: the Discord console mirror retired 12-05, and nothing mirrors now.)
 - `src/modules/messenger/export.html` + `export.js`: `export.html` loads `../messenger/read.js`
   with a plain `<script>` before the `export.js` module, and `export.js` uses
   `globalThis.LeketMessengerRead`. Re-validate the posted `file` with `validSaveName`
