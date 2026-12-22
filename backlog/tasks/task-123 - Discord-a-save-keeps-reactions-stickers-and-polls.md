@@ -4,6 +4,7 @@ title: 'Discord: a save keeps reactions, stickers and polls'
 status: In Progress
 assignee: []
 created_date: '2026-12-22T17:41:00Z'
+updated_date: '2026-12-22T17:55:39Z'
 labels:
   - discord
 dependencies: []
@@ -28,8 +29,14 @@ Not included, each Lila's call: who reacted (the page object has no names; it wo
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The JSON, index.html and convert discord show reactions, stickers and polls
-- [ ] #2 Goldens for old saves are unchanged
-- [ ] #3 README says what is and isn't kept
+- [x] #1 The JSON, index.html and convert discord show reactions, stickers and polls
+- [x] #2 Goldens for old saves are unchanged
+- [x] #3 README says what is and isn't kept
 - [ ] #4 Live check: a short save of a conversation with a reaction, a sticker and a poll
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-22: merged as aff89a9 (PR #390). Malformed shapes (non-array lists, missing emoji, bad dates, a poll that isn't an object) were fed to the collector in a scratch copy: every message and its text was kept, only the new fields degraded. AC 4 waits on Lila's short live save.
+<!-- SECTION:NOTES:END -->
