@@ -59,7 +59,7 @@ export function needsParts(records, partLimit = PART_LIMIT) {
   if (!records.length) return false;
   let bytes = 0;
   for (const r of records) {
-    const most = r.size ?? r.cap;
+    const most = r.size;
     if (most == null) return true;
     bytes += Number(most) + 128;
   }
