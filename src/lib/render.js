@@ -194,6 +194,27 @@ export function render(exp, records, { timeZone = "UTC", streamed = false } = {}
       `</div>`;
   };
 
+  // whose vote or reaction "you" is: the account the save was made from
+  const you = (me, count) => (!me ? "" : count === 1 ? " (you)" : " (including you)");
+  const emojiText = (e) => (e.emoji_id ? `:${esc(e.emoji)}:` : esc(e.emoji) || "unknown emoji");
+  const stickers = (list) => (list || []).map((s) => `<div class="file">Sticker: ${esc(s.name || "no name")} <em>(image not saved)</em></div>`).join("");
+  const poll = (p) => {
+    if (!p) return "";
+    const ends = p.ends && when(p.ends);
+    const foot = [
+      p.finalized ? "Poll closed" : `Not final when saved${ends ? `: set to close ${stamp.format(ends)}` : ""}`,
+      p.multiple ? "more than one answer allowed" : "",
+    ].filter(Boolean).join(" · ");
+    return `<div class="embed"><div class="e-author">Poll</div><div class="e-title">${esc(p.question || "no question")}</div><ul>` +
+      (p.answers || []).map((a) => `<li>${[a.emoji && emojiText(a), esc(a.text)].filter(Boolean).join(" ") || "no text"}: ` +
+        `${a.votes == null ? "votes not known" : esc(plural(a.votes, "vote"))}${you(a.me, a.votes)}</li>`).join("") +
+      `</ul><div class="e-footer">${esc(foot)}</div></div>`;
+  };
+  const reactions = (list) => (!(list || []).length ? "" : `<ul class="reactions" aria-label="Reactions">` +
+    list.map((r) => `<li>${emojiText(r)} ${esc(r.count)}${you(r.me, r.count)}</li>`).join("") + `</ul>`);
+  // what a reply points at when that message has no words
+  const wordless = (r) => (r.poll ? "poll" : (r.stickers || []).length && !(r.attachments || []).length ? "sticker" : "attachment");
+
   const notes = [];
   if (!exp.reached_start) {
     notes.push(exp.reached_since ? `Saved from ${esc(exp.reached_since)} on, as asked.`
@@ -222,7 +243,7 @@ export function render(exp, records, { timeZone = "UTC", streamed = false } = {}
     let reply = "";
     if (m.reply_to) {
       const r = byId.get(m.reply_to);
-      reply = r ? `<a class="reply" href="#m${esc(r.id)}">↪ ${esc(nameOf(r))}: ${esc((r.text || "").replace(/\s+/g, " ").slice(0, 100)) || "<em>attachment</em>"}</a>`
+      reply = r ? `<a class="reply" href="#m${esc(r.id)}">↪ ${esc(nameOf(r))}: ${esc((r.text || "").replace(/\s+/g, " ").slice(0, 100)) || `<em>${wordless(r)}</em>`}</a>`
         : `<div class="reply">↪ a message not in this save</div>`;
     }
     const sameAuthor = last && last.author_id && last.author_id === m.author_id && !reply
@@ -230,17 +251,19 @@ export function render(exp, records, { timeZone = "UTC", streamed = false } = {}
     const head = sameAuthor ? "" : `<div class="head"><span class="name">${esc(nameOf(m))}</span>` +
       `<span class="time">${d ? esc(clock.format(d)) : ""}</span></div>`;
     const fwd = (m.forwarded || []).map((f, k) => `<div class="forward"><div class="f-label">Forwarded</div>${text(f.text)}` +
-      listed(f.attachments, `${m.id}|${k}`) + (f.embeds || []).map(embed).join("") + `</div>`).join("") +
+      listed(f.attachments, `${m.id}|${k}`) + stickers(f.stickers) + (f.embeds || []).map(embed).join("") + `</div>`).join("") +
       (m.forward_of && !(m.forwarded || []).length ? `<div class="forward"><em>forwarded message: its content was not found</em></div>` : "");
     // a join, pin, call or boost notice carries no text of its own: say what it is rather
     // than leave a name over an empty bubble. Only Discord's documented system types: a
     // bot's command reply (20, 23) or a thread starter (21) can be empty and is no notice
-    const bare = !m.text && !(m.attachments || []).length && !(m.embeds || []).length && !fwd;
+    const bare = !m.text && !(m.attachments || []).length && !(m.embeds || []).length && !fwd
+      && !(m.stickers || []).length && !m.poll;
     const notice = bare && NOTICE_TYPES.has(m.type)
       ? `<em>a Discord notice (type ${m.type}): its wording isn't saved</em>` : "";
     body += `<div class="msg${sameAuthor ? " cont" : ""}" id="m${esc(m.id)}">${reply}${head}` +
       `<div class="text">${notice}${text(m.text)}${m.edited ? ' <span class="edited">(edited)</span>' : ""}</div>` +
-      fwd + listed(m.attachments, `${m.id}|`) + (m.embeds || []).map(embed).join("") + `</div>`;
+      fwd + listed(m.attachments, `${m.id}|`) + stickers(m.stickers) + poll(m.poll) + (m.embeds || []).map(embed).join("") +
+      reactions(m.reactions) + `</div>`;
     last = m;
   }
 
@@ -273,6 +296,7 @@ video{max-width:min(100%,520px);margin-top:4px;display:block}
 .file{margin-top:4px}.missing{color:var(--warn)}
 .embed,.forward{border-left:4px solid var(--line);background:var(--card);border-radius:4px;padding:6px 10px;margin-top:4px;max-width:560px}
 .e-title{font-weight:600}.e-author,.e-footer,.f-label{font-size:12px;color:var(--muted)}.e-field{margin-top:4px}
+.reactions{list-style:none;display:flex;flex-wrap:wrap;gap:4px;margin:4px 0;padding:0;font-size:13px}.reactions li{border:1px solid var(--line);background:var(--card);border-radius:8px;padding:1px 7px}
 </style></head><body><main>
 <header><h1>${esc(title)}</h1>
 <p>${plural(messages.length, "message")}${saved ? `, saved ${esc(stamp.format(saved))}` : ""} · times in ${esc(timeZone)}</p></header>

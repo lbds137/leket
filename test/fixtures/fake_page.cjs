@@ -4,7 +4,7 @@
 // (guild | guild-guildstore-roles | guild-no-stores | guild-no-getmember |
 // guild-throwing-getmember | guild-no-cache | guild-registry | guild-unnamed |
 // guild-empty-cache | guild-two-runtimes | guild-hidden | guild-hidden-inside |
-// guild-hidden-throws | guild-hidden-returns | dm | dm-forward | auto; auto clicks
+// guild-hidden-throws | guild-hidden-returns | dm | dm-forward | dm-extras | auto; auto clicks
 // Auto-scroll instead of Save and prints {paces, restNotes, restLoads, loads, status}; with
 // AUTO_STOP_REST=1 it presses Stop as the long rest begins, with AUTO_RESTART it presses
 // Stop and Auto-scroll again, with AUTO_STOP_WAIT=N the same on step N's wait timer (what
@@ -64,6 +64,38 @@ if (scenario === "dm-forward") {
     // snapshots, but a reference with no type
     { id: snowflake(13), author: users.mod, content: "", messageReference: { message_id: "81" },
       messageSnapshots: [{ message: { content: "no type", attachments: [], embeds: [] } }] },
+  );
+}
+// dm-extras: reactions, stickers and polls, as the client's record holds them (a poll's
+// votes sit among the reactions, a super reaction outside count) and as the API sends them
+if (scenario === "dm-extras") {
+  const vote = (id, n, me) => ({ emoji: { id, name: "" }, count: 0, burst_count: 0, me: false, me_burst: false, me_vote: me, count_details: { vote: n } });
+  const question = (text) => ({ question: { text }, answers: [
+    { answer_id: 1, poll_media: { text: "Soup", emoji: { id: null, name: "🍲" } } },
+    { answer_id: 2, poll_media: { text: "Toast", emoji: { id: "44", name: "toasty" } } },
+    { answer_id: 3, poll_media: { text: "Neither" } },
+  ] });
+  msgs.push(
+    { id: snowflake(8), author: users.alice, content: "liked", stickerItems: [], stickers: [], reactions: [
+      { emoji: { id: null, name: "👍" }, count: 2, burst_count: 1, me: false, me_burst: true, count_details: { normal: 2, burst: 1 } },
+      { emoji: { id: "33", name: "wave", animated: true }, count: 1, burst_count: 0, me: false, me_burst: false, count_details: { normal: 1, burst: 0 } },
+      { emoji: { id: null, name: "👻" }, count: 0, burst_count: 0, me: false, count_details: { normal: 0, burst: 0 } },
+      null,
+    ] },
+    // the API's count has the super reaction in it already
+    { id: snowflake(9), author: users.mod, content: "", sticker_items: [{ id: "71", name: "Hi there", format_type: 3 }],
+      reactions: [{ emoji: { id: null, name: "👍" }, count: 3, me: true, count_details: { normal: 2, burst: 1 } }] },
+    { id: snowflake(10), author: users.mod, content: "", stickerItems: [], stickers: [{ id: "72", name: "Old one", format_type: 1 }], reactions: [] },
+    // votes in progress, beside a true reaction
+    { id: snowflake(11), author: users.alice, content: "", poll: { ...question("Lunch?"), allow_multiselect: true,
+      expiry: { toISOString: () => "2021-01-12T00:00:00.000Z" } },
+      reactions: [vote("1", 2, true), vote("3", 1, false), { emoji: { id: null, name: "🍞" }, count: 1, me: false, count_details: { normal: 1, burst: 0 } }] },
+    { id: snowflake(12), author: users.mod, content: "", poll: { ...question("Dinner?"), allow_multiselect: false, expiry: "2021-01-13T00:00:00+00:00",
+      results: { is_finalized: true, answer_counts: [{ id: 2, count: 4, me_voted: true }] } } },
+    // no counts from Discord at all: unknown, not zero
+    { id: snowflake(13), author: users.mod, content: "", poll: { ...question("Tea?"), expiry: null }, reactions: [] },
+    { id: snowflake(14), author: users.mod, content: "", messageReference: { type: 1, message_id: "82" },
+      messageSnapshots: [{ message: { content: "", attachments: [], embeds: [], stickerItems: [{ id: "73", name: "Passed on", format_type: 2 }] } }] },
   );
 }
 const lateSnapshots = scenario === "dm-forward" ? msgs.find((m) => m.id === snowflake(12)) : null;

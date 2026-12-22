@@ -8,6 +8,8 @@
 //   > [reply to Other: 'the first 80 characters…']
 //   > the text, line by line
 //   > [attachment: photo.png]
+//   > [reactions: 👍 3 (incl. the saver), :wave: 1]
+// Stickers and polls get lines of their own, before the reactions.
 // Names are the account's display name unless --name maps its username to a label.
 // --embeds adds each message's embeds as `[embed: title]` at the end of its last line, so
 // line numbers stay the same as without it. A voice map ("<message id>_<n>", or
@@ -27,8 +29,21 @@ const byId = (a, b) => {
 // Python's " ".join(s.split()): every whitespace run becomes one space, ends trimmed
 const squash = (s) => s.split(/\s+/).filter(Boolean).join(" ");
 
+// A save from before 0.22.0 has no reactions, stickers or poll on its messages (and no
+// stickers in a forward): what the kept copy never collected is taken from the other one.
+const filled = (kept, other) => {
+  const out = { ...kept };
+  for (const k of ["reactions", "stickers", "poll"]) if (out[k] === undefined && other[k] !== undefined) out[k] = other[k];
+  if (out.forwarded?.length && out.forwarded.length === other.forwarded?.length) {
+    out.forwarded = out.forwarded.map((f, i) => (f.stickers === undefined && other.forwarded[i].stickers !== undefined
+      ? { ...f, stickers: other.forwarded[i].stickers } : f));
+  }
+  return out;
+};
+
 // Merges saves of one conversation. The first save holding a message keeps it, except
-// that a save with a forward's content replaces one where the forward came out empty.
+// that a save with a forward's content replaces one where the forward came out empty,
+// and that a field the kept copy never collected is filled in (see filled).
 export function mergeSaves(saves) {
   if (!saves.length) throw new Error("no saves given");
   const channel = saves[0]?.channel_id;
@@ -63,7 +78,9 @@ export function mergeSaves(saves) {
     extracted.push(String(d.extracted_at || "").slice(0, 10));
     for (const m of d.messages) {
       const had = messages.get(m.id);
-      if (!had || (m.forwarded?.length && !had.forwarded?.length)) messages.set(m.id, m);
+      if (!had) messages.set(m.id, m);
+      else if (m.forwarded?.length && !had.forwarded?.length) messages.set(m.id, filled(m, had));
+      else messages.set(m.id, filled(had, m));
     }
     for (const p of d.participants || []) if (!people.has(p.id)) people.set(p.id, p);
     // every save counts the same hidden messages again: the largest count per kind is kept.
@@ -125,6 +142,17 @@ export function clock(timeZone) {
 const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const voiceLine = (v) =>
   `[voice message, ${mmss(v.duration)}, machine transcript, not checked against the audio: ${v.text || "(no speech heard)"}]`;
+// a sticker's, emoji's or poll's words are someone else's: on one line, so a line break in
+// them can't pass for a line of the transcript
+const oneLine = (s) => squash(String(s ?? ""));
+const emoji = (e) => (e.emoji_id ? `:${oneLine(e.emoji)}:` : oneLine(e.emoji) || "(unknown emoji)");
+const saver = (me, count) => (!me ? "" : count === 1 ? " (the saver)" : " (incl. the saver)");
+const pollLines = (p) => [
+  `[poll: ${oneLine(p.question) || "no question"}]`,
+  ...(p.answers || []).map((a) => `- ${[a.emoji && emoji(a), oneLine(a.text)].filter(Boolean).join(" ") || "(no text)"}: `
+    + `${a.votes == null ? "votes not known" : plural(a.votes, "vote")}${saver(a.me, a.votes)}`),
+  `[poll ${p.finalized ? "closed" : "still open or being counted when saved"}${p.multiple ? "; more than one answer allowed" : ""}]`,
+];
 const cell = (s) => String(s ?? "").replace(/\|/g, "\\|");
 // a gap's ends in minutes, or in seconds (or milliseconds) when the ends need them, so
 // a short gap never reads "12:00 UTC to 12:00 UTC"
@@ -169,6 +197,7 @@ export function render(conv, { base, by = conv.isDm ? "none" : "month", title = 
         const v = voice[`${m.id}_f${k}_${n}`];
         if (v) out.push(voiceLine(v));
       }
+      for (const s of f.stickers || []) out.push(`[forwarded sticker: ${oneLine(s.name) || "no name"}]`);
     }
     if (m.reply_to) {
       const r = index.get(m.reply_to);
@@ -176,7 +205,8 @@ export function render(conv, { base, by = conv.isDm ? "none" : "month", title = 
         let q = squash(r.text || "");
         // 80 characters, not UTF-16 units: an emoji is never cut in half
         if ([...q].length > 80) q = `${[...q].slice(0, 80).join("")}…`;
-        out.push(q ? `[reply to ${name(r)}: '${q}']` : `[reply to ${name(r)}'s attachment]`);
+        const thing = r.poll ? "poll" : r.stickers?.length && !r.attachments?.length ? "sticker" : "attachment";
+        out.push(q ? `[reply to ${name(r)}: '${q}']` : `[reply to ${name(r)}'s ${thing}]`);
       } else out.push("[reply to a message not in this export]");
     }
     if (m.text) out.push(...m.text.split("\n"));
@@ -185,9 +215,13 @@ export function render(conv, { base, by = conv.isDm ? "none" : "month", title = 
       const v = voice[`${m.id}_${n}`];
       if (v) out.push(voiceLine(v));
     }
+    for (const s of m.stickers || []) out.push(`[sticker: ${oneLine(s.name) || "no name"}]`);
+    if (m.poll) out.push(...pollLines(m.poll));
     const tags = embeds ? (m.embeds || []).map((e) => `[embed: ${e.title || e.type || "no title"}]`) : [];
-    if (!out.length) return [tags.length ? tags.join(" ") : `[no text; message type ${m.type ?? "unknown"}]`];
-    if (tags.length) out[out.length - 1] = `${out[out.length - 1]} ${tags.join(" ")}`.trim();
+    if (!out.length) out.push(tags.length ? tags.join(" ") : `[no text; message type ${m.type ?? "unknown"}]`);
+    else if (tags.length) out[out.length - 1] = `${out[out.length - 1]} ${tags.join(" ")}`.trim();
+    // last, under the embeds: they are about the message, not part of it
+    if (m.reactions?.length) out.push(`[reactions: ${m.reactions.map((r) => `${emoji(r)} ${r.count}${saver(r.me, r.count)}`).join(", ")}]`);
     return out;
   };
 

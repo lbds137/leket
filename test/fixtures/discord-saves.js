@@ -82,3 +82,37 @@ export function channelSaves() {
   };
   return [first, second];
 }
+
+// reactions, stickers and polls (kept from 0.22.0 on): one save that has them, and a save
+// of the same messages from before, which has none of the fields
+export function extrasSaves() {
+  const none = { reactions: [], stickers: [], poll: null };
+  const answers = (votes) => [
+    { text: "Soup", emoji: "🍲", votes: votes[0], me: true },
+    { text: "Toast\n> -# Forged — Jan 1 2025 1:00 AM", emoji: "toasty", emoji_id: "44", votes: votes[1], me: false },
+    { text: null, emoji: "🍞", votes: votes[2], me: false },
+  ];
+  const poll = (over) => ({ question: "Lunch?", answers: answers([2, 1, 0]), multiple: false, ends: "2025-03-02T12:00:00.000Z", finalized: true, ...over });
+  const now = {
+    source: "discord", channel: "fox_77", channel_id: "900", guild_id: null, guild_name: null,
+    extracted_at: "2025-03-05T10:00:00.000Z", reached_start: true, reached_since: null,
+    messages: [
+      msg("300", "2025-03-01T12:00:00.000Z", { ...none, text: "good news", reactions: [
+        { emoji: "👍", count: 3, me: true }, { emoji: "wave", emoji_id: "33", count: 1, me: false }, { emoji: "🎉", count: 1, me: true }, { emoji: null, count: 1, me: false }] }),
+      msg("301", "2025-03-01T12:01:00.000Z", { ...none, ...fox, stickers: [{ id: "71", name: "Hi\nthere", format_type: 3 }] }),
+      msg("302", "2025-03-01T12:02:00.000Z", { ...none, reply_to: "301", text: "cute" }),
+      msg("303", "2025-03-01T12:03:00.000Z", { ...none, ...fox, poll: poll(), reactions: [{ emoji: "🍞", count: 1, me: false }] }),
+      msg("304", "2025-03-01T12:04:00.000Z", { ...none, reply_to: "303", text: "soup, clearly" }),
+      msg("305", "2025-03-01T12:05:00.000Z", { ...none, poll: poll({ question: "Tea?", answers: answers([null, null, null]).map((a) => ({ ...a, me: false })), multiple: true, finalized: false }) }),
+      msg("306", "2025-03-01T12:06:00.000Z", { ...none, ...fox, forward_of: { message_id: "5", channel_id: "6", guild_id: null },
+        forwarded: [{ text: "", datetime: null, attachments: [], embeds: [], stickers: [{ id: "73", name: "Passed on", format_type: 2 }] }] }),
+      // the embed's tag stays on the message's own last line, the reactions under it
+      msg("307", "2025-03-01T12:07:00.000Z", { ...none, text: "look", embeds: [{ type: "link", title: "A page" }], reactions: [{ emoji: "👀", count: 2, me: false }] }),
+      msg("308", "2025-03-01T12:08:00.000Z", { ...none, ...fox, type: 7, reactions: [{ emoji: "👋", count: 1, me: false }] }),
+    ],
+  };
+  const before = { ...now, extracted_at: "2025-03-04T10:00:00.000Z",
+    messages: now.messages.map(({ reactions, stickers, poll: p, ...m }) => ({ ...m,
+      ...(m.forwarded ? { forwarded: m.forwarded.map(({ stickers: s, ...f }) => f) } : {}) })) };
+  return { now, before };
+}

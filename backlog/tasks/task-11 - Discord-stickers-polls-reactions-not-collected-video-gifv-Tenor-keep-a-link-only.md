@@ -6,7 +6,7 @@ title: >-
 status: Done
 assignee: []
 created_date: '2026-11-19T21:21:00Z'
-updated_date: '2026-11-30T21:40:00Z'
+updated_date: '2026-12-22T17:43:36Z'
 labels:
   - discord
 dependencies: []
@@ -26,4 +26,6 @@ No collector code for stickers, polls or reactions (grep found none); video, gif
 
 <!-- SECTION:NOTES:BEGIN -->
 2026-11-30: README's Discord section now states what a save leaves out (0.20.18, TASK-72 PR). Collecting stickers, polls or reactions stays out of scope until asked.
+
+2026-12-22: asked for by Lila (09:58); reactions, stickers and polls are TASK-123 (0.22.0). Videos, GIFs and Tenor embeds stay links.
 <!-- SECTION:NOTES:END -->
