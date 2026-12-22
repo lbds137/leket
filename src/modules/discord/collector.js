@@ -20,8 +20,8 @@
 // read from the message's snapshots; forwards_without_snapshot in the export counts
 // forwards whose snapshots weren't found (Discord's field names for them are a guess).
 // Reactions, stickers and polls are kept as Discord held them when the message was read: a
-// reaction's emoji, its count and whether the saver is in it (the page doesn't hold who
-// else reacted), a sticker's name and id (the export tab fetches its picture), a poll's question, answers and votes.
+// reaction's emoji, its count and whether the saver is in it (who reacted is asked of
+// Discord at a Save, see nameReactors), a sticker's name and id (the export tab fetches its picture), a poll's question, answers and votes.
 // In a server channel the export also lists the participants: each author's server
 // nickname and roles, from Discord's member stores (null where those can't be found).
 // Bars hiding a blocked or ignored user's messages are clicked open as they load; the
@@ -60,13 +60,12 @@
   // client and not stable: whatever isn't found leaves those fields null, the export's
   // member_data says what was, and member_data_debug what the search saw. No one route
   // is known to work on every build, so the search tries three.
-  const STORE_DEBUG = { chunk_global: false, runtime_count: 0, runtimes: [], module_cache: 0, module_factories: 0,
+  const searchDebug = () => ({ chunk_global: false, runtime_count: 0, runtimes: [], module_cache: 0, module_factories: 0,
     modules_required: 0, flux_registry: false, objects_seen: 0, names_sample: [], get_member_like: 0,
-    stores_seen: 0, guild_related: [], source_hits: {}, matched_by: {}, error: null };
-  const STORES = (() => {
-    const found = { members: null, roles: null, guilds: null };
-    if (IS_DM) return found;
-    const want = new Map([["GuildMemberStore", "members"], ["GuildRoleStore", "roles"], ["GuildStore", "guilds"]]);
+    stores_seen: 0, guild_related: [], source_hits: {}, matched_by: {}, error: null });
+  // want: store name -> the slot it fills
+  const searchStores = (want, debug) => {
+    const found = Object.fromEntries([...want.values()].map((k) => [k, null]));
     // by the methods the collector calls, for a build whose store names can't be read;
     // a store found by name wins over one found this way
     const fn = (s, ...names) => names.every((k) => { try { return typeof s[k] === "function"; } catch { return false; } });
@@ -75,10 +74,10 @@
       ["roles", (s) => fn(s, "getRole") && (fn(s, "getRoles") || fn(s, "getUnsafeMutableRoles") || fn(s, "getSortedRoles"))],
       ["guilds", (s) => fn(s, "getGuild") && (fn(s, "getGuilds") || fn(s, "getGuildCount") || fn(s, "getGuildIds"))],
     ];
-    const byShape = { members: null, roles: null, guilds: null };
+    const byShape = {};
     const named = new Set();
     let registry = null;
-    const done = () => found.members && found.roles && found.guilds;
+    const done = () => Object.values(found).every(Boolean);
     const nameOf = (s) => {
       for (const get of [() => s.getName(), () => s.constructor.displayName, () => Object.getPrototypeOf(s).constructor.name]) {
         try {
@@ -102,26 +101,26 @@
     };
     const consider = (s) => {
       if (!s || typeof s !== "object") return;
-      STORE_DEBUG.objects_seen++;
+      debug.objects_seen++;
       const n = nameOf(s);
       // identifier-shaped names only (class and store names), never free text
-      if (n && /^[A-Za-z$_][\w$]{1,40}$/.test(n) && n !== "Object" && STORE_DEBUG.names_sample.length < 20
-        && !STORE_DEBUG.names_sample.includes(n)) STORE_DEBUG.names_sample.push(n);
-      if (fn(s, "getMember")) STORE_DEBUG.get_member_like++;
+      if (n && /^[A-Za-z$_][\w$]{1,40}$/.test(n) && n !== "Object" && debug.names_sample.length < 20
+        && !debug.names_sample.includes(n)) debug.names_sample.push(n);
+      if (fn(s, "getMember")) debug.get_member_like++;
       const storeLike = /^[A-Za-z]{3,40}Store$/.test(n || "");
       if (storeLike && !named.has(n)) {
         named.add(n);
-        STORE_DEBUG.stores_seen++;
-        if (/guild|member|role/i.test(n) && STORE_DEBUG.guild_related.length < 40) STORE_DEBUG.guild_related.push(n);
+        debug.stores_seen++;
+        if (/guild|member|role/i.test(n) && debug.guild_related.length < 40) debug.guild_related.push(n);
       }
       const slot = want.get(n);
       if (slot && !found[slot]) {
         found[slot] = s;
-        STORE_DEBUG.matched_by[slot] = "name";
+        debug.matched_by[slot] = "name";
       }
       let shaped = false;
       for (const [k, test] of shapes) {
-        if (!byShape[k] && test(s)) { byShape[k] = s; shaped = true; }
+        if (k in found && !byShape[k] && test(s)) { byShape[k] = s; shaped = true; }
       }
       if (!registry && (storeLike || shaped)) registry = findRegistry(s);
     };
@@ -141,20 +140,20 @@
       // every one is kept and searched.
       const reqs = [];
       const chunks = window.webpackChunkdiscord_app;
-      STORE_DEBUG.chunk_global = !!chunks;
+      debug.chunk_global = !!chunks;
       chunks.push([[Symbol("leket")], {}, (r) => { if (r && !reqs.includes(r)) reqs.push(r); }]);
       chunks.pop();
-      STORE_DEBUG.runtime_count = reqs.length;
-      STORE_DEBUG.runtimes = reqs.map((r) => {
+      debug.runtime_count = reqs.length;
+      debug.runtimes = reqs.map((r) => {
         let c = 0, m = 0;
         try { c = Object.keys(r.c || {}).length; m = Object.keys(r.m || {}).length; } catch { /* unreadable */ }
-        STORE_DEBUG.module_cache += c;
-        STORE_DEBUG.module_factories += m;
+        debug.module_cache += c;
+        debug.module_factories += m;
         return { module_cache: c, module_factories: m };
       });
       const registryPass = () => {
         if (done() || !registry) return;
-        STORE_DEBUG.flux_registry = true;
+        debug.flux_registry = true;
         try { for (const s of registry.getAll() || []) consider(s); } catch { /* skip */ }
       };
       // 1. each runtime's cache of modules already run
@@ -171,7 +170,7 @@
       const until = Date.now() + 15000;
       const factories = (req) => { try { return Object.entries(req.m || {}); } catch { return []; } };
       const requireId = (req, id) => {
-        STORE_DEBUG.modules_required++;
+        debug.modules_required++;
         try { scan(req(id)); } catch { /* skip */ }
       };
       // 3. the modules that name the stores in their own source (where the store sets its
@@ -188,8 +187,8 @@
           // quoted, so "SelectedGuildStore" doesn't count for "GuildStore"
           for (const name of want.keys()) {
             if (!src.includes(`"${name}"`) && !src.includes(`'${name}'`)) continue;
-            STORE_DEBUG.source_hits[name] = (STORE_DEBUG.source_hits[name] || 0) + 1;
-            if (STORE_DEBUG.source_hits[name] <= 20) requireId(req, id);
+            debug.source_hits[name] = (debug.source_hits[name] || 0) + 1;
+            if (debug.source_hits[name] <= 20) requireId(req, id);
           }
         }
       }
@@ -210,17 +209,20 @@
         registryPass();
       }
     } catch (e) {
-      STORE_DEBUG.error = String((e && e.message) || e).slice(0, 120);
-      console.warn("Leket: member stores not reachable", e);
+      debug.error = String((e && e.message) || e).slice(0, 120);
+      console.warn("Leket: Discord's stores not reachable", e);
     }
     for (const k of Object.keys(found)) {
       if (!found[k] && byShape[k]) {
         found[k] = byShape[k];
-        STORE_DEBUG.matched_by[k] = "methods";
+        debug.matched_by[k] = "methods";
       }
     }
     return found;
-  })();
+  };
+  const STORE_DEBUG = searchDebug();
+  const STORES = IS_DM ? { members: null, roles: null, guilds: null }
+    : searchStores(new Map([["GuildMemberStore", "members"], ["GuildRoleStore", "roles"], ["GuildStore", "guilds"]]), STORE_DEBUG);
   const call = (store, fn, ...args) => {
     try { return store && typeof store[fn] === "function" ? store[fn](...args) : undefined; } catch { return undefined; }
   };
@@ -520,13 +522,21 @@
   // The client keeps a poll's votes among the message's reactions: an entry with a vote
   // count, whose emoji id is the answer's. They belong to the poll, not here.
   const votesOf = (m) => (m.poll ? listOf(m.reactions).filter((r) => r.count_details?.vote != null) : []);
+  // what asking who reacted takes, kept beside a reaction's record and out of the export:
+  // the emoji as Discord addresses its lookup, and how many of the count
+  // are plain and how many super reactions, which are looked up apart
+  const askOf = new WeakMap();
   // the client's count leaves out super reactions (count_details.burst); the API's has them
   // in it. Both give count_details, so the total is taken from there.
   const reactionsOf = (m) => {
     const votes = votesOf(m);
     return listOf(m.reactions).filter((r) => !votes.includes(r)).map((r) => {
       const d = r.count_details;
-      return { ...emojiOf(r.emoji), count: d ? (d.normal || 0) + (d.burst || 0) : r.count || 0, me: !!(r.me || r.me_burst) };
+      const ask = { emoji: { id: r.emoji?.id ?? null, name: r.emoji?.name ?? null, animated: !!r.emoji?.animated },
+        normal: d ? d.normal || 0 : r.count || 0, burst: (d && d.burst) || 0 };
+      const rec = { ...emojiOf(r.emoji), count: ask.normal + ask.burst, me: !!(r.me || r.me_burst) };
+      askOf.set(rec, ask);
+      return rec;
     }).filter((r) => r.count > 0);
   };
   // votes is null where Discord gave no counts at all; an answer missing from counts that
@@ -744,7 +754,10 @@
     const liveNote = pausedHidden ? " — paused while this tab is in the background: switch back to continue"
       : Date.now() < restUntil ? " — resting for up to a minute so the history loads at a person's pace" : "";
     let next;
-    if (savingWait) {
+    if (naming) {
+      next = `Asking Discord who reacted: ${naming.done} of ${naming.total}, about ${minutes(naming.total - naming.done)} min left`
+        + (naming.resting ? " — resting for up to a minute, to keep a person's pace" : "") + ". Keep this tab open; Skip names saves without the rest.";
+    } else if (savingWait) {
       next = "Opening blocked/ignored messages…" + liveNote;
     } else if (statusHold && statusHold.kind === "save") {
       next = statusHold.text + liveNote;
@@ -1355,6 +1368,147 @@
   const unsaved = () => Math.max(0, seen.size - savedCount);
   // set by a confirmed Close: a Save still under way then neither hands over nor downloads
   let closed = false;
+
+  // Who reacted. The page holds each reaction's count; the names come from the lookup
+  // Discord's own page makes when a reaction's list is opened (MessageReactionsStore), one
+  // request per emoji and kind on a message, so this phase of a Save is paced like the
+  // climb and capped. Discord's client queues and repeats a refused request itself, so a
+  // refusal shows here only as no answer: the first one ends the asking for this Save.
+  const NAMES_PER_SAVE = 300, NAMES_PER_LOOKUP = 100, ANSWER_WAIT = 20000;
+  const REACTION_KINDS = [["normal", 0], ["burst", 1]];
+  const NAMES_DEBUG = searchDebug();
+  let nameStores = null;
+  // answers by lookup key, and the keys asked: the store asks Discord once per key, so one
+  // asked and not answered is never asked again (a late answer is still taken)
+  const answers = new Map(), asked = new Set();
+  let onAnswer = null;
+  const keyOf = (messageId, emoji, kind) => `${messageId}:${emoji.name}:${emoji.id || ""}:${kind}`;
+  const personOf = (u) => ({ id: String(u.id), username: u.username || null, name: u.globalName || u.global_name || u.username || null,
+    nick: (IS_DM ? null : (call(STORES.members, "getMember", GUILD, String(u.id)) || {}).nick) || null });
+  const findNameStores = () => {
+    if (nameStores) return;
+    nameStores = searchStores(new Map([["MessageReactionsStore", "reactions"], ["ChannelStore", "channels"], ["UserStore", "users"]]), NAMES_DEBUG);
+    // the event that carries an answer; the store's own list can't tell an answer from a
+    // reaction someone added meanwhile
+    try {
+      nameStores.reactions._dispatcher.subscribe("MESSAGE_REACTION_ADD_USERS", (e) => {
+        try {
+          if (String(e.channelId) !== CHANNEL) return;
+          answers.set(keyOf(e.messageId, e.emoji, e.reactionType ?? 0), listOf(e.users).map(personOf));
+          if (onAnswer) onAnswer();
+        } catch { /* an answer in another shape is no answer */ }
+      });
+      nameStores.listening = true;
+    } catch { nameStores.listening = false; }
+  };
+  // names from what the page already holds, no request: a reaction that is the saver's
+  // alone, and either person's in a one-to-one DM
+  const knownNames = (r) => {
+    const mine = call(nameStores.users, "getCurrentUser");
+    if (r.me && !mine) return null;
+    const by = r.me ? [mine] : [];
+    if (r.count > by.length) {
+      const channel = IS_DM ? call(nameStores.channels, "getChannel", CHANNEL) : null;
+      if (!channel || channel.type !== 1) return null;
+      const other = call(nameStores.users, "getUser", listOf(channel.recipients)[0]) || listOf(channel.rawRecipients)[0];
+      if (!other) return null;
+      by.push(other);
+    }
+    return by.map(personOf);
+  };
+  // the lookups a reaction takes; its names are set once all of them are answered
+  const lookupsOf = (m, r) => REACTION_KINDS.filter(([k]) => askOf.get(r)[k] > 0)
+    .map(([k, kind]) => ({ messageId: m.id, emoji: askOf.get(r).emoji, kind, count: askOf.get(r)[k], key: keyOf(m.id, askOf.get(r).emoji, kind) }));
+  const settleNames = (m, r) => {
+    const got = lookupsOf(m, r).map((l) => answers.get(l.key));
+    if (got.length && got.every(Boolean)) r.by = [...new Map(got.flat().map((p) => [p.id, p])).values()];
+  };
+  const unnamed = () => [...seen.values()].sort((x, y) => (BigInt(x.id) < BigInt(y.id) ? -1 : 1))
+    .flatMap((m) => (m.reactions || []).filter((r) => !r.by).map((r) => [m, r]));
+
+  // the names phase while it runs: how far it is, and what ends its waits early
+  let naming = null;
+  const nap = (ms) => new Promise((resolve) => {
+    const t = setTimeout(done, ms);
+    function done() { clearTimeout(t); if (naming) naming.wake = null; resolve(); }
+    naming.wake = done;
+  });
+  const minutes = (n) => Math.max(1, Math.round((n * 3 + Math.floor(n / REST_EVERY) * 45) / 60));
+  // returns why names are missing (a NAMES_WHY key), or null
+  async function nameReactors() {
+    findNameStores();
+    for (const [m, r] of unnamed()) {
+      settleNames(m, r); // an answer that came after an earlier Save stopped waiting
+      const by = r.by ? null : knownNames(r);
+      if (by) r.by = by;
+    }
+    if (!unnamed().length) return null;
+    // a DM not known to be a group one is never asked about: one between two people was
+    // promised no requests
+    const channel = IS_DM ? call(nameStores.channels, "getChannel", CHANNEL) : null;
+    if (!nameStores.listening || (IS_DM && (!channel || channel.type === 1))) return "not-found";
+    const all = unnamed().flatMap(([m, r]) => lookupsOf(m, r)).filter((l) => l.emoji.name);
+    const todo = all.filter((l) => !asked.has(l.key));
+    if (!todo.length) return all.length ? "no-answer" : "no-emoji";
+    const total = Math.min(todo.length, NAMES_PER_SAVE);
+    // one paced stream of requests at a time: a climb under way waits for this one
+    const climbing = !!timer || pausedHidden;
+    stopAuto();
+    naming = { done: 0, total, resting: false, skipped: false, wake: null };
+    let why = null;
+    skipBtn.style.display = "";
+    render();
+    announce(`Asking Discord who reacted: ${total} ${total === 1 ? "lookup" : "lookups"}, about ${minutes(total)} min. Press Skip names to save without the rest.`);
+    try {
+      await nap(Math.max(0, nextStepAt - Date.now()));
+      for (const l of todo.slice(0, total)) {
+        if (closed || naming.skipped) break;
+        asked.add(l.key);
+        namesAsked++;
+        const until = Date.now() + ANSWER_WAIT;
+        onAnswer = () => { if (answers.has(l.key) && naming && naming.wake) naming.wake(); };
+        const list = call(nameStores.reactions, "getReactions", CHANNEL, l.messageId, l.emoji, NAMES_PER_LOOKUP, l.kind);
+        // a list already as long as the count was loaded before (its reaction was opened in
+        // Discord), and no event follows; no list at all: the client declined to ask
+        if (list && list.size >= Math.min(l.count, NAMES_PER_LOOKUP)) answers.set(l.key, [...list.values()].map(personOf));
+        if (list && !answers.has(l.key)) await nap(until - Date.now());
+        onAnswer = null;
+        const rest = pause(++naming.done);
+        nextStepAt = Date.now() + rest;
+        if (closed || naming.skipped) break;
+        if (!answers.has(l.key)) { why = "no-answer"; break; }
+        if (naming.done === total) break;
+        naming.resting = rest >= LONG_REST[0];
+        render();
+        await nap(rest);
+        naming.resting = false;
+      }
+      if (naming.skipped) why = "skipped";
+    } finally {
+      onAnswer = null;
+      naming = null;
+      const focused = document.activeElement === skipBtn;
+      skipBtn.style.display = "none";
+      if (!closed) {
+        render();
+        if (focused) autoBtn.focus();
+      }
+    }
+    for (const [m, r] of unnamed()) settleNames(m, r);
+    if (climbing && !closed) autoBtn.click();
+    return why || (todo.length > total ? "limit" : all.some((l) => !answers.has(l.key)) ? "no-answer"
+      : unnamed().some(([m, r]) => lookupsOf(m, r).some((l) => l.emoji.name && !asked.has(l.key))) ? "new"
+      : unnamed().length ? "no-emoji" : null);
+  }
+  let namesAsked = 0;
+  const NAMES_WHY = {
+    "no-answer": "Discord didn't answer, so Leket stopped asking",
+    limit: `a save asks for at most ${NAMES_PER_SAVE}: save again to name more`,
+    skipped: "you skipped the rest",
+    "no-emoji": "Discord gave no name for the emoji, so it can't be looked up",
+    new: "they came in while names were being asked for: save again to name them",
+    "not-found": "Leket couldn't find Discord's list of who reacted",
+  };
   async function saveNow() {
     // bars clicked now, or not yet seen open (one clicked moments ago is not clicked
     // again), get a second to render their rows, then are read again unclicked
@@ -1374,6 +1528,9 @@
     if (statusHold && statusHold.kind === "save") statusHold = null;
     expandSafely({ final: true, click: false });
     harvest();
+    // no wait at all where there is nothing to name
+    const namesMissing = unnamed().length ? await nameReactors() : null;
+    if (closed) return;
     const hiddenGroups = [...hidden.values()].map(({ kind, count, after_message_id, opened }) => ({ kind, count, after_message_id, opened }));
     const notOpened = hiddenGroups.filter((g) => !g.opened).length;
     const s = scroller();
@@ -1390,6 +1547,8 @@
       }
     }
     const messages = [...seen.values()].sort((x, y) => (BigInt(x.id) < BigInt(y.id) ? -1 : 1));
+    const allReactions = messages.flatMap((m) => m.reactions || []);
+    const noNames = allReactions.filter((r) => !r.by).length;
     const startDay = startAtDay();
     dateProblem();
     const startDayProblem = unreadable(startAt);
@@ -1433,7 +1592,7 @@
         method:
           `Saved by the Leket collector on the open ${IS_DM ? "DM" : "server channel"}. ` +
           "Text, author, attachments, embeds (their text fields), reactions, stickers, polls, reply, forward and edit state come from the React message object; " +
-          "reactions carry a count and whether the saver is in it, not who else reacted, and count as of when the message was read; a sticker is its name and id here, its picture is a file beside this one when the save had its attachments. " +
+          "reactions carry a count and whether the saver is in it, as of when the message was read, and in by who reacted, as Discord answered at the save (at most 100 names for each kind of reaction; no by where it was not asked or did not answer: see reactor_names); a sticker is its name and id here, its picture is a file beside this one when the save had its attachments. " +
           "datetime comes from the snowflake id. Rows marked from_dom used rendered text only. " +
           (IS_DM ? "A DM has no server nicknames or roles. "
             : `Server nicknames and roles come from Discord's own stores (found: ${memberData}), ` +
@@ -1448,6 +1607,10 @@
         member_data: memberData,
         // what the store search saw (counts and store names only); null for a DM
         member_data_debug: IS_DM ? null : STORE_DEBUG,
+        // who reacted: the requests this panel made for names, the reactions named and not, why
+        // names are missing (null when none are), and what the store search saw (null: not run)
+        reactor_names: { lookups: namesAsked, named: allReactions.length - noNames, not_named: noNames,
+          why_missing: noNames ? namesMissing || "no-answer" : null, debug: nameStores ? NAMES_DEBUG : null },
         // forwards (reference type 1) whose forwarded content wasn't found on the message
         forwards_without_snapshot: messages.filter(waitingForSnapshots).length,
         participants,
@@ -1484,6 +1647,7 @@
         : " — the start was not reached: older messages may be missing") +
       (afterStart ? `; ${afterStart} message${afterStart === 1 ? " is" : "s are"} dated on or after start-at ${startDay} (UTC days, as "stop at" is): that overlaps the chunk before, nothing is lost` : "") +
       (startGap ? `; the newest message is dated ${newestDay}, more than a day before start-at ${startDay}: if the conversation had messages between those days they are NOT in this save (jump to the newest search result and save again)` : "") +
+      (noNames ? `; ${noNames} reaction${noNames === 1 ? "" : "s"} saved without names (${NAMES_WHY[namesMissing || "no-answer"]})` : "") +
       (hiddenGroups.length ? `; ${hiddenGroups.length - notOpened} blocked/ignored group${hiddenGroups.length - notOpened === 1 ? "" : "s"} opened` : "") +
       (notOpened ? `, ${notOpened} WOULD NOT OPEN: their messages are missing` +
         whereShut([...hidden.values()].filter((g) => !g.opened)) : "") +
@@ -1516,6 +1680,13 @@
       if (!closed) syncButtons();
     }
   }, true);
+  // shown only while a Save asks who reacted: it saves at once with the names so far
+  const skipBtn = btn("Skip names", () => {
+    if (!naming) return;
+    naming.skipped = true;
+    if (naming.wake) naming.wake();
+  });
+  skipBtn.style.display = "none";
   // Close with unsaved messages turns red and asks in place; a second press discards them
   let closeArmed = false;
   const closeBtn = btn("Close", () => {
@@ -1532,6 +1703,7 @@
       document.removeEventListener("visibilitychange", onVisibilityChange);
     }
     if (cancelHandOver) cancelHandOver();
+    if (naming && naming.wake) naming.wake();
     clearTimeout(observer.t);
     observer.disconnect();
     panel.remove();
@@ -1566,6 +1738,10 @@
     jumpBtn.disabled = saving;
     jumpBtn.style.opacity = saving ? "0.5" : "";
     jumpBtn.style.cursor = saving ? "not-allowed" : "pointer";
+    // one stream of requests at a time: no climb while names are asked for
+    autoBtn.disabled = !!naming;
+    autoBtn.style.opacity = naming ? "0.5" : "";
+    autoBtn.style.cursor = naming ? "not-allowed" : "pointer";
     const n = unsaved();
     if (n === 0) closeArmed = false;
     closeBtn.textContent = closeArmed ? `Close and discard ${n} ${n === 1 ? "message" : "messages"}?` : "Close";
