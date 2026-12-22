@@ -37,6 +37,19 @@ export function endStep({ ok, saved, latest, inFlight }) {
   return ok === false ? "didnt-finish" : "no-word";
 }
 
+// what a save's files are called: "attachment", or "file" once a sticker's picture is
+// among them (it is no attachment)
+export const thingWord = (records) => (records.some((r) => r.sticker) ? "file" : "attachment");
+
+// The line above the list of what wasn't saved. A stop the user chose reads differently
+// from a failure: the links under a stop are fine (they were just not fetched), so the
+// expiry warning doesn't apply. Nor does it to a sticker, whose address isn't a dated link.
+const lostText = (lost, allLeftOut, thing) => {
+  if (allLeftOut) return `You stopped the save, so ${plural(lost.length, thing)} ${lost.length === 1 ? "was" : "were"} left out. Reload this tab to save again and fetch them.`;
+  if (lost.every((r) => r.sticker)) return `${plural(lost.length, "sticker picture")} could not be saved. The save still names ${lost.length === 1 ? "that sticker" : "those stickers"}; save again to retry.`;
+  return `${plural(lost.length, thing)} could not be saved. Links Discord gives out expire after about a day: reload the Discord tab and save again to retry them.`;
+};
+
 // The summary, from where things stand now. results: one { index, ok } per part handed to
 // a download; failed: the build's records with an error; leftBehind: records a stopped
 // streamed save kept out of every part; records: all the build's records, where a small
@@ -51,6 +64,7 @@ export function endStep({ ok, saved, latest, inFlight }) {
 // warning).
 export function summarize({ results, failed, leftBehind = 0, records = [], messages, attachments, streamed, first, userStopped }) {
   const badParts = results.filter((r) => !r.ok);
+  const thing = thingWord([...records, ...failed]);
   // a streamed part's files are marked as in it until it downloads: once that part is
   // saved (by a click, or a download that finished late), they are saved after all
   const savedParts = new Set(results.filter((r) => r.ok && r.index).map((r) => r.index));
@@ -69,7 +83,7 @@ export function summarize({ results, failed, leftBehind = 0, records = [], messa
   // a small save's parts download after its build, so its files carry no failedPart: a
   // file in a part that isn't saved (yet) isn't saved either
   const waiting = records.filter((r) => r.part && !r.error && !savedParts.has(r.part)).length;
-  const attachText = `${attachments - lost.length - waiting} of ${plural(attachments, "attachment")}`;
+  const attachText = `${attachments - lost.length - waiting} of ${plural(attachments, thing)}`;
   // part 1 holds the messages and the readable page, in both kinds of save
   const savedText = savedParts.has(1)
     ? `Saved ${plural(messages, "message")}${attachments ? ` and ${attachText}` : ""}.`
@@ -79,7 +93,7 @@ export function summarize({ results, failed, leftBehind = 0, records = [], messa
   // a streamed save stops at its first failed part; whether anything was left out of
   // every part depends on how far it had got
   const stoppedNote = !streamed ? ""
-    : leftBehind ? ` The save stopped there — ${plural(leftBehind, "attachment")} never got into a part (discord-attachments.json lists them as unsaved). If your disk is full, free up space first; then click the part above to try it again, and reload this tab to save the whole conversation again (the left-out attachments with it).`
+    : leftBehind ? ` The save stopped there — ${plural(leftBehind, thing)} never got into a part (discord-attachments.json lists them as unsaved). If your disk is full, free up space first; then click the part above to try it again, and reload this tab to save the whole conversation again (the left-out ${thing}s with it).`
     : " If your disk is full, free up space first; then click the part above to try it again.";
 
   let status, warn = true, close = false;
@@ -97,8 +111,8 @@ export function summarize({ results, failed, leftBehind = 0, records = [], messa
     // fresh, so reloading this tab rebuilds it (reloading the Discord tab would drop the
     // held save)
     status = allLeftOut
-      ? `${savedText} You stopped the save, so ${plural(lost.length, "attachment")} ${lost.length === 1 ? "was" : "were"} left out. Reload this tab to save again and fetch them.${staleNote}`
-      : `${savedText} This tab stays open because ${plural(lost.length, "attachment")} could not be saved.${stopped}${staleNote}`;
+      ? `${savedText} You stopped the save, so ${plural(lost.length, thing)} ${lost.length === 1 ? "was" : "were"} left out. Reload this tab to save again and fetch them.${staleNote}`
+      : `${savedText} This tab stays open because ${plural(lost.length, thing)} could not be saved.${stopped}${staleNote}`;
   }
-  return { lost, release, close, detail, status, warn, allLeftOut, userStopped: !!userStopped };
+  return { lost, lostText: lostText(lost, allLeftOut, thing), release, close, detail, status, warn, allLeftOut, userStopped: !!userStopped };
 }

@@ -20,8 +20,9 @@ export const restBetweenFiles = () => 500 + Math.random() * 500;
 
 // One file as a Blob with its crc32, read piece by piece. A download that sends nothing for
 // `idle` ms is dropped and tried again (a stalled connection never ends by itself); an
-// expired or deleted link (403, 404) is not tried again. Discord's CDN answers 503/504 for
-// stretches at a time, so the retries back off: wait, 2×wait, 3×wait…
+// expired or deleted link (403, 404) or a format not served (415) is not tried again.
+// Discord's CDN answers 503/504 for stretches at a time, so the retries back off: wait,
+// 2×wait, 3×wait…
 // `signal` is the save's stop: it drops the try in flight and cuts a back-off short, and
 // the answer is then { stopped: true } (no error of its own: the stop is the reason).
 // `maxBytes` (left out: no cap) refuses a file that says or turns out to be larger, before
@@ -47,6 +48,8 @@ export async function fetchFile(url, { fetchFn = fetch, tries = 5, wait = 3000, 
         // let the connection go now rather than at garbage collection
         resp.body?.cancel().catch(() => {});
         if (resp.status === 403 || resp.status === 404) return { error: `link expired or gone (HTTP ${resp.status})` };
+        // the server has no such format of the file: asking again gets the same answer
+        if (resp.status === 415) return { error: "not served in this format (HTTP 415)" };
         throw new Error(`HTTP ${resp.status}`);
       }
       // a compressed response's length is the compressed size, not the file's
@@ -215,14 +218,14 @@ export async function build(exp, { file, attachments = true, timeZone = "UTC", p
       const i = next++;
       const r = records[i];
       fetchedLast = fetchable(r.url);
-      const res = fetchedLast ? await fetchFile(r.url, { fetchFn, wait, idle, signal: halt.signal }) : { error: "not a Discord attachment link" };
+      const res = fetchedLast ? await fetchFile(r.url, { fetchFn, wait, idle, signal: halt.signal, maxBytes: r.cap }) : { error: "not a Discord attachment link" };
       if ((stopped && !got) || res.stopped) {
         // the save stopped while this was being fetched: it never reaches a part (and a
         // stopped answer carries no blob, whichever kind of save this is)
         r.error = res.error || STOP_ERROR;
         failed++;
       } else if (res.error) {
-        r.error = res.error;
+        r.error = res.tooBig ? `larger than a sticker should be (over ${r.cap} bytes)` : res.error;
         failed++;
       } else if (got) {
         got[i] = res;
@@ -280,8 +283,8 @@ export async function build(exp, { file, attachments = true, timeZone = "UTC", p
     zip.add("index.html", enc.encode(render(exp, records, { timeZone })));
   }
   if (records.length) {
-    const manifest = records.map(({ message_id, filename, file: f, forwarded, error }) =>
-      ({ message_id, filename, file: f, ...(forwarded !== undefined ? { forwarded } : {}), ...(error ? { error } : {}) }));
+    const manifest = records.map(({ message_id, sticker, filename, file: f, forwarded, error }) =>
+      ({ message_id, ...(sticker ? { sticker } : {}), filename, file: f, ...(forwarded !== undefined ? { forwarded } : {}), ...(error ? { error } : {}) }));
     zip.add(MANIFEST, enc.encode(JSON.stringify(manifest, null, 1)));
   }
   if (got && !stopped) {

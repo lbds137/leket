@@ -36,7 +36,7 @@ Chrome may show a banner about developer-mode extensions when it starts. That's 
 
 If you only want the messages, untick **save attachments too** before clicking Save.
 
-**What a Discord save leaves out**: who reacted (Discord's page holds each reaction's count and whether you are in it, not the other names), a sticker's image (its name is kept), and videos, GIFs and Tenor embeds, which are kept as a link rather than downloaded. Reactions and poll votes are counted as they stood when the collector read the message. Saves made before version 0.22.0 have no reactions, stickers or polls at all: collect the conversation again to get them.
+**What a Discord save leaves out**: who reacted (Discord's page holds each reaction's count and whether you are in it, not the other names), and videos, GIFs and Tenor embeds, which are kept as a link rather than downloaded. Stickers are saved as pictures along with the attachments, each once however often it was sent; Discord's own animated ones of the Lottie kind are saved as their animation file, which the page names but can't play. A sticker that couldn't be fetched keeps its name. Reactions and poll votes are counted as they stood when the collector read the message. Saves made before version 0.22.0 have no reactions, stickers or polls at all: collect the conversation again to get them; saves from 0.22.0 have the stickers' names but not their pictures.
 
 **How the save collects**: the collector reads Discord's own data, not screenshots — each message's text, author, time (from the message id), replies, forwards, embed text, attachments, reactions, stickers and polls come from the page's React message objects, and a server's nicknames and roles come from Discord's own member stores as Discord last held them (not necessarily when each message was sent); where no store held a member, the nickname comes from the message header on the page (`nick_source: "page"`, with no roles). Rows only the rendered page could supply are marked `from_dom` in the JSON. The JSON also records its own provenance: the Leket version (`leket_version`), when it was collected (`extracted_at`), the channel and server ids, the date bounds the run used (`start_at`, `reached_until` and the other `reached_*` fields), what the member search found (`member_data`), a plain-language `method` sentence, and the gaps it saw (`hidden_groups`, `forwards_without_snapshot`).
 
@@ -57,8 +57,8 @@ If you only want the messages, untick **save attachments too** before clicking S
 |---|---|
 | `index.html` | The conversation, readable in any browser, with images, video and audio inline |
 | `discord-<name>-<channel>.json` | Everything that was collected: each message's text, author, time, replies, forwards, embeds, attachments, reactions, stickers, polls; in a server, each person's server nickname and roles; plus how and when the save was collected (see "How the save collects" above) |
-| `discord-attachments/` | The attachments, named `<date>_<message id>_<n>_<filename>` |
-| `discord-attachments.json` | Which message each attachment belongs to, and any that failed |
+| `discord-attachments/` | The attachments, named `<date>_<message id>_<n>_<filename>`, and the stickers, named `sticker_<sticker id>` |
+| `discord-attachments.json` | Which message each attachment belongs to (for a sticker, the first message it was in), and any that failed |
 
 ## Without installing anything
 
@@ -155,7 +155,7 @@ A run remembers what it saved: **Start export** again later skips those books an
 node bin/leket.js convert discord <save>... [--out DIR] [--by none|year|month] [--tz ZONE] [--name USERNAME=LABEL]...
 ```
 
-A save is Leket's Discord zip (for a save in parts, part 1, which holds the messages) or the `.json` inside it; several saves of the same conversation are merged by message id. It writes one Markdown transcript, or one per year or month (`--by`; a server channel defaults to month), with each day under its own heading and each message's replies, forwards, attachments, reactions, stickers and polls shown in words. Where an older save lacks a message's reactions, stickers or poll and another save given has them, they are filled in from it. A server channel also gets a participants table (nicknames, roles, first and last message) and an index of its files. Times are shown in `--tz` (default: this computer's zone). `--name` shows an account under a label of your choosing, `--embeds` adds link previews' titles, and `--voice` adds machine transcripts of voice messages; `node bin/leket.js convert --help` lists every option.
+A save is Leket's Discord zip (for a save in parts, part 1, which holds the messages) or the `.json` inside it; several saves of the same conversation are merged by message id. It writes one Markdown transcript, or one per year or month (`--by`; a server channel defaults to month), with each day under its own heading and each message's replies, forwards, attachments, reactions, stickers and polls shown in words. Where an older save lacks a message's reactions, stickers or poll and another save given has them, they are filled in from it. A sticker is given by name; its picture stays in the zip. A server channel also gets a participants table (nicknames, roles, first and last message) and an index of its files. Times are shown in `--tz` (default: this computer's zone). `--name` shows an account under a label of your choosing, `--embeds` adds link previews' titles, and `--voice` adds machine transcripts of voice messages; `node bin/leket.js convert --help` lists every option.
 
 ### ChatGPT export to Markdown
 

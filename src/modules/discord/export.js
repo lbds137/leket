@@ -5,8 +5,7 @@ import { attachmentList, needsParts, saveName } from "../../lib/files.js";
 import { PART_LIMIT } from "../../lib/zip.js";
 import { createPartDownload } from "../../lib/part.js";
 import { esc } from "../../lib/render.js";
-import { summarize } from "../../lib/summary.js";
-import { plural } from "../../lib/plural.js";
+import { summarize, thingWord } from "../../lib/summary.js";
 
 const $ = (id) => document.getElementById(id);
 const say = (text, cls = "") => { $("status").textContent = stopping ? `${text} (stopping…)` : text; $("status").className = cls; };
@@ -59,9 +58,9 @@ const humanSize = (b) => b >= 1073741824 ? `${(b / 1073741824).toFixed(1)} GB`
     document.title = `Leket: ${exp.channel || "saving"}`;
     $("title").textContent = [exp.channel, exp.guild_name].filter(Boolean).join(" · ") || "Leket";
     const records = attachments ? attachmentList(exp) : [];
-    const sized = records.reduce((s, r) => s + (r.size != null ? r.size : 0), 0);
-    const unsized = records.length - records.filter((r) => r.size != null).length;
-    const projectBytes = sized + unsized * 4 * 1024 ** 2;
+    const thing = thingWord(records) === "file" ? "File" : "Attachment";
+    // a sticker counts at its cap, any other file of unknown size at 4 MiB
+    const projectBytes = records.reduce((s, r) => s + (r.size ?? r.cap ?? 4 * 1024 ** 2), 0);
     // too big to hold twice (build every part, then download them all): stream instead, a
     // part at a time. Either way each part is downloaded the moment it is built.
     const stream = needsParts(records, PART_LIMIT);
@@ -93,7 +92,7 @@ const humanSize = (b) => b >= 1073741824 ? `${(b / 1073741824).toFixed(1)} GB`
     const progress = () => {
       bar.value = fetchDone;
       $("detail").textContent = [
-        records.length ? `Attachment ${fetchDone} of ${records.length}${fetchFailed ? ` (${fetchFailed} failed)` : ""}` : "",
+        records.length ? `${thing} ${fetchDone} of ${records.length}${fetchFailed ? ` (${fetchFailed} failed)` : ""}` : "",
         packDone ? `packed ${packDone}` : "",
         partsSaved ? `${partsSaved} part${partsSaved === 1 ? "" : "s"} saved` : "",
       ].filter(Boolean).join(" · ");
@@ -216,7 +215,7 @@ const humanSize = (b) => b >= 1073741824 ? `${(b / 1073741824).toFixed(1)} GB`
       // userStopped stays the build's own (the closure's): naming it in this destructure
       // would shadow it for the whole statement — the argument's shorthand would read
       // the not-yet-initialized binding and throw (found by the smoke's red run)
-      const { lost, release, close, detail, status, warn, allLeftOut } = summarize({
+      const { lost, lostText, release, close, detail, status, warn } = summarize({
         results, failed, leftBehind, records: builtRecords, messages: (exp.messages || []).length,
         attachments: records.length, streamed: stream, first, userStopped });
       // the Discord tab holds the save so that reloading this tab can rebuild it, so it
@@ -231,11 +230,7 @@ const humanSize = (b) => b >= 1073741824 ? `${(b / 1073741824).toFixed(1)} GB`
       if (lost.length) {
         const p = document.createElement("p");
         p.className = "warn";
-        // a stop the user chose reads differently from a failure: the links under a stop
-        // are fine (they were just not fetched), so the expiry warning doesn't apply
-        p.textContent = allLeftOut
-          ? `You stopped the save, so ${plural(lost.length, "attachment")} ${lost.length === 1 ? "was" : "were"} left out. Reload this tab to save again and fetch them.`
-          : `${plural(lost.length, "attachment")} could not be saved. Links Discord gives out expire after about a day: reload the Discord tab and save again to retry them.`;
+        p.textContent = lostText;
         const ul = document.createElement("ul");
         ul.innerHTML = lost.slice(0, 200).map((r) => `<li>${esc(r.filename)}: ${esc(r.error)}</li>`).join("") +
           (lost.length > 200 ? `<li>… and ${lost.length - 200} more (all listed in discord-attachments.json)</li>` : "");

@@ -21,7 +21,7 @@
 // forwards whose snapshots weren't found (Discord's field names for them are a guess).
 // Reactions, stickers and polls are kept as Discord held them when the message was read: a
 // reaction's emoji, its count and whether the saver is in it (the page doesn't hold who
-// else reacted), a sticker's name (not its image), a poll's question, answers and votes.
+// else reacted), a sticker's name and id (the export tab fetches its picture), a poll's question, answers and votes.
 // In a server channel the export also lists the participants: each author's server
 // nickname and roles, from Discord's member stores (null where those can't be found).
 // Bars hiding a blocked or ignored user's messages are clicked open as they load; the
@@ -1433,7 +1433,7 @@
         method:
           `Saved by the Leket collector on the open ${IS_DM ? "DM" : "server channel"}. ` +
           "Text, author, attachments, embeds (their text fields), reactions, stickers, polls, reply, forward and edit state come from the React message object; " +
-          "reactions carry a count and whether the saver is in it, not who else reacted, and count as of when the message was read; sticker images are not saved. " +
+          "reactions carry a count and whether the saver is in it, not who else reacted, and count as of when the message was read; a sticker is its name and id here, its picture is a file beside this one when the save had its attachments. " +
           "datetime comes from the snowflake id. Rows marked from_dom used rendered text only. " +
           (IS_DM ? "A DM has no server nicknames or roles. "
             : `Server nicknames and roles come from Discord's own stores (found: ${memberData}), ` +
