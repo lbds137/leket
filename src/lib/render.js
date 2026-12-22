@@ -226,9 +226,9 @@ export function render(exp, records, { timeZone = "UTC", streamed = false } = {}
       `</ul><div class="e-footer">${esc(foot)}</div></div>`;
   };
   // who reacted, where the save asked; it asks for at most 100 of each kind, so a long
-  // list says how many it lacks
+  // list says how many it lacks (by_more)
   const reactors = (r) => (!r.by?.length ? "" : `: ${r.by.map((p) => esc(p.nick || p.name || p.username || "unknown")).join(", ")}`
-    + (r.count > r.by.length ? ` and ${esc(r.count - r.by.length)} more` : ""));
+    + (r.by_more > 0 ? ` and ${esc(r.by_more)} more` : ""));
   const reactions = (list) => (!(list || []).length ? "" : `<ul class="reactions" aria-label="Reactions">` +
     list.map((r) => `<li>${emojiText(r)} ${esc(r.count)}${you(r.me, r.count)}${reactors(r)}</li>`).join("") + `</ul>`);
 

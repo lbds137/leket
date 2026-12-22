@@ -72,7 +72,7 @@ test("merge: a save without reactions, stickers and polls takes them from one th
 test("who reacted: named in the transcript under --name labels, and filled in from another save at the same count", () => {
   const { now } = extrasSaves();
   const by = [{ id: "1", username: "wren_1", name: "Wren", nick: null }, { id: "2", username: "fox_77", name: "Fox", nick: "Fox\nNick" }];
-  const withNames = (count) => ({ ...now, messages: now.messages.map((m, i) => (i ? m : { ...m, reactions: [{ ...m.reactions[0], count, by }, ...m.reactions.slice(1)] })) });
+  const withNames = (count) => ({ ...now, messages: now.messages.map((m, i) => (i ? m : { ...m, reactions: [{ ...m.reactions[0], count, by, by_more: count - by.length }, ...m.reactions.slice(1)] })) });
   assert.match(extrasFile([withNames(3)]), /\[reactions: 👍 3 \(incl\. the saver; by Wren, Fox Nick and 1 more\), :wave: 1, /);
   const labelled = render(mergeSaves([withNames(3)]), { base: "x", timeZone: "UTC", names: { fox_77: "F" } })[0].text;
   assert.match(labelled, /by Wren, F and 1 more/);

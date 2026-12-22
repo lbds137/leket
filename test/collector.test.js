@@ -81,7 +81,8 @@ const WARM = [
   ["dm-names"],
   ["dm-group-names"],
   ["guild-names"],
-  ...["silent", "silent-again", "late", "again", "skip", "close", "loaded", "cap"].map((NAMES) => ["guild-names", [], { NAMES }]),
+  ...["silent", "silent-again", "late", "again", "skip", "close", "loaded", "cap", "partial", "live", "same", "climb"].map((NAMES) => ["guild-names", [], { NAMES }]),
+  ["dm-names", [], { NAMES: "both" }],
   ["auto"],
   ["auto", [], { DATE_BAD: "stop-at" }],
   ["auto", [], { DATE_BAD: "start-at" }],
@@ -430,12 +431,49 @@ test("Skip names saves at once with the rest unnamed; Close ends the asking and 
   assert.match(skip.names.during.status, /Asking Discord who reacted: 0 of 3, about 1 min left\. Keep this tab open; Skip names/);
   const close = await runPage("guild-names", [], { NAMES: "close" });
   assert.deepEqual([close.names.calls.length, close.removed, close.downloaded], [1, true, false]);
+  // Close takes its listener off Discord's page, which would hold every collected message
+  assert.deepEqual([close.names.before, close.names.after], [1, 0]);
 });
 
 test("a reaction list Discord had already loaded is used, though no answer follows", async () => {
   const { export: d, names: n } = await runPage("guild-names", [], { NAMES: "loaded" });
   assert.equal(n.calls.length, 3);
   assert.equal(d.reactor_names.not_named, 0);
+});
+
+test("a list with fewer people than the count is used after the wait, says what it lacks, and doesn't end the asking", async () => {
+  const { export: d, names: n } = await runPage("guild-names", [], { NAMES: "partial" });
+  assert.deepEqual(n.calls, LOOKUPS);
+  assert.deepEqual(whoReacted(d.messages)[0], [["mod_u", "alice_u"], ["left_u"]]);
+  assert.deepEqual(d.messages[7].reactions.map((r) => r.by_more), [2, undefined]);
+  assert.equal(d.reactor_names.why_missing, null);
+  // begun by a reaction that came in live, its answer still on the way: the answer is taken
+  const { export: live } = await runPage("guild-names", [], { NAMES: "live" });
+  assert.deepEqual(whoReacted(live.messages)[0][0], ["mod_u", "alice_u", "left_u"]);
+  assert.ok(!("by_more" in live.messages[7].reactions[0]));
+});
+
+test("one person's plain and super reaction: named once, with nobody said to be missing", async () => {
+  const { export: d } = await runPage("guild-names", [], { NAMES: "same" });
+  const [r] = d.messages[7].reactions;
+  assert.deepEqual([r.count, r.by.map((p) => p.username), "by_more" in r], [2, ["mod_u"], false]);
+});
+
+test("a one-to-one DM names nobody the counts don't settle", async () => {
+  const { export: d, names: n, status } = await runPage("dm-names", [], { NAMES: "both" });
+  assert.deepEqual(n.calls, []);
+  // one of each, both marked as the saver's: whose is not said; one of each, neither the
+  // saver's: the other person's; two of a kind: both people's
+  assert.deepEqual(whoReacted(d.messages)[0], [undefined, ["alice_u"], ["mod_u", "alice_u"], ["alice_u"]]);
+  assert.deepEqual([d.reactor_names.lookups, d.reactor_names.why_missing], [0, "unclear"]);
+  assert.match(status, /1 reaction saved without names \(Discord's page doesn't say which of you/);
+});
+
+test("a climb that goes on after the names says it is in the long rest they earned", async () => {
+  const { names: n } = await runPage("guild-names", [], { NAMES: "climb" });
+  assert.equal(n.calls.length, 20);
+  const asked = n.spoken.findIndex((t) => /^Asking Discord who reacted/.test(t));
+  assert.ok(asked >= 0 && n.spoken.slice(asked).some((t) => /^Resting for up to a minute/.test(t)), JSON.stringify(n.spoken));
 });
 
 test("one Save asks at most 300 times, rests every 20, and says what it left", async () => {
