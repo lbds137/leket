@@ -21,7 +21,8 @@
 // forwards whose snapshots weren't found (Discord's field names for them are a guess).
 // Reactions, stickers and polls are kept as Discord held them when the message was read: a
 // reaction's emoji, its count and whether the saver is in it (who reacted is asked of
-// Discord at a Save, see nameReactors), a sticker's name and id (the export tab fetches its picture), a poll's question, answers and votes.
+// Discord at a Save, see nameReactors), a sticker's name and id (the export tab fetches its
+// picture), a poll's question, answers and votes.
 // In a server channel the export also lists the participants: each author's server
 // nickname and roles, from Discord's member stores (null where those can't be found).
 // Bars hiding a blocked or ignored user's messages are clicked open as they load; the

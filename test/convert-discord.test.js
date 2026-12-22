@@ -56,6 +56,11 @@ test("merge: a save without reactions, stickers and polls takes them from one th
   assert.equal(body(extrasFile([now, later])), alone);
   // the old save alone converts as it did: nothing new on it
   assert.doesNotMatch(extrasFile([before]), /reactions|sticker|poll/);
+  // no closing time, or one that can't be read: the line says nothing about it
+  for (const ends of [null, "soon"]) {
+    const odd = { ...now, messages: now.messages.map((m) => (m.poll ? { ...m, poll: { ...m.poll, ends } } : m)) };
+    assert.match(extrasFile([odd]), /\[poll still open or being counted when saved; more than one answer allowed\]/);
+  }
   // the saves given aren't changed by the merge
   assert.deepEqual(before, extrasSaves().before);
   // a copy whose forward came out empty is replaced, and still gives what the other lacks

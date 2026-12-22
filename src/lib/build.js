@@ -225,7 +225,7 @@ export async function build(exp, { file, attachments = true, timeZone = "UTC", p
         r.error = res.error || STOP_ERROR;
         failed++;
       } else if (res.error) {
-        r.error = res.tooBig ? `larger than a sticker should be (over ${r.cap} bytes)` : res.error;
+        r.error = res.tooBig && r.sticker ? `larger than a sticker should be (over ${r.cap} bytes)` : res.error;
         failed++;
       } else if (got) {
         got[i] = res;

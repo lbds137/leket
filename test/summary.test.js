@@ -4,6 +4,7 @@
 // click after the part was saved.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { STOP_ERROR } from "../src/lib/files.js";
 import { clickStep, endStep, stateStep, summarize } from "../src/lib/summary.js";
 
 const idle = { busy: false, saved: false, inFlight: false };
@@ -222,4 +223,10 @@ test("with a sticker among them the files are called files, and a lost sticker i
   assert.match(both.lostText, /^2 files could not be saved\. Links Discord gives out expire/);
   const alone = summarize({ ...base, failed: [rec("a")], records: [] });
   assert.match(alone.lostText, /^1 attachment could not be saved\. Links Discord gives out expire/);
+  // its part was built and only the download failed: that part is the way to retry
+  const inPart = summarize({ ...base, failed: [rec("Hi", { sticker: "71", failedPart: 2 })], streamed: true,
+    results: [{ index: 1, ok: true }, { index: 2, ok: false }] });
+  assert.match(inPart.lostText, /click the part above that didn.t finish to retry\.$/);
+  const stopped = summarize({ ...base, failed: [rec("Hi", { sticker: "71", error: STOP_ERROR })], userStopped: true });
+  assert.equal(stopped.lostText, "You stopped the save, so 1 file was left out. Reload this tab to save again and fetch them.");
 });
