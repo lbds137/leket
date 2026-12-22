@@ -65,7 +65,7 @@
     modules_required: 0, flux_registry: false, objects_seen: 0, names_sample: [], get_member_like: 0,
     stores_seen: 0, guild_related: [], source_hits: {}, matched_by: {}, error: null });
   // want: store name -> the slot it fills
-  const searchStores = (want, debug) => {
+  const searchStores = (want, debug, limit = 15000) => {
     const found = Object.fromEntries([...want.values()].map((k) => [k, null]));
     // by the methods the collector calls, for a build whose store names can't be read;
     // a store found by name wins over one found this way
@@ -168,7 +168,7 @@
       }
       // 2. Flux's own list of stores
       registryPass();
-      const until = Date.now() + 15000;
+      const until = Date.now() + limit;
       const factories = (req) => { try { return Object.entries(req.m || {}); } catch { return []; } };
       const requireId = (req, id) => {
         debug.modules_required++;
@@ -197,7 +197,7 @@
       // 4. no runtime keeps a cache at all: require each module by id. One already run
       // returns its exports; one not yet run runs now, as Discord would on first use.
       // Never where any cache exists: a store in a module never run would be new and
-      // empty, and say "found" with no members. Bounded by the same 15 s.
+      // empty, and say "found" with no members. Bounded by the same limit.
       const cached = (req) => { try { return Object.keys(req.c || {}).length; } catch { return 0; } };
       if (!done() && reqs.every((req) => !cached(req))) {
         for (const req of reqs) {
@@ -524,8 +524,8 @@
   // count, whose emoji id is the answer's. They belong to the poll, not here.
   const votesOf = (m) => (m.poll ? listOf(m.reactions).filter((r) => r.count_details?.vote != null) : []);
   // what asking who reacted takes, kept beside a reaction's record and out of the export:
-  // the emoji as Discord addresses its lookup, and how many of the count
-  // are plain and how many super reactions, which are looked up apart
+  // the emoji as Discord addresses its lookup, and how many of the count are plain and how
+  // many super reactions, which are looked up apart, with whether the saver is in each
   const askOf = new WeakMap();
   // the client's count leaves out super reactions (count_details.burst); the API's has them
   // in it. Both give count_details, so the total is taken from there.
@@ -534,8 +534,9 @@
     return listOf(m.reactions).filter((r) => !votes.includes(r)).map((r) => {
       const d = r.count_details;
       const ask = { emoji: { id: r.emoji?.id ?? null, name: r.emoji?.name ?? null, animated: !!r.emoji?.animated },
-        normal: d ? d.normal || 0 : r.count || 0, burst: (d && d.burst) || 0 };
-      const rec = { ...emojiOf(r.emoji), count: ask.normal + ask.burst, me: !!(r.me || r.me_burst) };
+        normal: d ? d.normal || 0 : r.count || 0, burst: (d && d.burst) || 0,
+        mine: { normal: !!r.me, burst: !!r.me_burst } };
+      const rec = { ...emojiOf(r.emoji), count: ask.normal + ask.burst, me: ask.mine.normal || ask.mine.burst };
       askOf.set(rec, ask);
       return rec;
     }).filter((r) => r.count > 0);
@@ -1383,22 +1384,30 @@
   // asked and not answered is never asked again (a late answer is still taken)
   const answers = new Map(), asked = new Set();
   let onAnswer = null;
+  // Close calls it: a listener left on Discord's page would keep every collected message in
+  // the tab's memory
+  let stopListening = () => {};
   const keyOf = (messageId, emoji, kind) => `${messageId}:${emoji.name}:${emoji.id || ""}:${kind}`;
   const personOf = (u) => ({ id: String(u.id), username: u.username || null, name: u.globalName || u.global_name || u.username || null,
     nick: (IS_DM ? null : (call(STORES.members, "getMember", GUILD, String(u.id)) || {}).nick) || null });
   const findNameStores = () => {
     if (nameStores) return;
-    nameStores = searchStores(new Map([["MessageReactionsStore", "reactions"], ["ChannelStore", "channels"], ["UserStore", "users"]]), NAMES_DEBUG);
+    nameStores = searchStores(new Map([["MessageReactionsStore", "reactions"], ["ChannelStore", "channels"], ["UserStore", "users"]]), NAMES_DEBUG, 3000); // the page stands still meanwhile, and these stores run as it starts
     // the event that carries an answer; the store's own list can't tell an answer from a
     // reaction someone added meanwhile
     try {
-      nameStores.reactions._dispatcher.subscribe("MESSAGE_REACTION_ADD_USERS", (e) => {
+      const bus = nameStores.reactions._dispatcher;
+      const type = "MESSAGE_REACTION_ADD_USERS";
+      const heard = (e) => {
         try {
           if (String(e.channelId) !== CHANNEL) return;
-          answers.set(keyOf(e.messageId, e.emoji, e.reactionType ?? 0), listOf(e.users).map(personOf));
+          const people = listOf(e.users).map(personOf);
+          answers.set(keyOf(e.messageId, e.emoji, e.reactionType ?? 0), { people, whole: people.length < NAMES_PER_LOOKUP });
           if (onAnswer) onAnswer();
         } catch { /* an answer in another shape is no answer */ }
-      });
+      };
+      bus.subscribe(type, heard);
+      stopListening = () => { try { bus.unsubscribe(type, heard); } catch { /* Discord's own page is unharmed */ } };
       nameStores.listening = true;
     } catch { nameStores.listening = false; }
   };
@@ -1411,6 +1420,13 @@
     if (r.count > by.length) {
       const channel = IS_DM ? call(nameStores.channels, "getChannel", CHANNEL) : null;
       if (!channel || channel.type !== 1) return null;
+      // one person can leave a plain and a super reaction of the same emoji, so the count
+      // alone doesn't say the other person is in it. Null where the page doesn't settle it:
+      // one of each, both marked as the saver's, or more of a kind than two people can leave
+      const ask = askOf.get(r);
+      if (ask.normal > 2 || ask.burst > 2) return null;
+      const others = REACTION_KINDS.some(([k]) => ask[k] === 2 || (ask[k] === 1 && !ask.mine[k]));
+      if (!others) return null;
       const other = call(nameStores.users, "getUser", listOf(channel.recipients)[0]) || listOf(channel.rawRecipients)[0];
       if (!other) return null;
       by.push(other);
@@ -1421,8 +1437,13 @@
   const lookupsOf = (m, r) => REACTION_KINDS.filter(([k]) => askOf.get(r)[k] > 0)
     .map(([k, kind]) => ({ messageId: m.id, emoji: askOf.get(r).emoji, kind, count: askOf.get(r)[k], key: keyOf(m.id, askOf.get(r).emoji, kind) }));
   const settleNames = (m, r) => {
-    const got = lookupsOf(m, r).map((l) => answers.get(l.key));
-    if (got.length && got.every(Boolean)) r.by = [...new Map(got.flat().map((p) => [p.id, p])).values()];
+    const got = lookupsOf(m, r).map((l) => [l, answers.get(l.key)]);
+    if (!got.length || !got.every(([, a]) => a)) return;
+    r.by = [...new Map(got.flatMap(([, a]) => a.people).map((p) => [p.id, p])).values()];
+    // how many the lists lack, kept apart: someone in both kinds is counted twice and named
+    // once, so the count less the names would say more than are missing
+    const more = got.reduce((n, [l, a]) => n + (a.whole ? 0 : Math.max(0, l.count - a.people.length)), 0);
+    if (more) r.by_more = more;
   };
   const unnamed = () => [...seen.values()].sort((x, y) => (BigInt(x.id) < BigInt(y.id) ? -1 : 1))
     .flatMap((m) => (m.reactions || []).filter((r) => !r.by).map((r) => [m, r]));
@@ -1447,7 +1468,8 @@
     // a DM not known to be a group one is never asked about: one between two people was
     // promised no requests
     const channel = IS_DM ? call(nameStores.channels, "getChannel", CHANNEL) : null;
-    if (!nameStores.listening || (IS_DM && (!channel || channel.type === 1))) return "not-found";
+    if (channel && channel.type === 1) return "unclear";
+    if (!nameStores.listening || (IS_DM && !channel)) return "not-found";
     const all = unnamed().flatMap(([m, r]) => lookupsOf(m, r)).filter((l) => l.emoji.name);
     const todo = all.filter((l) => !asked.has(l.key));
     if (!todo.length) return all.length ? "no-answer" : "no-emoji";
@@ -1471,12 +1493,20 @@
         const list = call(nameStores.reactions, "getReactions", CHANNEL, l.messageId, l.emoji, NAMES_PER_LOOKUP, l.kind);
         // a list already as long as the count was loaded before (its reaction was opened in
         // Discord), and no event follows; no list at all: the client declined to ask
-        if (list && list.size >= Math.min(l.count, NAMES_PER_LOOKUP)) answers.set(l.key, [...list.values()].map(personOf));
+        const takeList = () => answers.set(l.key, { people: [...list.values()].map(personOf), whole: false });
+        if (list && !answers.has(l.key) && list.size >= Math.min(l.count, NAMES_PER_LOOKUP)) takeList();
         if (list && !answers.has(l.key)) await nap(until - Date.now());
         onAnswer = null;
         const rest = pause(++naming.done);
         nextStepAt = Date.now() + rest;
+        // a climb going on after this one waits the rest out, and says so
+        restOwed = rest >= LONG_REST[0];
+        restCut = false;
         if (closed || naming.skipped) break;
+        // a shorter list with people in it: loaded before and changed since, so nothing was
+        // asked, or begun by a reaction that came in live. Only the wait tells it from one
+        // whose answer is on its way; what it holds is used, and the asking goes on
+        if (list && list.size && !answers.has(l.key)) takeList();
         if (!answers.has(l.key)) { why = "no-answer"; break; }
         if (naming.done === total) break;
         naming.resting = rest >= LONG_REST[0];
@@ -1508,6 +1538,7 @@
     skipped: "you skipped the rest",
     "no-emoji": "Discord gave no name for the emoji, so it can't be looked up",
     new: "they came in while names were being asked for: save again to name them",
+    unclear: "Discord's page doesn't say which of you they are from",
     "not-found": "Leket couldn't find Discord's list of who reacted",
   };
   async function saveNow() {
@@ -1593,7 +1624,7 @@
         method:
           `Saved by the Leket collector on the open ${IS_DM ? "DM" : "server channel"}. ` +
           "Text, author, attachments, embeds (their text fields), reactions, stickers, polls, reply, forward and edit state come from the React message object; " +
-          "reactions carry a count and whether the saver is in it, as of when the message was read, and in by who reacted, as Discord answered at the save (at most 100 names for each kind of reaction; no by where it was not asked or did not answer: see reactor_names); a sticker is its name and id here, its picture is a file beside this one when the save had its attachments. " +
+          "reactions carry a count and whether the saver is in it, as of when the message was read, and in by who reacted, as Discord answered at the save (at most 100 names for each kind of reaction, by_more saying how many the list lacked; no by where it was not asked or did not answer: see reactor_names); a sticker is its name and id here, its picture is a file beside this one when the save had its attachments. " +
           "datetime comes from the snowflake id. Rows marked from_dom used rendered text only. " +
           (IS_DM ? "A DM has no server nicknames or roles. "
             : `Server nicknames and roles come from Discord's own stores (found: ${memberData}), ` +
@@ -1705,6 +1736,7 @@
     }
     if (cancelHandOver) cancelHandOver();
     if (naming && naming.wake) naming.wake();
+    stopListening();
     clearTimeout(observer.t);
     observer.disconnect();
     panel.remove();

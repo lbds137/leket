@@ -911,7 +911,7 @@ test("the page shows reactions, stickers and polls in words, escaped, and a mess
   assert.ok(row(4).includes("<em>sticker</em>") && row(5).includes("<em>poll</em>"));
   assert.ok(row(6).includes("Sticker: Passed on"));
   // who reacted, by the name each goes by there; a save that lacks names says so
-  e.messages = [{ ...blank, id: "8", text: "x", reactions: [{ emoji: "👍", count: 4, me: true, by: [
+  e.messages = [{ ...blank, id: "8", text: "x", reactions: [{ emoji: "👍", count: 4, me: true, by_more: 1, by: [
     { id: "1", username: "a", name: "A", nick: "<b>Nick" }, { id: "2", username: "b", name: "Bee", nick: null }, { id: "3", username: "c", name: null, nick: null }] }] }];
   e.reactor_names = { not_named: 2 };
   const named = render(e, [], { timeZone: "UTC" });

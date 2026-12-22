@@ -39,7 +39,7 @@ const filled = (kept, other) => {
   if (out.reactions?.length && other.reactions?.length) {
     out.reactions = out.reactions.map((r) => {
       const same = r.by ? null : other.reactions.find((o) => o.by && o.emoji === r.emoji && o.emoji_id === r.emoji_id && o.count === r.count);
-      return same ? { ...r, by: same.by } : r;
+      return same ? { ...r, by: same.by, ...(same.by_more ? { by_more: same.by_more } : {}) } : r;
     });
   }
   if (out.forwarded?.length && out.forwarded.length === other.forwarded?.length) {
@@ -158,7 +158,7 @@ const saver = (me, count) => (!me ? "" : count === 1 ? " (the saver)" : " (incl.
 // who reacted, where the save asked (at most 100 names of each kind, so some may be missing)
 const reactors = (r, name) => {
   const by = r.by || [];
-  const who = by.length ? `by ${by.map((p) => oneLine(name(p))).join(", ")}${r.count > by.length ? ` and ${r.count - by.length} more` : ""}` : "";
+  const who = by.length ? `by ${by.map((p) => oneLine(name(p))).join(", ")}${r.by_more > 0 ? ` and ${r.by_more} more` : ""}` : "";
   const mine = !r.me ? "" : r.count === 1 ? "the saver" : "incl. the saver";
   return mine || who ? ` (${[mine, who].filter(Boolean).join("; ")})` : "";
 };
