@@ -78,6 +78,10 @@ const WARM = [
   ["dm", [], { DATE_BAD: "start-at" }],
   ["dm-forward"],
   ["dm-extras"],
+  ["dm-names"],
+  ["dm-group-names"],
+  ["guild-names"],
+  ...["silent", "silent-again", "late", "again", "skip", "close", "loaded", "cap"].map((NAMES) => ["guild-names", [], { NAMES }]),
   ["auto"],
   ["auto", [], { DATE_BAD: "stop-at" }],
   ["auto", [], { DATE_BAD: "start-at" }],
@@ -351,6 +355,95 @@ test("reactions, stickers and polls are kept, in the client's shape and the API'
   assert.deepEqual(unknown.poll.answers.map((a) => a.votes), [null, null, null]);
   // a message object without any of the fields had none
   assert.deepEqual([d.messages[0].reactions, d.messages[0].stickers, d.messages[0].poll], [[], [], null]);
+});
+
+// who reacted, by username, on the messages the -names scenarios add
+const whoReacted = (messages) => messages.slice(7, 9).map((m) => m.reactions.map((r) => r.by && r.by.map((p) => p.username)));
+const LOOKUPS = [["8", "👍", null, 100, 0], ["8", "👍", null, 100, 1], ["8", "wave", "33", 100, 0]];
+
+test("a Save asks who reacted one lookup at a time, at a person's pace, and names them", async () => {
+  for (const scenario of ["guild-names", "dm-group-names"]) {
+    const { export: d, names: n, status } = await runPage(scenario);
+    // plain and super reactions together, each lookup once; the saver's own takes none
+    assert.deepEqual(n.calls, LOOKUPS, scenario);
+    assert.deepEqual(whoReacted(d.messages), [[["mod_u", "alice_u"], ["left_u"]], [["mod_u"]]], scenario);
+    assert.equal(n.maxOpen, 1);
+    // the waits between lookups, told from the 20 s an answer is given
+    const gaps = n.waits.filter((ms) => ms > 1000 && ms <= 4000);
+    assert.equal(gaps.length, 2, JSON.stringify(n.waits));
+    assert.ok(gaps.every((ms) => ms >= 2000), JSON.stringify(gaps));
+    const { debug, ...report } = d.reactor_names;
+    assert.deepEqual(report, { lookups: 3, named: 3, not_named: 0, why_missing: null });
+    assert.deepEqual(debug.matched_by, { reactions: "name", channels: "name", users: "name" });
+    assert.match(n.spoken[0], /^Asking Discord who reacted: 3 lookups/);
+    assert.equal(n.skipAfter, "none");
+    assert.doesNotMatch(status, /without names/);
+  }
+  const { export: d } = await runPage("guild-names");
+  assert.deepEqual(d.messages[7].reactions[0].by[0], { id: "2", username: "mod_u", name: "Global Mod", nick: "Mod Nick" });
+});
+
+test("a one-to-one DM's reactions are named with no lookup at all", async () => {
+  const { export: d, names: n } = await runPage("dm-names");
+  assert.deepEqual(n.calls, []);
+  assert.deepEqual(whoReacted(d.messages), [[["mod_u", "alice_u"], ["alice_u"]], [["mod_u"]]]);
+  assert.equal(d.reactor_names.lookups, 0);
+});
+
+test("a DM whose kind can't be told is not asked about", async () => {
+  // dm-extras has no stores to find, so whether it is a group DM is unknown
+  const { export: d, status } = await runPage("dm-extras");
+  assert.equal(d.reactor_names.lookups, 0);
+  assert.equal(d.reactor_names.why_missing, "not-found");
+  assert.ok(d.messages.flatMap((m) => m.reactions).every((r) => !("by" in r)));
+  assert.match(status, /4 reactions saved without names \(Leket couldn't find/);
+});
+
+test("a lookup with no answer ends the asking, and the Save still goes through", async () => {
+  const { export: d, names: n, status } = await runPage("guild-names", [], { NAMES: "silent" });
+  assert.equal(n.calls.length, 2);
+  // half a reaction's names are not shown as all of them
+  assert.deepEqual(whoReacted(d.messages), [[undefined, undefined], [["mod_u"]]]);
+  assert.deepEqual([d.reactor_names.not_named, d.reactor_names.why_missing], [2, "no-answer"]);
+  assert.match(status, /2 reactions saved without names \(Discord didn't answer/);
+});
+
+test("a second Save asks again for nothing, and takes an answer that came late", async () => {
+  const again = await runPage("guild-names", [], { NAMES: "again" });
+  assert.deepEqual(again.names.calls, LOOKUPS);
+  // one Discord never answered is not asked again; the ones not yet asked are
+  const silent = await runPage("guild-names", [], { NAMES: "silent-again" });
+  assert.deepEqual(silent.names.calls, LOOKUPS);
+  assert.deepEqual(whoReacted(silent.export.messages)[0], [undefined, ["left_u"]]);
+  const late = await runPage("guild-names", [], { NAMES: "late" });
+  assert.ok(late.names.first.every((r) => !r.by));
+  assert.deepEqual(late.names.calls, LOOKUPS);
+  assert.deepEqual(whoReacted(late.export.messages)[0], [["mod_u", "alice_u"], ["left_u"]]);
+});
+
+test("Skip names saves at once with the rest unnamed; Close ends the asking and saves nothing", async () => {
+  const skip = await runPage("guild-names", [], { NAMES: "skip" });
+  assert.equal(skip.names.calls.length, 1);
+  assert.equal(skip.export.reactor_names.why_missing, "skipped");
+  assert.equal(skip.export.messages.length, 9);
+  assert.deepEqual([skip.names.during.autoOff, skip.names.during.skip], [true, ""]);
+  assert.match(skip.names.during.status, /Asking Discord who reacted: 0 of 3, about 1 min left\. Keep this tab open; Skip names/);
+  const close = await runPage("guild-names", [], { NAMES: "close" });
+  assert.deepEqual([close.names.calls.length, close.removed, close.downloaded], [1, true, false]);
+});
+
+test("a reaction list Discord had already loaded is used, though no answer follows", async () => {
+  const { export: d, names: n } = await runPage("guild-names", [], { NAMES: "loaded" });
+  assert.equal(n.calls.length, 3);
+  assert.equal(d.reactor_names.not_named, 0);
+});
+
+test("one Save asks at most 300 times, rests every 20, and says what it left", async () => {
+  const { export: d, names: n, status } = await runPage("guild-names", [], { NAMES: "cap" });
+  assert.equal(n.calls.length, 300);
+  assert.equal(n.waits.filter((ms) => ms >= 30000).length, 14);
+  assert.deepEqual([d.reactor_names.not_named, d.reactor_names.why_missing], [8, "limit"]);
+  assert.match(status, /8 reactions saved without names \(a save asks for at most 300: save again/);
 });
 
 test("with the bridge's mark but no answer, Save downloads the JSON and says why", async () => {

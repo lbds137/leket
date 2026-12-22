@@ -64,6 +64,17 @@ test("merge: a save without reactions, stickers and polls takes them from one th
   assert.deepEqual([merged.messages[0].forwarded.length, merged.messages[0].reactions.length], [1, 1]);
 });
 
+test("who reacted: named in the transcript under --name labels, and filled in from another save at the same count", () => {
+  const { now } = extrasSaves();
+  const by = [{ id: "1", username: "wren_1", name: "Wren", nick: null }, { id: "2", username: "fox_77", name: "Fox", nick: "Fox\nNick" }];
+  const withNames = (count) => ({ ...now, messages: now.messages.map((m, i) => (i ? m : { ...m, reactions: [{ ...m.reactions[0], count, by }, ...m.reactions.slice(1)] })) });
+  assert.match(extrasFile([withNames(3)]), /\[reactions: 👍 3 \(incl\. the saver; by Wren, Fox Nick and 1 more\), :wave: 1, /);
+  const labelled = render(mergeSaves([withNames(3)]), { base: "x", timeZone: "UTC", names: { fox_77: "F" } })[0].text;
+  assert.match(labelled, /by Wren, F and 1 more/);
+  assert.match(extrasFile([now, withNames(3)]), /by Wren, Fox Nick and 1 more/);
+  assert.doesNotMatch(extrasFile([now, withNames(4)]), /by Wren/);
+});
+
 test("a server channel: monthly files, participants and index match the golden files", () => {
   const files = fileMap(render(mergeSaves(channelSaves()), { base: "ch", title: "General", timeZone: NY }));
   assert.deepEqual(Object.keys(files), ["ch-2025-01.md", "ch-2025-02.md", "ch-participants.md", "ch-index.md"]);

@@ -4,7 +4,8 @@
 // (guild | guild-guildstore-roles | guild-no-stores | guild-no-getmember |
 // guild-throwing-getmember | guild-no-cache | guild-registry | guild-unnamed |
 // guild-empty-cache | guild-two-runtimes | guild-hidden | guild-hidden-inside |
-// guild-hidden-throws | guild-hidden-returns | dm | dm-forward | dm-extras | auto; auto clicks
+// guild-hidden-throws | guild-hidden-returns | guild-names | dm | dm-forward | dm-extras |
+// dm-names | dm-group-names | auto; auto clicks
 // Auto-scroll instead of Save and prints {paces, restNotes, restLoads, loads, status}; with
 // AUTO_STOP_REST=1 it presses Stop as the long rest begins, with AUTO_RESTART it presses
 // Stop and Auto-scroll again, with AUTO_STOP_WAIT=N the same on step N's wait timer (what
@@ -98,6 +99,24 @@ if (scenario === "dm-extras") {
       messageSnapshots: [{ message: { content: "", attachments: [], embeds: [], stickerItems: [{ id: "73", name: "Passed on", format_type: 2 }] } }] },
   );
 }
+// dm-names | dm-group-names | guild-names: reactions whose names Save asks for, from a store
+// that answers as Discord's does (an event, once per key). NAMES picks how: silent (the
+// second lookup is never answered), late (the first is answered only after the Save), again
+// (Save pressed twice; silent-again: both), skip and close (that button pressed while the first is out),
+// loaded (its lists are there already, so no event), cap (more reactions than a save asks for)
+const NAMED = /-names$/.test(scenario);
+const NAMES = process.env.NAMES || "";
+const nameLog = { calls: [], open: 0, maxOpen: 0, waits: [], during: null };
+if (NAMED) {
+  const n = (emoji, normal, burst, me, me_burst) => ({ emoji, count: normal, burst_count: burst, me, me_burst, count_details: { normal, burst } });
+  msgs.push(
+    { id: snowflake(8), author: users.alice, content: "liked", reactions: [
+      n({ id: null, name: "👍" }, 1, 1, false, true), n({ id: "33", name: "wave", animated: true }, 1, 0, false, false)] },
+    { id: snowflake(9), author: users.mod, content: "mine alone", reactions: [n({ id: null, name: "🍞" }, 1, 0, true, false)] },
+    ...(NAMES !== "cap" ? [] : Array.from({ length: 305 }, (_, i) => ({ id: String(BigInt(snowflake(10)) + BigInt(i)),
+      author: users.alice, content: `m${i}`, reactions: [n({ id: null, name: "👍" }, 1, 0, false, false)] }))),
+  );
+}
 const lateSnapshots = scenario === "dm-forward" ? msgs.find((m) => m.id === snowflake(12)) : null;
 // as a real page had them: the header's text carries a server tag badge or
 // hover text after the name; the name's own element (Alice's) holds the name alone
@@ -164,6 +183,56 @@ const modules = {
 };
 if (scenario !== "guild-guildstore-roles") modules[7] = { exports: { default: new GuildRoleStore() } };
 
+if (NAMED) {
+  const subs = {};
+  const lists = new Map();
+  const reactors = { "👍:0": [users.mod], "👍:1": [users.alice], "wave:0": [users.left] };
+  class MessageReactionsStore extends Store {
+    constructor() {
+      super();
+      this._dispatcher = { subscribe: (t, f) => { (subs[t] ||= []).push(f); } };
+    }
+    getReactions(channelId, messageId, emoji, limit, type) {
+      const key = `${messageId}:${emoji.name}:${emoji.id}:${type}`;
+      if (lists.has(key)) return lists.get(key);
+      const who = reactors[`${emoji.name}:${type}`];
+      const list = new Map(NAMES === "loaded" ? who.map((u) => [u.id, u]) : []);
+      lists.set(key, list);
+      nameLog.calls.push([messageId === snowflake(8) ? "8" : "x", emoji.name, emoji.id, limit, type]);
+      nameLog.maxOpen = Math.max(nameLog.maxOpen, ++nameLog.open);
+      const answer = () => {
+        nameLog.open--;
+        for (const u of who) list.set(u.id, u);
+        (subs.MESSAGE_REACTION_ADD_USERS || []).forEach((f) => f({ type: "MESSAGE_REACTION_ADD_USERS", channelId, messageId, emoji: { id: emoji.id, name: emoji.name }, reactionType: type, users: who }));
+      };
+      const nth = nameLog.calls.length;
+      if (NAMES === "loaded" || (NAMES.startsWith("silent") && nth === 2)) return list;
+      if (NAMES === "late" && nth === 1) nameLog.late = answer;
+      else if ((NAMES === "skip" || NAMES === "close") && nth === 1) {
+        setTimeout(() => {
+          nameLog.during = { status: statusLine().textContent, autoOff: autoButton().disabled, skip: skipButton().style.display };
+          if (NAMES === "skip") skipButton().click();
+          else { close.click(); close.click(); }
+        }, 5);
+      } else Promise.resolve().then(answer);
+      return list;
+    }
+  }
+  class ChannelStore extends Store {
+    getChannel(c) {
+      if (c !== CHANNEL) return undefined;
+      return { id: c, type: scenario === "dm-names" ? 1 : scenario === "dm-group-names" ? 3 : 0, recipients: IS_DM ? ["1"] : [] };
+    }
+  }
+  class UserStore extends Store {
+    getCurrentUser() { return users.mod; }
+    getUser(id) { return Object.values(users).find((u) => u.id === id); }
+  }
+  for (const [i, C, n] of [[8, MessageReactionsStore, "MessageReactionsStore"], [9, ChannelStore, "ChannelStore"], [10, UserStore, "UserStore"]]) {
+    C.displayName = n;
+    modules[i] = { exports: { default: new C() } };
+  }
+}
 const statusAnnouncements = [];
 const el = (props = {}) => {
   const obj = {
@@ -240,6 +309,7 @@ const liveReport = () => {
     statusAnnouncements: [...statusAnnouncements],
   };
 };
+const skipButton = () => created.find((e) => e.tag === "button" && e.textContent === "Skip names");
 const autoButton = () => created.find((e) => e.tag === "button" && (e.textContent === "Auto-scroll" || e.textContent === "Stop"));
 let saved = null;
 const lis = msgs.map((m) => el({
@@ -595,7 +665,7 @@ const observed = [];
 // real time, under the throttle), and a future fixture that wants that path needs a Date
 // shim scaled by SCALE, not a bigger timer number. AUTO keeps its virtual
 // clock, which paces the auto scenarios.
-const SCALE = 1 / 20;
+const SCALE = NAMED ? 1 / 1000 : 1 / 20;
 const sandbox = {
   location: { pathname: `/channels/${IS_DM ? "@me" : GUILD}/${CHANNEL}`, origin: "https://discord.com" },
   // the bridge's side: it answers a handoff unless BRIDGE_ACK=0 (an extension reloaded since)
@@ -644,7 +714,10 @@ const sandbox = {
     }
   },
   setTimeout: AUTO ? virtualSetTimeout
-    : (f, ms, ...rest) => setTimeout(f, Math.max(1, Math.round(ms * SCALE)), ...rest),
+    : (f, ms, ...rest) => {
+      if (NAMED) nameLog.waits.push(ms);
+      return setTimeout(f, Math.max(1, Math.round(ms * SCALE)), ...rest);
+    },
   clearTimeout,
   // the page's changes are announced by hand (mutated()), as Discord's DOM would
   MutationObserver: class { constructor(cb) { observed.push(cb); } observe() {} disconnect() {} },
@@ -693,7 +766,7 @@ if (process.env.JUMP_INTENT === "1") {
 const requireFn = (id) => modules[id].exports;
 // factories as the bundle has them: a store's module names it in its source; another
 // store's name that merely contains it ("SelectedGuildStore") doesn't count
-const storeNames = { 5: "GuildMemberStore", 6: "GuildStore", 7: "GuildRoleStore" };
+const storeNames = { 5: "GuildMemberStore", 6: "GuildStore", 7: "GuildRoleStore", 8: "MessageReactionsStore", 9: "ChannelStore", 10: "UserStore" };
 requireFn.m = Object.fromEntries(Object.keys(modules).map((id) => [id, storeNames[id]
   ? new Function(`return ${JSON.stringify(storeNames[id])};`)
   : () => "SelectedGuildStore"]));
@@ -705,7 +778,7 @@ if (scenario !== "guild-no-cache") {
 if (scenario === "guild-registry") {
   Store.getAll = () => [modules[5].exports, modules[6].exports.ZP, modules[7].exports.default];
 }
-if (scenario.startsWith("guild") && scenario !== "guild-no-stores") {
+if ((scenario.startsWith("guild") || NAMED) && scenario !== "guild-no-stores") {
   // guild-two-runtimes: the runtime with the stores calls the callback first, then a
   // small one (as webpack chains runtimes on one chunk global)
   const small = (id) => ({ x: id });
@@ -1188,11 +1261,20 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
     await save.onclick();
   }
   await first;
+  if (NAMED) {
+    if (NAMES === "close") return void process.stdout.write(JSON.stringify({ names: nameLog, removed: !!panelEl.removed, downloaded: created.some((e) => e.tag === "a") }));
+    if (NAMES === "late" || NAMES.endsWith("again")) {
+      nameLog.first = JSON.parse(saved).messages[7].reactions;
+      if (nameLog.late) nameLog.late();
+      await save.onclick();
+    }
+  }
   const link = created.find((e) => e.tag === "a");
   const out = link
     ? { file: link.download, export: JSON.parse(saved) }
     : { file: posted.data.file, export: JSON.parse(posted.data.json) };
   if (posted) out.posted = { ...posted.data, json: undefined, origin: posted.origin };
+  if (NAMED) out.names = { ...nameLog, late: undefined, spoken: statusAnnouncements, skipAfter: skipButton().style.display };
   // each label wrapping a non-checkbox input: its visible words, and the input's name,
   // type and range
   const fieldLabels = created
