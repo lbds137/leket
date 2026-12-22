@@ -473,16 +473,25 @@
     }
   };
 
+  // One odd entry must not stop the harvest: an empty entry, or a list that isn't a list
+  // (counted once), is left out, and each reader below returns how many it left out so the
+  // save can say so. No list at all means there was none.
+  const readable = (x) => {
+    if (!x) return { list: [], unread: 0 };
+    if (!Array.isArray(x)) return { list: [], unread: 1 };
+    const list = x.filter((e) => e && typeof e === "object");
+    return { list, unread: x.length - list.length };
+  };
   // a bot's message (a ban log, a ticket) often has no content, only embeds; the client's
   // record names their text rawTitle/rawDescription/rawName/rawValue, the API title/description/name/value
-  const embedOf = (e) => {
+  const embedOf = (e, fields) => {
     const out = {
       type: e.type || null,
       title: e.rawTitle || e.title || null,
       description: e.rawDescription || e.description || null,
       url: e.url || null,
       author: (e.author && e.author.name) || null,
-      fields: (e.fields || []).map((f) => ({ name: f.rawName || f.name || "", value: f.rawValue || f.value || "" })),
+      fields: fields.map((f) => ({ name: f.rawName || f.name || "", value: f.rawValue || f.value || "" })),
       footer: (e.footer && e.footer.text) || null,
       timestamp: e.timestamp ? String(e.timestamp) : null,
       image: (e.image && e.image.url) || (e.thumbnail && e.thumbnail.url) || null,
@@ -491,10 +500,26 @@
     for (const k of Object.keys(out)) if (out[k] === null) delete out[k];
     return out;
   };
+  // embeds_unread (embeds and embed fields together) is there only when something was left out
+  const embedsOf = (m) => {
+    const embeds = readable(m.embeds);
+    let unread = embeds.unread;
+    const read = embeds.list.map((e) => {
+      const fields = readable(e.fields);
+      unread += fields.unread;
+      return embedOf(e, fields.list);
+    });
+    return { embeds: read, ...(unread ? { embeds_unread: unread } : {}) };
+  };
   // size is kept when Discord gives it (bytes): the panel's pre-save estimate and the
-  // export tab's disk check are built from it
-  const attachmentsOf = (m) => (m.attachments || []).map((x) => ({ filename: x.filename, url: x.url,
-    ...(x.size != null ? { size: Number(x.size) } : {}) }));
+  // export tab's disk check are built from it. attachments_unread: as embeds_unread
+  const attachmentsOf = (m) => {
+    const { list, unread } = readable(m.attachments);
+    return {
+      attachments: list.map((x) => ({ filename: x.filename, url: x.url, ...(x.size != null ? { size: Number(x.size) } : {}) })),
+      ...(unread ? { attachments_unread: unread } : {}),
+    };
+  };
 
   // A forward is a message whose reference has type 1, or that carries snapshots: what was
   // forwarded sits in its snapshots (the client's record calls them messageSnapshots, the
@@ -565,7 +590,7 @@
 
   const forwardedOf = (m) => snapshotsOf(m).map((s) => {
     const x = (s && s.message) || s || {};
-    return { text: x.content || "", datetime: isoOf(x.timestamp), attachments: attachmentsOf(x), embeds: (x.embeds || []).map(embedOf),
+    return { text: x.content || "", datetime: isoOf(x.timestamp), ...attachmentsOf(x), ...embedsOf(x),
       stickers: stickersOf(x) };
   });
   const waitingForSnapshots = (rec) => !!rec.forward_of && !rec.forwarded.length;
@@ -596,8 +621,8 @@
           nick: (p && p.nick) || null,
           text: m.content || "",
           reply_to: (!forward && ref && ref.message_id) || null,
-          attachments: attachmentsOf(m),
-          embeds: (m.embeds || []).map(embedOf),
+          ...attachmentsOf(m),
+          ...embedsOf(m),
           // absent on a from_dom row, and in saves from before 0.22.0: not collected,
           // where an empty list or a null poll means there was none
           reactions: reactionsOf(m),
@@ -1574,6 +1599,7 @@
       : unnamed().length ? "no-emoji" : null);
   }
   let namesAsked = 0;
+  // why_missing holds one reason: the first that applies, though a save can have several
   const NAMES_WHY = {
     "no-answer": "Discord didn't answer, so Leket stopped asking",
     limit: `a save asks for at most ${NAMES_PER_SAVE}: save again to name more`,
@@ -1624,6 +1650,10 @@
     const messages = [...seen.values()].sort((x, y) => (BigInt(x.id) < BigInt(y.id) ? -1 : 1));
     const allReactions = messages.flatMap((m) => m.reactions || []);
     const noNames = allReactions.filter((r) => !r.by).length;
+    const unread = (k) => messages.flatMap((m) => [m, ...(m.forwarded || [])]).reduce((n, x) => n + (x[k] || 0), 0);
+    const noFile = unread("attachments_unread"), noEmbed = unread("embeds_unread");
+    const unreadWords = [noFile ? `${noFile} attachment${noFile === 1 ? "" : "s"}` : "",
+      noEmbed ? `${noEmbed} embed${noEmbed === 1 ? "" : "s"} or embed field${noEmbed === 1 ? "" : "s"}` : ""].filter(Boolean).join(", ");
     const startDay = startAtDay();
     dateProblem();
     const startDayProblem = unreadable(startAt);
@@ -1667,7 +1697,8 @@
         method:
           `Saved by the Leket collector on the open ${IS_DM ? "DM" : "server channel"}. ` +
           "Text, author, attachments, embeds (their text fields), reactions, stickers, polls, reply, forward and edit state come from the React message object; " +
-          "reactions carry a count and whether the saver is in it, as of when the message was read, or of the save where Discord was asked who reacted, and in by who that was (at most 100 names for each kind of reaction, by_more saying how many the list lacked; no by where it was not asked or did not answer: see reactor_names); a sticker is its name and id here, its picture is a file beside this one when the save had its attachments. " +
+          "reactions carry a count and whether the saver is in it, as of when the message was read, or of the save where Discord was asked who reacted; the names are then in \"by\" (at most 100 for each kind of reaction, by_more saying how many the list lacked; no \"by\" where it was not asked or did not answer: see reactor_names); a sticker is its name and id here, its picture is a file beside this one when the save had its attachments. " +
+          "attachments_unread and embeds_unread, on a message or a forwarded copy, count entries left out because they could not be read (a whole list that could not be read counts once). " +
           "datetime comes from the snowflake id. Rows marked from_dom used rendered text only. " +
           (IS_DM ? "A DM has no server nicknames or roles. "
             : `Server nicknames and roles come from Discord's own stores (found: ${memberData}), ` +
@@ -1688,6 +1719,9 @@
           why_missing: noNames ? namesMissing || "no-answer" : null, debug: nameStores ? NAMES_DEBUG : null },
         // forwards (reference type 1) whose forwarded content wasn't found on the message
         forwards_without_snapshot: messages.filter(waitingForSnapshots).length,
+        // entries left out because they weren't in a form this could read, over all messages
+        attachments_unread: noFile,
+        embeds_unread: noEmbed,
         participants,
         messages,
       },
@@ -1723,6 +1757,7 @@
       (afterStart ? `; ${afterStart} message${afterStart === 1 ? " is" : "s are"} dated on or after start-at ${startDay} (UTC days, as "stop at" is): that overlaps the chunk before, nothing is lost` : "") +
       (startGap ? `; the newest message is dated ${newestDay}, more than a day before start-at ${startDay}: if the conversation had messages between those days they are NOT in this save (jump to the newest search result and save again)` : "") +
       (noNames ? `; ${noNames} reaction${noNames === 1 ? "" : "s"} saved without names (${NAMES_WHY[namesMissing || "no-answer"]})` : "") +
+      (unreadWords ? `; not readable, so missing from this save: ${unreadWords}` : "") +
       (hiddenGroups.length ? `; ${hiddenGroups.length - notOpened} blocked/ignored group${hiddenGroups.length - notOpened === 1 ? "" : "s"} opened` : "") +
       (notOpened ? `, ${notOpened} WOULD NOT OPEN: their messages are missing` +
         whereShut([...hidden.values()].filter((g) => !g.opened)) : "") +

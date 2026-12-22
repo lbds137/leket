@@ -10,6 +10,8 @@
 //   > [attachment: photo.png]
 //   > [reactions: 👍 3 (incl. the saver; by Name, Other, Third), :wave: 1]
 // Stickers, polls and a closed poll's result get lines of their own, before the reactions.
+// What the save left out as unreadable gets one too: `[not readable, so missing: 1 attachment]`,
+// "missing from the forward" for what a forwarded copy lacks.
 // Names are the account's display name unless --name maps its username to a label.
 // --embeds adds each message's embeds as `[embed: title]` at the end of its last line, so
 // line numbers stay the same as without it. A voice map ("<message id>_<n>", or
@@ -20,6 +22,7 @@ import { escapeHeading } from "../../lib/html-md.js";
 import { shown } from "../../lib/shown.js";
 import { plural } from "../../lib/plural.js";
 import { wordless } from "../../lib/wordless.js";
+import { unread } from "../../lib/unread.js";
 import { POLL_RESULT, isPollResult, outcome, pollResult } from "../../lib/poll-result.js";
 
 // a snowflake id is past 2^53: compared as BigInt, never as a Number
@@ -220,6 +223,7 @@ export function render(conv, { base, by = conv.isDm ? "none" : "month", title = 
         if (v) out.push(voiceLine(v));
       }
       for (const s of f.stickers || []) out.push(`[forwarded sticker: ${oneLine(s.name) || "no name"}]`);
+      if (unread(f).length) out.push(`[not readable, so missing from the forward: ${unread(f).join(", ")}]`);
     }
     if (m.reply_to) {
       const r = index.get(m.reply_to);
@@ -242,6 +246,7 @@ export function render(conv, { base, by = conv.isDm ? "none" : "month", title = 
     const results = (m.embeds || []).filter(isPollResult);
     if (!results.length && m.type === POLL_RESULT) results.push(null);
     for (const e of results) out.push(...resultLines(e));
+    if (unread(m).length) out.push(`[not readable, so missing: ${unread(m).join(", ")}]`);
     const tags = embeds ? (m.embeds || []).filter((e) => !isPollResult(e)).map((e) => `[embed: ${e.title || e.type || "no title"}]`) : [];
     if (!out.length) out.push(tags.length ? tags.join(" ") : `[no text; message type ${m.type ?? "unknown"}]`);
     else if (tags.length) out[out.length - 1] = `${out[out.length - 1]} ${tags.join(" ")}`.trim();
