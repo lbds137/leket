@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { render } from "../src/lib/render.js";
+import { unread } from "../src/lib/unread.js";
 import { mergeSaves, render as transcript } from "../src/modules/discord/convert.js";
 
 const RUN = fileURLToPath(new URL("./fixtures/fake_page.cjs", import.meta.url));
@@ -88,6 +89,8 @@ const WARM = [
   ["dm-names", [], { NAMES: "no-user" }],
   ["dm-extras", [], { BARE: "1" }],
   ["dm-extras", [], { ODD: "1" }],
+  ["dm-extras", [], { ODD: "one" }],
+  ["guild-names", [], { NAMES: "climb-skip", GONE: "1" }],
   ["auto"],
   ["auto", [], { DATE_BAD: "stop-at" }],
   ["auto", [], { DATE_BAD: "start-at" }],
@@ -134,6 +137,7 @@ const WARM = [
   ["dm", [], { BRIDGE: "1", JUMP: "e2e" }],
   ["dm", [], { BRIDGE: "1", JUMP: "during-run" }],
   ["dm", [], { BRIDGE: "1", JUMP: "rejump" }],
+  ["dm", [], { BRIDGE: "1", JUMP: "auto-mid-settle" }],
   ["dm", [], { BRIDGE: "1", JUMP: "discard-state" }],
   ["dm", [], { JUMP: "during-save" }],
   ["dm", [], { JUMP: "close-during-settle", NO_ROUTE: "1" }],
@@ -410,6 +414,11 @@ test("an embed, embed field or attachment that can't be read is left out and cou
   assert.match(text, /> embeds hole\n> \[not readable, so missing: 2 embeds or embed fields\]\n/);
   assert.match(text, /> passed on\n> \[not readable, so missing from the forward: 1 attachment, 1 embed or embed field\]\n/);
   assert.equal(text.match(/not readable/g).length, 7);
+  // the collector writes its own words, since it can't import unread(): the same ones
+  const one = await runPage("dm-extras", [], { ODD: "one" });
+  assert.deepEqual(unread(one.export), ["1 attachment", "1 embed or embed field"]);
+  assert.ok(one.status.includes(`; not readable, so missing from this save: ${unread(one.export).join(", ")}`), one.status);
+  assert.ok(status.includes(unread(d).join(", ")), status);
   // a save that read everything says nothing
   const whole = await runPage("dm-extras");
   assert.deepEqual([whole.export.attachments_unread, whole.export.embeds_unread], [0, 0]);
@@ -582,6 +591,12 @@ test("the wait before the first lookup is shown, announced and can be skipped", 
   assert.equal(skip.names.autoAfter, "Auto-scroll");
   assert.ok(skip.names.spoken.some((t) => /^Auto-scroll didn't go on: a date on the panel can't be read\.$/.test(t)), JSON.stringify(skip.names.spoken));
   assert.deepEqual(skip.focused, []);
+  // redrawn a minute later, the estimate has only the lookups left in it
+  assert.match(skip.names.minuteOn, /0 of 300, about 26 min left/);
+  // nor with the conversation closed meanwhile
+  const gone = (await runPage("guild-names", [], { NAMES: "climb-skip", GONE: "1" })).names;
+  assert.equal(gone.autoAfter, "Auto-scroll");
+  assert.ok(gone.spoken.includes("Auto-scroll didn't go on: the conversation is no longer open."), JSON.stringify(gone.spoken));
 });
 
 test("a reaction that comes in while names are asked for says so", async () => {
@@ -684,6 +699,7 @@ test("a pasted message link asks about the collected island, then jumps and star
   assert.match(page.status, /Handed to the export tab/);
   assert.match(page.status, /\b26 messages\b/, "the save holds the new chunk only — the discarded island is gone (25 loads + the anchor)");
   assert.match(page.status, /newest 2021-01-09/);
+  assert.ok(!page.spokenAll.some((s) => /didn't load in time/.test(s)), "the linked message loaded, so nothing says it didn't");
 });
 
 test("a jump during a climb asks, then discards, stops it and starts a fresh one from the anchor", async () => {
@@ -717,6 +733,13 @@ test("a Jump pressed mid-settle cancels it and the climb still runs whole", asyn
   assert.match(page.status, /Handed to the export tab/);
 });
 
+test("Auto-scroll pressed while a jump settles is stopped with Save still held", async () => {
+  const page = await runPage("dm", [], { BRIDGE: "1", JUMP: "auto-mid-settle" });
+  assert.equal(page.saveOffAtStop, true);
+  assert.match(page.status, /Handed to the export tab/);
+  assert.match(page.status, /\b26 messages\b/, "the jump's own climb ran whole");
+});
+
 test("closing the panel mid-settle ends the settle with it", async () => {
   const page = await runPage("dm", [], { JUMP: "close-during-settle", NO_ROUTE: "1" });
   assert.equal(page.removed, true);
@@ -739,6 +762,7 @@ test("when the route lands but the anchor never enters seen, the climb starts af
   assert.equal(page.sawRuns, 1, "one climb ran, not a stop-start stutter");
   assert.equal(page.start_at, "2021-01-09");
   assert.equal(page.saveDisabledAfter, false, "Save is usable again once the settle has ended");
+  assert.match(page.spokenAtClimb, /^Jumped, but the linked message didn't load in time/, "said, and still standing once the climb has started");
   assert.match(page.status, /Handed to the export tab/);
 });
 
@@ -766,6 +790,7 @@ test("the anchor rendering mid-grace is used: the climb starts from the link, st
   assert.equal(page.sawRuns, 1, "one climb ran");
   assert.equal(page.start_at, "2021-01-09", "start at filled from the link's day, not left empty");
   assert.match(page.status, /Handed to the export tab/);
+  assert.ok(!page.spokenAll.some((s) => /didn't load in time/.test(s)), "the linked message loaded, so nothing says it didn't");
 });
 
 test("the confirmed discard resets the whole chunk's provenance, not just its messages", async () => {

@@ -111,7 +111,14 @@ if (scenario === "dm-extras") {
       { id: snowflake(17), author: users.mod, content: "", poll: { ...question("When?"), expiry: "soon" } },
     );
   }
-  // ODD=1: embeds, embed fields and attachments that aren't lists, or have an empty entry
+  // ODD=1: embeds, embed fields and attachments that aren't lists, or have an empty entry;
+  // ODD=one: a single one of each. Its ids are BARE's too, so the two don't go together
+  if (process.env.ODD === "one") {
+    msgs.push(
+      { id: snowflake(16), author: users.mod, content: "a list in a list", embeds: [[]] },
+      { id: snowflake(17), author: users.mod, content: "a file hole", attachments: [null] },
+    );
+  }
   if (process.env.ODD === "1") {
     const card = { rawTitle: "Card", fields: [{ rawName: "a", rawValue: "b" }] };
     const file = { filename: "f.png", url: "https://cdn.discordapp.com/attachments/1/1/f.png" };
@@ -139,7 +146,7 @@ if (scenario === "dm-extras") {
 // person left a plain and a super reaction), climb (Save during an Auto-scroll, the last of
 // its 20 lookups bringing the long rest), climb-wait (Save in the pause after a step of an
 // Auto-scroll), climb-skip (Save in its long rest, as many reactions as cap, then Skip pressed
-// and a date gone bad),
+// a minute later and a date gone bad; with GONE=1, the conversation closed instead),
 // changed (since the messages were read more people left the first reaction, and the
 // others were taken back; changed-loaded: a list the page already held says so;
 // changed-again: Save pressed twice), new (a
@@ -293,13 +300,17 @@ if (NAMED) {
   }
 }
 const statusAnnouncements = [];
+let onAnnounce = null;
 const el = (props = {}) => {
   const obj = {
     style: {}, children: [], _text: "", value: "",
     get textContent() { return this._text; },
     set textContent(v) {
       this._text = String(v);
-      if (this.id === "leket-status-live" && this._text !== "") statusAnnouncements.push(this._text);
+      if (this.id === "leket-status-live" && this._text !== "") {
+        statusAnnouncements.push(this._text);
+        if (onAnnounce) onAnnounce(this._text);
+      }
     },
     appendChild(c) { if (c && typeof c === "object") c.parentElement = this; this.children.push(c); return c; },
     contains(node) { for (let p = node; p; p = p.parentElement) if (p === this) return true; return false; },
@@ -382,7 +393,7 @@ const lis = msgs.map((m) => el({
 // delay before each Auto-scroll step is recorded in `paces`.
 const AUTO = scenario === "auto";
 // the JUMP variants whose settle loop starts a real climb need the same scroller wiring AUTO gets; NAMES=climb too
-const JUMP_CLIMB = ["e2e", "during-run", "rejump", "discard-state", "stall", "save-race", "late-anchor"].includes(process.env.JUMP) || NAMES.startsWith("climb");
+const JUMP_CLIMB = ["e2e", "during-run", "rejump", "discard-state", "stall", "save-race", "late-anchor", "auto-mid-settle"].includes(process.env.JUMP) || NAMES.startsWith("climb");
 const AUTO_LOADS = Number(process.env.AUTO_LOADS_COUNT) || 25;
 let loads = 0, vnow = Date.UTC(2021, 1, 1);
 const paces = [], restNotes = [], restLoads = [];
@@ -775,6 +786,11 @@ const sandbox = {
   setTimeout: AUTO ? virtualSetTimeout
     : (f, ms, ...rest) => {
       if (NAMED) nameLog.waits.push(ms);
+      // Save's 1 s wait lasts until the scenario ends it, however slow the machine
+      if (ms === 1000 && process.env.AUTO_DURING_BAR_WAIT === "1" && process.env.STOP_AT) {
+        endBarWait = f;
+        return undefined;
+      }
       return setTimeout(f, Math.max(1, Math.round(ms * SCALE)), ...rest);
     },
   clearTimeout,
@@ -809,6 +825,12 @@ if (process.env.JUMP_SKEW === "1") {
   sandbox.Date = class extends RealDate {
     static now() { return RealDate.now() + (RealDate.now() > armAt ? 21000 : 0); }
   };
+}
+// climb-skip moves the page's clock on by `later` ms
+let endBarWait = null, later = 0;
+if (NAMES === "climb-skip") {
+  const RealDate = Date;
+  sandbox.Date = class extends RealDate { static now() { return RealDate.now() + later; } };
 }
 // JUMP_INTENT=1 seeds a fresh own-channel intent; =foreign one pointing at another
 // conversation; =stale one older than the 10-minute window. Only the first fills
@@ -967,7 +989,8 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
       const d = JSON.parse(posted.data.json);
       return { sawRuns: saw, status: statusLine().textContent, start_at: d.start_at,
         startAt: dateBox("start-at").value, intentAfter: intent(), jumpError: jumpErr(),
-        pathname: sandbox.location.pathname, routed: routed.length, assignTo: assigns.at(-1) ?? null };
+        pathname: sandbox.location.pathname, routed: routed.length, assignTo: assigns.at(-1) ?? null,
+        spokenAll: statusAnnouncements };
     };
     if (process.env.JUMP === "during-run") {
       // a climb already going (empty date fields: it climbs toward the very start, so
@@ -1009,6 +1032,26 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
         "__reactFiber$x": { memoizedProps: { message: jumped }, return: null } }));
       await mutated();
       return void process.stdout.write(JSON.stringify({ armedLabel, ...(await runAndSave()) }));
+    }
+    if (process.env.JUMP === "auto-mid-settle") {
+      // Auto-scroll pressed while the settle runs, in a hidden tab (so the settle's stop
+      // redraws the panel): Save must still be held as the settle stops that climb
+      jumpBox.value = link;
+      jumpBtn.onclick();
+      jumpBtn.onclick(); // the confirm: discard, route, settle in flight
+      await mutated(); // the old page is collected again, so Save has something to hold
+      fireVisibility(true);
+      autoButton().onclick();
+      let saveOffAtStop = null;
+      onAnnounce = (text) => { if (/^Auto-scroll stopped/.test(text)) saveOffAtStop = save.disabled; };
+      await sleep(100); // the fetch lands: the old page unmounts
+      const jumped = { id: target, author: users.alice, content: "jumped to" };
+      lis.push(el({ id: `chat-messages-${CHANNEL}-${jumped.id}`, parentElement: scrollEl,
+        "__reactFiber$x": { memoizedProps: { message: jumped }, return: null } }));
+      await mutated();
+      while (saveOffAtStop === null) await sleep(1);
+      fireVisibility(false);
+      return void process.stdout.write(JSON.stringify({ saveOffAtStop, ...(await runAndSave()) }));
     }
     if (process.env.JUMP === "e2e") {
       // the round-3 race: after the confirm, the route is a fetch away — the old page
@@ -1099,14 +1142,17 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
         "__reactFiber$x": { memoizedProps: { message: neighbour }, return: null } }));
       await mutated();
       // the settle's grace is 80 ticks (20 s); wait for the climb it starts on the landed page
-      let climbStarted = false;
+      let climbStarted = false, spokenAtClimb = null;
       for (let i = 0; i < 4000 && !climbStarted; i++) {
-        if (autoButton().textContent === "Stop") climbStarted = true;
+        if (autoButton().textContent === "Stop") {
+          climbStarted = true;
+          spokenAtClimb = statusLiveEl().textContent;
+        }
         await sleep(1);
       }
       const r = await runAndSave();
       return void process.stdout.write(JSON.stringify({
-        armedLabel, climbStarted, assignBefore: assigns.at(-1) ?? null,
+        armedLabel, climbStarted, spokenAtClimb, assignBefore: assigns.at(-1) ?? null,
         reloadLabel: /^Jump and discard/.test(jumpBtn.textContent) ? jumpBtn.textContent : null,
         saveDisabledAfter: save.disabled, // the settle is over: Save must be back (review #368 r2)
         pathname: sandbox.location.pathname, ...r,
@@ -1289,6 +1335,7 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
     if (process.env.STOP_AT) {
       while (auto.textContent !== "Auto-scroll") await new Promise((r) => setTimeout(r, 1));
       statusAfterAutoFinishDuringWait = st.textContent;
+      endBarWait();
     }
     await savingP;
     const statusAfterSave = st.textContent;
@@ -1321,7 +1368,11 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
   const first = save.onclick();
   if (NAMED) nameLog.start = statusLine().textContent;
   if (NAMES === "climb-skip") {
-    breakDate("start-at");
+    later = 60000;
+    await mutated();
+    nameLog.minuteOn = statusLine().textContent;
+    if (process.env.GONE === "1") lis.length = 0;
+    else breakDate("start-at");
     skipButton().click();
     await first;
     nameLog.autoAfter = autoButton().textContent;

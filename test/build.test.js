@@ -885,6 +885,9 @@ test("a Discord notice with nothing to show says what it is instead of an empty 
     e.messages = [{ ...e.messages[0], text: "", attachments: [], embeds: [], type }];
     assert.doesNotMatch(render(e, [], { timeZone: "UTC" }), /a Discord notice/, String(type));
   }
+  // nor does one that had something Discord's record of it didn't let us read
+  e.messages = [{ ...e.messages[0], type: 7, embeds_unread: 1 }];
+  assert.doesNotMatch(render(e, [], { timeZone: "UTC" }), /a Discord notice/);
 });
 
 test("the page shows reactions, stickers and polls in words, escaped, and a message of only those isn't bare", () => {
