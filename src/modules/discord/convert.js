@@ -19,6 +19,7 @@
 import { escapeHeading } from "../../lib/html-md.js";
 import { shown } from "../../lib/shown.js";
 import { plural } from "../../lib/plural.js";
+import { wordless } from "../../lib/wordless.js";
 
 // a snowflake id is past 2^53: compared as BigInt, never as a Number
 const byId = (a, b) => {
@@ -145,13 +146,13 @@ const voiceLine = (v) =>
 // a sticker's, emoji's or poll's words are someone else's: on one line, so a line break in
 // them can't pass for a line of the transcript
 const oneLine = (s) => squash(String(s ?? ""));
-const emoji = (e) => (e.emoji_id ? `:${oneLine(e.emoji)}:` : oneLine(e.emoji) || "(unknown emoji)");
+const emoji = (e) => { const n = oneLine(e.emoji); return n ? (e.emoji_id ? `:${n}:` : n) : "(unknown emoji)"; };
 const saver = (me, count) => (!me ? "" : count === 1 ? " (the saver)" : " (incl. the saver)");
-const pollLines = (p) => [
+const pollLines = (p, local) => [
   `[poll: ${oneLine(p.question) || "no question"}]`,
   ...(p.answers || []).map((a) => `- ${[a.emoji && emoji(a), oneLine(a.text)].filter(Boolean).join(" ") || "(no text)"}: `
     + `${a.votes == null ? "votes not known" : plural(a.votes, "vote")}${saver(a.me, a.votes)}`),
-  `[poll ${p.finalized ? "closed" : "still open or being counted when saved"}${p.multiple ? "; more than one answer allowed" : ""}]`,
+  `[poll ${p.finalized ? "closed" : `still open or being counted when saved${Number.isFinite(Date.parse(p.ends)) ? `; set to close ${local(p.ends).stamp}` : ""}`}${p.multiple ? "; more than one answer allowed" : ""}]`,
 ];
 const cell = (s) => String(s ?? "").replace(/\|/g, "\\|");
 // a gap's ends in minutes, or in seconds (or milliseconds) when the ends need them, so
@@ -205,8 +206,7 @@ export function render(conv, { base, by = conv.isDm ? "none" : "month", title = 
         let q = squash(r.text || "");
         // 80 characters, not UTF-16 units: an emoji is never cut in half
         if ([...q].length > 80) q = `${[...q].slice(0, 80).join("")}…`;
-        const thing = r.poll ? "poll" : r.stickers?.length && !r.attachments?.length ? "sticker" : "attachment";
-        out.push(q ? `[reply to ${name(r)}: '${q}']` : `[reply to ${name(r)}'s ${thing}]`);
+        out.push(q ? `[reply to ${name(r)}: '${q}']` : `[reply to ${name(r)}'s ${wordless(r)}]`);
       } else out.push("[reply to a message not in this export]");
     }
     if (m.text) out.push(...m.text.split("\n"));
@@ -216,7 +216,7 @@ export function render(conv, { base, by = conv.isDm ? "none" : "month", title = 
       if (v) out.push(voiceLine(v));
     }
     for (const s of m.stickers || []) out.push(`[sticker: ${oneLine(s.name) || "no name"}]`);
-    if (m.poll) out.push(...pollLines(m.poll));
+    if (m.poll) out.push(...pollLines(m.poll, local));
     const tags = embeds ? (m.embeds || []).map((e) => `[embed: ${e.title || e.type || "no title"}]`) : [];
     if (!out.length) out.push(tags.length ? tags.join(" ") : `[no text; message type ${m.type ?? "unknown"}]`);
     else if (tags.length) out[out.length - 1] = `${out[out.length - 1]} ${tags.join(" ")}`.trim();

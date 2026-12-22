@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, fetchFile, restBetweenFiles } from "../src/lib/build.js";
-import { FOLDER, attachmentList, fetchable, fileName, needsParts, saveName } from "../src/lib/files.js";
+import { FOLDER, STICKER_CAP, attachmentList, fetchable, fileName, needsParts, saveName } from "../src/lib/files.js";
 import { PART_LIMIT } from "../src/lib/zip.js";
 import { render } from "../src/lib/render.js";
 
@@ -893,7 +893,7 @@ test("the page shows reactions, stickers and polls in words, escaped, and a mess
   const blank = { ...m, text: "", attachments: [], embeds: [], edited: false, reactions: [], stickers: [], poll: null };
   const answer = (over) => ({ text: null, votes: 0, me: false, ...over });
   e.messages = [
-    { ...blank, id: "1", text: "hi", reactions: [{ emoji: "👍", count: 3, me: true }, { emoji: "<b>", emoji_id: "3", count: 1, me: true }, { emoji: null, count: 2, me: false }] },
+    { ...blank, id: "1", text: "hi", reactions: [{ emoji: "👍", count: 3, me: true }, { emoji: "<b>", emoji_id: "3", count: 1, me: true }, { emoji: null, emoji_id: "4", count: 2, me: false }] },
     { ...blank, id: "2", type: 7, stickers: [{ id: "7", name: "<i>Hi", format_type: 1 }] },
     { ...blank, id: "3", type: 7, poll: { question: "<u>Lunch?", multiple: true, ends: "2021-01-05T12:00:00.000Z", finalized: false,
       answers: [answer({ text: "Soup", emoji: "🍲", votes: 1, me: true }), answer({ text: "<s>", votes: 2 }), answer({ votes: null })] } },
@@ -904,7 +904,7 @@ test("the page shows reactions, stickers and polls in words, escaped, and a mess
   const html = render(e, [], { timeZone: "UTC" });
   const row = (id) => html.slice(html.indexOf(`id="m${id}"`)).split('<div class="msg')[0];
   assert.ok(row(1).includes('<ul class="reactions" aria-label="Reactions"><li>👍 3 (including you)</li><li>:&lt;b&gt;: 1 (you)</li><li>unknown emoji 2</li></ul>'), row(1));
-  assert.ok(row(2).includes('Sticker: &lt;i&gt;Hi <em>(image not saved)</em>') && !row(2).includes("a Discord notice"), row(2));
+  assert.ok(row(2).includes('Sticker: &lt;i&gt;Hi <em>(picture not saved)</em>') && !row(2).includes("a Discord notice"), row(2));
   assert.ok(row(3).includes("&lt;u&gt;Lunch?") && !row(3).includes("a Discord notice"), row(3));
   assert.ok(row(3).includes("<li>🍲 Soup: 1 vote (you)</li><li>&lt;s&gt;: 2 votes</li><li>no text: votes not known</li>"), row(3));
   assert.match(row(3), /Not final when saved: set to close Jan 5, 2021, 12:00\sPM · more than one answer allowed/);
@@ -1059,4 +1059,83 @@ test("a press after a refused part's stop is the refusal's save, not the user's 
   assert.deepEqual(handed, [1, 2], "the refused part, then the manifest");
   assert.equal(r.userStopped, false, "the refusal got there first; the press did nothing");
   assert.equal(r.leftBehind, 3, "every attachment is the refusal's keep-out");
+});
+
+// a 1×1 picture and a one-line Lottie stand in for real stickers
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
+const MEDIA = "https://media.discordapp.net/stickers";
+const stickerExp = () => {
+  const e = exp();
+  const [m] = e.messages;
+  const row = (id, stickers, over = {}) => ({ ...m, id, text: "", attachments: [], embeds: [], stickers, ...over });
+  const st = (id, format_type, name = `s${id}`) => ({ id, name, format_type });
+  e.messages = [
+    row("1", [st("71", 1, "<i>Hi")]), row("2", [st("71", 1, "<i>Hi")]), row("3", [st("72", 2)]), row("4", [st("73", 3)]),
+    row("5", [], { forward_of: { message_id: "9" }, forwarded: [{ text: "", attachments: [], embeds: [], stickers: [st("74", 4)] }] }),
+    row("6", [st("75", 9)]), row("7", [st("../76", 1)]), row("8", [st(null, 1)]), row("9", [st("77", null)]),
+    row("10", [st("78", 1, null)], { attachments: [{ filename: "a.png", url: `${CDN}/10/a.png`, size: 1 }] }),
+  ];
+  return e;
+};
+const stickerRow = (html, id) => html.slice(html.indexOf(`id="m${id}"`)).split('<div class="msg')[0];
+
+test("a sticker is fetched once, from where Discord serves its format; one with no usable id or format isn't", () => {
+  const list = attachmentList(stickerExp());
+  assert.deepEqual(list.map((r) => [r.sticker, r.message_id, r.url, r.file]), [
+    ["71", "1", `${MEDIA}/71.png`, "sticker_71.png"], ["72", "3", `${MEDIA}/72.png`, "sticker_72.png"],
+    ["73", "4", "https://cdn.discordapp.com/stickers/73.json", "sticker_73.json"],
+    ["74", "5", `${MEDIA}/74.gif`, "sticker_74.gif"], ["78", "10", `${MEDIA}/78.png`, "sticker_78.png"],
+    [undefined, "10", `${CDN}/10/a.png`, "2021-01-01_10_0_a.png"],
+  ]);
+  assert.ok(list.every((r) => fetchable(r.url)));
+});
+
+test("a sticker's unknown size doesn't stream a save: its cap counts instead", () => {
+  const list = attachmentList(stickerExp());
+  assert.equal(needsParts(list), false);
+  assert.equal(needsParts([...list, { url: `${CDN}/x` }]), true, "an attachment of unknown size still does");
+  assert.equal(needsParts(Array.from({ length: 1100 }, () => ({ cap: STICKER_CAP }))), true, "enough stickers fill a part");
+});
+
+test("sticker pictures land in the zip and on the page; one that couldn't be saved says why", async () => {
+  const calls = {};
+  const table = { [`${MEDIA}/71.png`]: PNG, "https://cdn.discordapp.com/stickers/73.json": "{}", [`${CDN}/10/a.png`]: "x" };
+  const status = { [`${MEDIA}/74.gif`]: 415, [`${MEDIA}/78.png`]: 404 };
+  const fetchFn = async (url) => {
+    calls[url] = (calls[url] || 0) + 1;
+    // 72 says it is larger than any sticker
+    if (url === `${MEDIA}/72.png`) return new Response("x", { headers: { "content-length": String(STICKER_CAP + 1) } });
+    return status[url] ? new Response("", { status: status[url] }) : new Response(table[url]);
+  };
+  const { parts, records } = await build(stickerExp(), { file: "x.json", fetchFn, wait: 0, gap: 0 });
+  const [z] = await unzip(parts);
+  assert.deepEqual(Object.keys(z).filter((n) => n.startsWith(FOLDER + "/")).sort(),
+    ["2021-01-01_10_0_a.png", "sticker_71.png", "sticker_73.json"].map((f) => `${FOLDER}/${f}`));
+  assert.ok(Object.values(calls).every((n) => n === 1), JSON.stringify(calls));
+  assert.deepEqual(records.filter((r) => r.error).map((r) => [r.sticker, r.error]), [
+    ["72", `larger than a sticker should be (over ${STICKER_CAP} bytes)`], ["74", "not served in this format (HTTP 415)"],
+    ["78", "link expired or gone (HTTP 404)"]]);
+  const html = render(stickerExp(), records, { timeZone: "UTC" });
+  const shown = `<figure class="sticker"><img loading="lazy" src="${FOLDER}/sticker_71.png" alt=""><figcaption>Sticker: &lt;i&gt;Hi</figcaption></figure>`;
+  assert.ok(stickerRow(html, 1).includes(shown) && stickerRow(html, 2).includes(shown), "shown at both messages that sent it");
+  assert.ok(stickerRow(html, 3).includes("Sticker: s72 <em>(picture not saved: larger than a sticker should be"));
+  assert.ok(stickerRow(html, 4).includes(`Sticker: s73 <em>(an animation this page can't play: <a href="${FOLDER}/sticker_73.json">its file</a>)</em>`));
+  assert.ok(stickerRow(html, 5).includes("Sticker: s74 <em>(picture not saved: not served in this format"));
+  for (const id of [6, 7, 8, 9]) assert.ok(stickerRow(html, id).includes("<em>(picture not saved)</em>"), String(id));
+  // a sticker on a message with an attachment isn't taken for one of its attachments
+  assert.equal(stickerRow(html, 10).match(/Sticker: no name/g).length, 1);
+  assert.ok(!stickerRow(html, 10).includes("a sticker with no name") && stickerRow(html, 10).includes('alt="a.png"'));
+  assert.ok(html.includes("3 sticker pictures could not be saved.") && !/attachments? could not be saved/.test(html));
+});
+
+test("the manifest names each sticker by its id, beside the attachments", async () => {
+  const fetchFn = async () => new Response(PNG);
+  const { parts } = await build(stickerExp(), { file: "x.json", fetchFn, wait: 0, gap: 0 });
+  const dir = mkdtempSync(join(process.env.CLAUDE_JOB_DIR ? join(process.env.CLAUDE_JOB_DIR, "tmp") : tmpdir(), "build-"));
+  const p = join(dir, "s.zip");
+  writeFileSync(p, Buffer.from(await parts[0].blob.arrayBuffer()));
+  const manifest = JSON.parse(execFileSync("python3", ["-I", "-c",
+    "import sys,zipfile; print(zipfile.ZipFile(sys.argv[1]).read('discord-attachments.json').decode())", p], { encoding: "utf8" }));
+  assert.deepEqual(manifest[0], { message_id: "1", sticker: "71", filename: "<i>Hi", file: "sticker_71.png" });
+  assert.ok(!("sticker" in manifest.at(-1)));
 });

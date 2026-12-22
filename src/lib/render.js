@@ -2,6 +2,7 @@
 // the saved attachments inline. It opens offline; nothing on it is fetched from the web.
 import { FOLDER } from "./files.js";
 import { plural, were } from "./plural.js";
+import { wordless } from "./wordless.js";
 
 export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -32,8 +33,11 @@ export function render(exp, records, { timeZone = "UTC", streamed = false } = {}
     return p ? p.nick || p.global_name || p.username : null;
   };
   const files = new Map();
+  // stickers by id: one file, shown at every message that sent it
+  const pictures = new Map();
   for (const r of records || []) {
-    const k = `${r.message_id}|${r.forwarded ?? ""}`;
+    if (r.sticker) { pictures.set(r.sticker, r); continue; }
+    const k =`${r.message_id}|${r.forwarded ?? ""}`;
     if (!files.has(k)) files.set(k, []);
     files.get(k).push(r);
   }
@@ -196,8 +200,19 @@ export function render(exp, records, { timeZone = "UTC", streamed = false } = {}
 
   // whose vote or reaction "you" is: the account the save was made from
   const you = (me, count) => (!me ? "" : count === 1 ? " (you)" : " (including you)");
-  const emojiText = (e) => (e.emoji_id ? `:${esc(e.emoji)}:` : esc(e.emoji) || "unknown emoji");
-  const stickers = (list) => (list || []).map((s) => `<div class="file">Sticker: ${esc(s.name || "no name")} <em>(image not saved)</em></div>`).join("");
+  const emojiText = (e) => (e.emoji_id && e.emoji ? `:${esc(e.emoji)}:` : esc(e.emoji) || "unknown emoji");
+  // the caption names the picture, so the picture's own alt stays empty; it also stands
+  // alone where a streamed save turned out not to get the file
+  const sticker = (s) => {
+    const label = `Sticker: ${esc(s.name || "no name")}`;
+    const r = pictures.get(String(s.id));
+    if (!r) return `<div class="file">${label} <em>(picture not saved)</em></div>`;
+    if (r.error) return `<div class="file missing">${label} <em>(picture not saved: ${esc(r.error)})</em></div>`;
+    const href = `${FOLDER}/${encodeURIComponent(r.file)}`;
+    if (IMAGE.test(r.file)) return `<figure class="sticker"><img loading="lazy" src="${href}" alt=""><figcaption>${label}</figcaption></figure>`;
+    return `<div class="file">${label} <em>(an animation this page can't play: <a href="${href}">its file</a>)</em></div>`;
+  };
+  const stickers = (list) => (list || []).map(sticker).join("");
   const poll = (p) => {
     if (!p) return "";
     const ends = p.ends && when(p.ends);
@@ -212,8 +227,6 @@ export function render(exp, records, { timeZone = "UTC", streamed = false } = {}
   };
   const reactions = (list) => (!(list || []).length ? "" : `<ul class="reactions" aria-label="Reactions">` +
     list.map((r) => `<li>${emojiText(r)} ${esc(r.count)}${you(r.me, r.count)}</li>`).join("") + `</ul>`);
-  // what a reply points at when that message has no words
-  const wordless = (r) => (r.poll ? "poll" : (r.stickers || []).length && !(r.attachments || []).length ? "sticker" : "attachment");
 
   const notes = [];
   if (!exp.reached_start) {
@@ -225,8 +238,10 @@ export function render(exp, records, { timeZone = "UTC", streamed = false } = {}
   const dom = messages.filter((m) => m.from_dom).length;
   if (dom) notes.push(`${plural(dom, "message")} ${were(dom)} saved from the page's text only (no author, no attachments).`);
   if (exp.forwards_without_snapshot) notes.push(`${esc(plural(exp.forwards_without_snapshot, "forwarded message"))} ${were(exp.forwards_without_snapshot)} saved without what was forwarded.`);
-  const failed = (records || []).filter((r) => r.error).length;
-  if (failed) notes.push(`${plural(failed, "attachment")} could not be saved.`);
+  const failed = (records || []).filter((r) => r.error);
+  const noPicture = failed.filter((r) => r.sticker).length;
+  if (failed.length > noPicture) notes.push(`${plural(failed.length - noPicture, "attachment")} could not be saved.`);
+  if (noPicture) notes.push(`${plural(noPicture, "sticker picture")} could not be saved.`);
   // a streamed save renders before its attachments are fetched, so it cannot know which
   // failed; the manifest part is the failure list
   if (streamed) notes.push("This page was written before its attachments were fetched: files missing here are listed in discord-attachments.json, in the save's final part.");
@@ -293,6 +308,7 @@ a{color:var(--accent)}.mention{color:var(--accent);font-weight:500}
 pre,code{background:var(--card);border-radius:4px;font:13px ui-monospace,monospace}pre{padding:8px;white-space:pre-wrap}code{padding:1px 4px}
 .img img{max-width:min(100%,520px);max-height:420px;border-radius:6px;margin-top:4px;display:block}
 video{max-width:min(100%,520px);margin-top:4px;display:block}
+.sticker{margin:4px 0 0}.sticker img{max-width:160px;max-height:160px;display:block}.sticker figcaption{font-size:12px;color:var(--muted)}
 .file{margin-top:4px}.missing{color:var(--warn)}
 .embed,.forward{border-left:4px solid var(--line);background:var(--card);border-radius:4px;padding:6px 10px;margin-top:4px;max-width:560px}
 .e-title{font-weight:600}.e-author,.e-footer,.f-label{font-size:12px;color:var(--muted)}.e-field{margin-top:4px}

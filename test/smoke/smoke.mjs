@@ -159,8 +159,11 @@ const discordExport = {
   channel: "smoke", guild_name: null,
   messages: [{ id: "10", datetime: "2021-01-01T10:00:00.000Z", author: "Alice", author_id: "1", nick: null,
     text: "a message with a file", reply_to: null, embeds: [],
-    attachments: [{ filename: "note.txt", url: ATTACHMENT, size: ATTACHMENT_BODY.length }] }],
+    attachments: [{ filename: "note.txt", url: ATTACHMENT, size: ATTACHMENT_BODY.length }],
+    stickers: [{ id: "71", name: "Hi", format_type: 1 }] }],
 };
+// the sticker's picture: Discord gives no size for it, which must not stream the save
+const STICKER = "https://media.discordapp.net/stickers/71.png";
 const html = (title) => `<!doctype html><html><head><title>${title}</title></head><body><p>${title}</p></body></html>`;
 // claude.ai: a /code page and a chat page for the popup to match, the session listing
 // (one new session, one the pasted known map marks unchanged) and the new one's events
@@ -667,6 +670,7 @@ const WEB = new Map([
   [SMOKE_IMG_F_HTTPS, { type: "image/png", body: SMOKE_PNG }],
   [DISCORD_DM, { type: "text/html", body: html("a discord dm") }],
   [ATTACHMENT, { type: "text/plain", body: ATTACHMENT_BODY }],
+  [STICKER, { type: "image/png", body: "sticker" }],
   [CLAUDE_CODE, { type: "text/html", body: html("a claude code page") }],
   [CLAUDE_CHAT, { type: "text/html", body: chatPage }],
   [`${ORG_API}ping`, { type: "application/json", body: "{}" }],
@@ -1389,6 +1393,9 @@ async function scenarios(cdp, downloads) {
         "import json,sys,zipfile; print(json.dumps(zipfile.ZipFile(sys.argv[1]).namelist()))", join(downloads, zips[0])], { encoding: "utf8" }));
       check(names.includes("discord-smoke-111.json"), "discord: the zip holds the messages json");
       check(names.some((n) => n.endsWith("note.txt")), `discord: the zip holds the attachment (names: ${names.join(", ")})`);
+      // reddened by dropping the sticker's cap from needsParts: the save then streams
+      check(names.includes("discord-attachments/sticker_71.png"), `discord: the same zip holds the sticker's picture (names: ${names.join(", ")})`);
+      check(zips[0] === "discord-smoke-111.zip", `discord: a sticker of unknown size leaves a small save in one zip (${zips[0]})`);
     }
   },
   // the cleanup: disarmed and unhooked whatever happened above — a discord block that

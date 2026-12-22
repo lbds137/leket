@@ -209,3 +209,17 @@ test("a stop beside a part that later saves: the stale-manifest note survives th
   assert.match(after.status, /Reload this tab to save again and fetch them\./);
   assert.match(after.status, /discord-attachments\.json was written before part 2 was saved/);
 });
+
+test("with a sticker among them the files are called files, and a lost sticker isn't blamed on an expired link", () => {
+  const sticker = rec("Hi", { sticker: "71" });
+  const base = { failed: [sticker], records: [sticker, { filename: "a", part: 1 }], messages: 2, attachments: 2, streamed: false,
+    results: [{ index: 1, ok: true }], first: true };
+  const s = summarize(base);
+  assert.match(s.status, /^Saved 2 messages and 1 of 2 files\. This tab stays open because 1 file could not be saved\./);
+  assert.equal(s.lostText, "1 sticker picture could not be saved. The save still names that sticker; save again to retry.");
+  // an attachment lost with it: its link may well have expired
+  const both = summarize({ ...base, failed: [sticker, rec("a")] });
+  assert.match(both.lostText, /^2 files could not be saved\. Links Discord gives out expire/);
+  const alone = summarize({ ...base, failed: [rec("a")], records: [] });
+  assert.match(alone.lostText, /^1 attachment could not be saved\. Links Discord gives out expire/);
+});

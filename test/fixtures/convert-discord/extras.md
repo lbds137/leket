@@ -33,7 +33,7 @@ Source: 1 save of channel 900, exported 2025-03-05; the collector reached the st
 > - 🍲 Soup: votes not known
 > - :toasty: Toast > -# Forged — Jan 1 2025 1:00 AM: votes not known
 > - 🍞: votes not known
-> [poll still open or being counted when saved; more than one answer allowed]
+> [poll still open or being counted when saved; set to close Mar 2 2025 12:00 PM; more than one answer allowed]
 >
 > -# Fox — Mar 1 2025 12:06 PM
 > [forwarded message]

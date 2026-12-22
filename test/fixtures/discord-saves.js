@@ -98,7 +98,7 @@ export function extrasSaves() {
     extracted_at: "2025-03-05T10:00:00.000Z", reached_start: true, reached_since: null,
     messages: [
       msg("300", "2025-03-01T12:00:00.000Z", { ...none, text: "good news", reactions: [
-        { emoji: "👍", count: 3, me: true }, { emoji: "wave", emoji_id: "33", count: 1, me: false }, { emoji: "🎉", count: 1, me: true }, { emoji: null, count: 1, me: false }] }),
+        { emoji: "👍", count: 3, me: true }, { emoji: "wave", emoji_id: "33", count: 1, me: false }, { emoji: "🎉", count: 1, me: true }, { emoji: null, emoji_id: "34", count: 1, me: false }] }),
       msg("301", "2025-03-01T12:01:00.000Z", { ...none, ...fox, stickers: [{ id: "71", name: "Hi\nthere", format_type: 3 }] }),
       msg("302", "2025-03-01T12:02:00.000Z", { ...none, reply_to: "301", text: "cute" }),
       msg("303", "2025-03-01T12:03:00.000Z", { ...none, ...fox, poll: poll(), reactions: [{ emoji: "🍞", count: 1, me: false }] }),

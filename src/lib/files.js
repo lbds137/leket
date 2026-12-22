@@ -51,24 +51,58 @@ export function fetchable(url) {
 
 // whether the attachments alone would not comfortably fit one part, so the save streams a
 // part at a time instead of building every part before any is downloaded. A size Discord
-// didn't give makes the estimate untrusted on its own, so the save streams; the 4 MiB per
-// unknown used in the export tab's disk warning lives there, not here. The margin leaves
-// room for the JSON, the page and zip overhead.
+// didn't give makes the estimate untrusted on its own, so the save streams, unless the
+// record has a cap the fetch enforces (a sticker), which then counts as its size; the
+// 4 MiB per unknown used in the export tab's disk warning lives there, not here. The
+// margin leaves room for the JSON, the page and zip overhead.
 export function needsParts(records, partLimit = PART_LIMIT) {
   if (!records.length) return false;
   let bytes = 0;
   for (const r of records) {
-    if (r.size == null) return true;
-    bytes += Number(r.size) + 128;
+    const most = r.size ?? r.cap;
+    if (most == null) return true;
+    bytes += Number(most) + 128;
   }
   return bytes > partLimit - 64 * 1024 * 1024;
 }
 
-// one entry per attachment: {message_id, filename, url, file, size?, forwarded?}; file is
-// the name inside FOLDER, size the bytes Discord said the file is (absent when it didn't
-// say — an old export, or an attachment kind without one)
+// The most a sticker's file may weigh. Discord doesn't say a sticker's size; the largest of
+// 34 of its own checked was 1,000,663 bytes. The fetch refuses a larger one.
+export const STICKER_CAP = 2 * 1024 * 1024;
+// Where Discord's own page gets a sticker from, by format_type: PNG, animated PNG, Lottie (an
+// animation described in JSON, not a picture), GIF. A sticker has no link in the message.
+const STICKERS = {
+  1: ["media.discordapp.net", "png"],
+  2: ["media.discordapp.net", "png"],
+  3: ["cdn.discordapp.com", "json"],
+  4: ["media.discordapp.net", "gif"],
+};
+
+// one entry per sticker, however often it was sent, under the first message it is in:
+// {message_id, sticker, filename, url, file, cap}. The id becomes part of a link and of a
+// file name, so anything but digits is left out, as is a format not known here: the page
+// keeps those stickers' names.
+function stickerList(exp) {
+  const out = new Map();
+  for (const m of exp.messages || []) {
+    for (const s of [...(m.stickers || []), ...(m.forwarded || []).flatMap((f) => f.stickers || [])]) {
+      const id = String(s.id ?? "");
+      const from = STICKERS[s.format_type];
+      if (!from || !/^\d+$/.test(id) || out.has(id)) continue;
+      const [host, ext] = from;
+      out.set(id, { message_id: m.id, sticker: id, filename: s.name || "a sticker with no name",
+        url: `https://${host}/stickers/${id}.${ext}`, file: `sticker_${id}.${ext}`, cap: STICKER_CAP });
+    }
+  }
+  return [...out.values()];
+}
+
+// every file a save fetches: the stickers first (few and small, so a save stopped early
+// still has them), then one entry per attachment: {message_id, filename, url, file, size?,
+// forwarded?}; file is the name inside FOLDER, size the bytes Discord said the file is
+// (absent when it didn't say — an old export, or an attachment kind without one)
 export function attachmentList(exp) {
-  const out = [];
+  const out = stickerList(exp);
   for (const m of exp.messages || []) {
     const day = String(m.datetime || "").slice(0, 10);
     const add = (list, mid, extra) => (list || []).forEach((a, n) => {
