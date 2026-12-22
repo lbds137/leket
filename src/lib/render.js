@@ -37,7 +37,7 @@ export function render(exp, records, { timeZone = "UTC", streamed = false } = {}
   const pictures = new Map();
   for (const r of records || []) {
     if (r.sticker) { pictures.set(r.sticker, r); continue; }
-    const k =`${r.message_id}|${r.forwarded ?? ""}`;
+    const k = `${r.message_id}|${r.forwarded ?? ""}`;
     if (!files.has(k)) files.set(k, []);
     files.get(k).push(r);
   }

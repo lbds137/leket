@@ -46,7 +46,11 @@ export const thingWord = (records) => (records.some((r) => r.sticker) ? "file" :
 // expiry warning doesn't apply. Nor does it to a sticker, whose address isn't a dated link.
 const lostText = (lost, allLeftOut, thing) => {
   if (allLeftOut) return `You stopped the save, so ${plural(lost.length, thing)} ${lost.length === 1 ? "was" : "were"} left out. Reload this tab to save again and fetch them.`;
-  if (lost.every((r) => r.sticker)) return `${plural(lost.length, "sticker picture")} could not be saved. The save still names ${lost.length === 1 ? "that sticker" : "those stickers"}; save again to retry.`;
+  if (lost.every((r) => r.sticker)) {
+    // one whose part was built but didn't download needs only that part again
+    const how = lost.every((r) => r.failedPart) ? "click the part above that didn't finish" : "save again";
+    return `${plural(lost.length, "sticker picture")} could not be saved. The save still names ${lost.length === 1 ? "that sticker" : "those stickers"}; ${how} to retry.`;
+  }
   return `${plural(lost.length, thing)} could not be saved. Links Discord gives out expire after about a day: reload the Discord tab and save again to retry them.`;
 };
 
