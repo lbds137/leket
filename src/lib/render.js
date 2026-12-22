@@ -225,8 +225,12 @@ export function render(exp, records, { timeZone = "UTC", streamed = false } = {}
         `${a.votes == null ? "votes not known" : esc(plural(a.votes, "vote"))}${you(a.me, a.votes)}</li>`).join("") +
       `</ul><div class="e-footer">${esc(foot)}</div></div>`;
   };
+  // who reacted, where the save asked; it asks for at most 100 of each kind, so a long
+  // list says how many it lacks
+  const reactors = (r) => (!r.by?.length ? "" : `: ${r.by.map((p) => esc(p.nick || p.name || p.username || "unknown")).join(", ")}`
+    + (r.count > r.by.length ? ` and ${esc(r.count - r.by.length)} more` : ""));
   const reactions = (list) => (!(list || []).length ? "" : `<ul class="reactions" aria-label="Reactions">` +
-    list.map((r) => `<li>${emojiText(r)} ${esc(r.count)}${you(r.me, r.count)}</li>`).join("") + `</ul>`);
+    list.map((r) => `<li>${emojiText(r)} ${esc(r.count)}${you(r.me, r.count)}${reactors(r)}</li>`).join("") + `</ul>`);
 
   const notes = [];
   if (!exp.reached_start) {
@@ -238,6 +242,8 @@ export function render(exp, records, { timeZone = "UTC", streamed = false } = {}
   const dom = messages.filter((m) => m.from_dom).length;
   if (dom) notes.push(`${plural(dom, "message")} ${were(dom)} saved from the page's text only (no author, no attachments).`);
   if (exp.forwards_without_snapshot) notes.push(`${esc(plural(exp.forwards_without_snapshot, "forwarded message"))} ${were(exp.forwards_without_snapshot)} saved without what was forwarded.`);
+  const unnamed = exp.reactor_names?.not_named;
+  if (unnamed) notes.push(`${esc(plural(unnamed, "reaction"))} ${were(unnamed)} saved without the names of who reacted.`);
   const failed = (records || []).filter((r) => r.error);
   const noPicture = failed.filter((r) => r.sticker).length;
   if (failed.length > noPicture) notes.push(`${plural(failed.length - noPicture, "attachment")} could not be saved.`);
@@ -312,7 +318,7 @@ video{max-width:min(100%,520px);margin-top:4px;display:block}
 .file{margin-top:4px}.missing{color:var(--warn)}
 .embed,.forward{border-left:4px solid var(--line);background:var(--card);border-radius:4px;padding:6px 10px;margin-top:4px;max-width:560px}
 .e-title{font-weight:600}.e-author,.e-footer,.f-label{font-size:12px;color:var(--muted)}.e-field{margin-top:4px}
-.reactions{list-style:none;display:flex;flex-wrap:wrap;gap:4px;margin:4px 0;padding:0;font-size:13px}.reactions li{border:1px solid var(--line);background:var(--card);border-radius:8px;padding:1px 7px}
+.reactions{list-style:none;display:flex;flex-wrap:wrap;gap:4px;margin:4px 0;padding:0;font-size:13px}.reactions li{overflow-wrap:anywhere;border:1px solid var(--line);background:var(--card);border-radius:8px;padding:1px 7px}
 </style></head><body><main>
 <header><h1>${esc(title)}</h1>
 <p>${plural(messages.length, "message")}${saved ? `, saved ${esc(stamp.format(saved))}` : ""} · times in ${esc(timeZone)}</p></header>

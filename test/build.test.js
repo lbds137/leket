@@ -910,6 +910,13 @@ test("the page shows reactions, stickers and polls in words, escaped, and a mess
   assert.match(row(3), /Not final when saved: set to close Jan 5, 2021, 12:00\sPM · more than one answer allowed/);
   assert.ok(row(4).includes("<em>sticker</em>") && row(5).includes("<em>poll</em>"));
   assert.ok(row(6).includes("Sticker: Passed on"));
+  // who reacted, by the name each goes by there; a save that lacks names says so
+  e.messages = [{ ...blank, id: "8", text: "x", reactions: [{ emoji: "👍", count: 4, me: true, by: [
+    { id: "1", username: "a", name: "A", nick: "<b>Nick" }, { id: "2", username: "b", name: "Bee", nick: null }, { id: "3", username: "c", name: null, nick: null }] }] }];
+  e.reactor_names = { not_named: 2 };
+  const named = render(e, [], { timeZone: "UTC" });
+  assert.ok(named.includes("<li>👍 4 (including you): &lt;b&gt;Nick, Bee, c and 1 more</li>"), named);
+  assert.match(named, /2 reactions were saved without the names of who reacted\./);
   // a notice with a reaction on it is still a notice
   assert.ok(row(7).includes("a Discord notice (type 7)") && row(7).includes("👋 1"));
   // a save from before has none of the fields, and shows none

@@ -8,7 +8,7 @@
 //   > [reply to Other: 'the first 80 characters…']
 //   > the text, line by line
 //   > [attachment: photo.png]
-//   > [reactions: 👍 3 (incl. the saver), :wave: 1]
+//   > [reactions: 👍 3 (incl. the saver; by Name, Other, Third), :wave: 1]
 // Stickers and polls get lines of their own, before the reactions.
 // Names are the account's display name unless --name maps its username to a label.
 // --embeds adds each message's embeds as `[embed: title]` at the end of its last line, so
@@ -35,6 +35,13 @@ const squash = (s) => s.split(/\s+/).filter(Boolean).join(" ");
 const filled = (kept, other) => {
   const out = { ...kept };
   for (const k of ["reactions", "stickers", "poll"]) if (out[k] === undefined && other[k] !== undefined) out[k] = other[k];
+  // who reacted, where only the other save asked: for the same emoji at the same count
+  if (out.reactions?.length && other.reactions?.length) {
+    out.reactions = out.reactions.map((r) => {
+      const same = r.by ? null : other.reactions.find((o) => o.by && o.emoji === r.emoji && o.emoji_id === r.emoji_id && o.count === r.count);
+      return same ? { ...r, by: same.by } : r;
+    });
+  }
   if (out.forwarded?.length && out.forwarded.length === other.forwarded?.length) {
     out.forwarded = out.forwarded.map((f, i) => (f.stickers === undefined && other.forwarded[i].stickers !== undefined
       ? { ...f, stickers: other.forwarded[i].stickers } : f));
@@ -148,6 +155,13 @@ const voiceLine = (v) =>
 const oneLine = (s) => squash(String(s ?? ""));
 const emoji = (e) => { const n = oneLine(e.emoji); return n ? (e.emoji_id ? `:${n}:` : n) : "(unknown emoji)"; };
 const saver = (me, count) => (!me ? "" : count === 1 ? " (the saver)" : " (incl. the saver)");
+// who reacted, where the save asked (at most 100 names of each kind, so some may be missing)
+const reactors = (r, name) => {
+  const by = r.by || [];
+  const who = by.length ? `by ${by.map((p) => oneLine(name(p))).join(", ")}${r.count > by.length ? ` and ${r.count - by.length} more` : ""}` : "";
+  const mine = !r.me ? "" : r.count === 1 ? "the saver" : "incl. the saver";
+  return mine || who ? ` (${[mine, who].filter(Boolean).join("; ")})` : "";
+};
 const pollLines = (p, local) => [
   `[poll: ${oneLine(p.question) || "no question"}]`,
   ...(p.answers || []).map((a) => `- ${[a.emoji && emoji(a), oneLine(a.text)].filter(Boolean).join(" ") || "(no text)"}: `
@@ -175,6 +189,7 @@ export function render(conv, { base, by = conv.isDm ? "none" : "month", title = 
   const at = new Map(msgs.map((m) => [m.id, local(m.datetime)]));
   const named = new Map(Object.entries(names));
   const name = (m) => (m.author_username != null && named.has(m.author_username) ? named.get(m.author_username) : m.author || "?");
+  const reactor = (p) => (p.username != null && named.has(p.username) ? named.get(p.username) : p.nick || p.name || p.username || "?");
   const index = new Map(msgs.map((m) => [m.id, m]));
   const what = conv.isDm ? "DM" : "channel";
   const ex = conv.extracted;
@@ -221,7 +236,7 @@ export function render(conv, { base, by = conv.isDm ? "none" : "month", title = 
     if (!out.length) out.push(tags.length ? tags.join(" ") : `[no text; message type ${m.type ?? "unknown"}]`);
     else if (tags.length) out[out.length - 1] = `${out[out.length - 1]} ${tags.join(" ")}`.trim();
     // last, under the embeds: they are about the message, not part of it
-    if (m.reactions?.length) out.push(`[reactions: ${m.reactions.map((r) => `${emoji(r)} ${r.count}${saver(r.me, r.count)}`).join(", ")}]`);
+    if (m.reactions?.length) out.push(`[reactions: ${m.reactions.map((r) => `${emoji(r)} ${r.count}${reactors(r, reactor)}`).join(", ")}]`);
     return out;
   };
 
