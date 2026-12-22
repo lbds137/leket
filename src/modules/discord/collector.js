@@ -19,6 +19,9 @@
 // A forwarded message keeps what was forwarded (text, attachments, embeds) in forwarded,
 // read from the message's snapshots; forwards_without_snapshot in the export counts
 // forwards whose snapshots weren't found (Discord's field names for them are a guess).
+// Reactions, stickers and polls are kept as Discord held them when the message was read: a
+// reaction's emoji, its count and whether the saver is in it (the page doesn't hold who
+// else reacted), a sticker's name (not its image), a poll's question, answers and votes.
 // In a server channel the export also lists the participants: each author's server
 // nickname and roles, from Discord's member stores (null where those can't be found).
 // Bars hiding a blocked or ignored user's messages are clicked open as they load; the
@@ -506,9 +509,52 @@
       return typeof t.toISOString === "function" ? t.toISOString() : new Date(String(t)).toISOString();
     } catch { return String(t); }
   };
+
+  // holes dropped: one odd entry must not stop the harvest
+  const listOf = (x) => (Array.isArray(x) ? x.filter(Boolean) : []);
+  // a custom emoji has an id and a name; a standard one is its own character, with no id
+  const emojiOf = (e) => ({ emoji: (e && e.name) || null, ...(e && e.id ? { emoji_id: String(e.id) } : {}) });
+  // the client's record: stickerItems, or stickers on an old message; the API: sticker_items
+  const stickersOf = (m) => [m.stickerItems, m.sticker_items, m.stickers].map(listOf).find((l) => l.length)
+    ?.map((s) => ({ id: s.id ? String(s.id) : null, name: s.name || null, format_type: s.format_type ?? null })) || [];
+  // The client keeps a poll's votes among the message's reactions: an entry with a vote
+  // count, whose emoji id is the answer's. They belong to the poll, not here.
+  const votesOf = (m) => (m.poll ? listOf(m.reactions).filter((r) => r.count_details?.vote != null) : []);
+  // the client's count leaves out super reactions (count_details.burst); the API's has them
+  // in it. Both give count_details, so the total is taken from there.
+  const reactionsOf = (m) => {
+    const votes = votesOf(m);
+    return listOf(m.reactions).filter((r) => !votes.includes(r)).map((r) => {
+      const d = r.count_details;
+      return { ...emojiOf(r.emoji), count: d ? (d.normal || 0) + (d.burst || 0) : r.count || 0, me: !!(r.me || r.me_burst) };
+    }).filter((r) => r.count > 0);
+  };
+  // votes is null where Discord gave no counts at all; an answer missing from counts that
+  // were given has none
+  const pollOf = (m) => {
+    const p = m.poll;
+    if (!p) return null;
+    const counts = new Map(listOf(p.results?.answer_counts).map((c) => [String(c.id), { votes: c.count || 0, me: !!c.me_voted }]));
+    for (const r of votesOf(m)) counts.set(String(r.emoji?.id), { votes: r.count_details.vote, me: !!r.me_vote });
+    const known = !!p.results || counts.size > 0;
+    return {
+      question: p.question?.text || null,
+      answers: listOf(p.answers).map((a) => ({
+        text: a.poll_media?.text || null,
+        ...(a.poll_media?.emoji ? emojiOf(a.poll_media.emoji) : {}),
+        ...(counts.get(String(a.answer_id)) || { votes: known ? 0 : null, me: false }),
+      })),
+      multiple: !!p.allow_multiselect,
+      ends: isoOf(p.expiry),
+      // Discord's final count is in; until then the votes are the tally at the time
+      finalized: !!p.results?.is_finalized,
+    };
+  };
+
   const forwardedOf = (m) => snapshotsOf(m).map((s) => {
     const x = (s && s.message) || s || {};
-    return { text: x.content || "", datetime: isoOf(x.timestamp), attachments: attachmentsOf(x), embeds: (x.embeds || []).map(embedOf) };
+    return { text: x.content || "", datetime: isoOf(x.timestamp), attachments: attachmentsOf(x), embeds: (x.embeds || []).map(embedOf),
+      stickers: stickersOf(x) };
   });
   const waitingForSnapshots = (rec) => !!rec.forward_of && !rec.forwarded.length;
 
@@ -540,6 +586,11 @@
           reply_to: (!forward && ref && ref.message_id) || null,
           attachments: attachmentsOf(m),
           embeds: (m.embeds || []).map(embedOf),
+          // absent on a from_dom row, and in saves from before 0.22.0: not collected,
+          // where an empty list or a null poll means there was none
+          reactions: reactionsOf(m),
+          stickers: stickersOf(m),
+          poll: pollOf(m),
           edited: !!(m.editedTimestamp || m.edited_timestamp),
           type: m.type,
           // a forward's source message, and what was forwarded (empty where the snapshots
@@ -1381,7 +1432,8 @@
         messages_after_start: afterStart,
         method:
           `Saved by the Leket collector on the open ${IS_DM ? "DM" : "server channel"}. ` +
-          "Text, author, attachments, embeds (their text fields), reply, forward and edit state come from the React message object; " +
+          "Text, author, attachments, embeds (their text fields), reactions, stickers, polls, reply, forward and edit state come from the React message object; " +
+          "reactions carry a count and whether the saver is in it, not who else reacted, and count as of when the message was read; sticker images are not saved. " +
           "datetime comes from the snowflake id. Rows marked from_dom used rendered text only. " +
           (IS_DM ? "A DM has no server nicknames or roles. "
             : `Server nicknames and roles come from Discord's own stores (found: ${memberData}), ` +

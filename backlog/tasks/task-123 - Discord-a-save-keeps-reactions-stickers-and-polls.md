@@ -1,0 +1,35 @@
+---
+id: TASK-123
+title: 'Discord: a save keeps reactions, stickers and polls'
+status: In Progress
+assignee: []
+created_date: '2026-12-22T17:41:00Z'
+labels:
+  - discord
+dependencies: []
+references:
+  - TASK-11
+priority: high
+type: feature
+ordinal: 138000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Reopens the first half of TASK-11, which left stickers, polls and reactions "out of scope until asked". Lila asked and approved it on 2026-12-22 09:58, before a big chunked export.
+
+A Discord save keeps, per message: reactions (emoji, count, whether the saver reacted), stickers (name, id, format) and polls (question, answers, votes, end). They show in the JSON, index.html and `leket convert discord`. Old saves convert byte for byte as before.
+
+Field names were read from Discord's public client bundle on 2026-12-22, not from a live signed-in page.
+
+Not included, each Lila's call: who reacted (the page object has no names; it would need extra requests) and downloading sticker images (unsized records force every such save into the streamed path).
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 The JSON, index.html and convert discord show reactions, stickers and polls
+- [ ] #2 Goldens for old saves are unchanged
+- [ ] #3 README says what is and isn't kept
+- [ ] #4 Live check: a short save of a conversation with a reaction, a sticker and a poll
+<!-- AC:END -->

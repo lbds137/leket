@@ -77,6 +77,7 @@ const WARM = [
   ["dm", [], { START_AT: "2021-01-08" }],
   ["dm", [], { DATE_BAD: "start-at" }],
   ["dm-forward"],
+  ["dm-extras"],
   ["auto"],
   ["auto", [], { DATE_BAD: "stop-at" }],
   ["auto", [], { DATE_BAD: "start-at" }],
@@ -317,7 +318,7 @@ test("a forward keeps what was forwarded; a reply is not a forward", async () =>
   assert.deepEqual(fwd.forward_of, { message_id: "77", channel_id: "88", guild_id: "99" });
   assert.deepEqual(fwd.forwarded, [{ text: "forwarded words", datetime: "2020-12-01T00:00:00.000Z",
     attachments: [{ filename: "f1.png", url: "https://cdn.discordapp.com/attachments/1/1/f1.png", size: 2000000 },
-      { filename: "g.png", url: "https://cdn.discordapp.com/attachments/1/1/g.png" }], embeds: [{ title: "Card" }] }]);
+      { filename: "g.png", url: "https://cdn.discordapp.com/attachments/1/1/g.png" }], embeds: [{ title: "Card" }], stickers: [] }]);
   assert.deepEqual(api.forwarded.map((f) => [f.text, f.datetime]), [["api form", "2020-12-02T00:00:00.000Z"]]);
   assert.deepEqual(bare.forwarded, []);
   // snapshots that arrive after the first read are picked up; the author isn't counted twice
@@ -326,6 +327,30 @@ test("a forward keeps what was forwarded; a reply is not a forward", async () =>
   // snapshots make a forward even where the reference gives no type
   assert.deepEqual([untyped.reply_to, untyped.forward_of.message_id, untyped.forwarded[0].text], [null, "81", "no type"]);
   assert.equal(d.forwards_without_snapshot, 1);
+});
+
+test("reactions, stickers and polls are kept, in the client's shape and the API's", async () => {
+  const d = (await runPage("dm-extras")).export;
+  const [liked, sticker, oldSticker, open, closed, unknown, fwd] = d.messages.slice(7);
+  // normal and super together, once, in both shapes; an entry nobody is left on is dropped
+  assert.deepEqual(liked.reactions, [{ emoji: "👍", count: 3, me: true }, { emoji: "wave", emoji_id: "33", count: 1, me: false }]);
+  assert.deepEqual(sticker.reactions, [{ emoji: "👍", count: 3, me: true }]);
+  assert.deepEqual([liked.stickers, liked.poll], [[], null]);
+  assert.deepEqual(sticker.stickers, [{ id: "71", name: "Hi there", format_type: 3 }]);
+  assert.deepEqual(oldSticker.stickers, [{ id: "72", name: "Old one", format_type: 1 }]);
+  assert.deepEqual(fwd.forwarded[0].stickers, [{ id: "73", name: "Passed on", format_type: 2 }]);
+  // the votes go to the poll's answers, and only the true reaction stays one
+  assert.deepEqual(open.reactions, [{ emoji: "🍞", count: 1, me: false }]);
+  assert.deepEqual(open.poll, { question: "Lunch?", answers: [
+    { text: "Soup", emoji: "🍲", votes: 2, me: true },
+    { text: "Toast", emoji: "toasty", emoji_id: "44", votes: 0, me: false },
+    { text: "Neither", votes: 1, me: false },
+  ], multiple: true, ends: "2021-01-12T00:00:00.000Z", finalized: false });
+  assert.deepEqual(closed.poll.answers.map((a) => [a.votes, a.me]), [[0, false], [4, true], [0, false]]);
+  assert.deepEqual([closed.poll.finalized, closed.poll.multiple, closed.poll.ends], [true, false, "2021-01-13T00:00:00.000Z"]);
+  assert.deepEqual(unknown.poll.answers.map((a) => a.votes), [null, null, null]);
+  // a message object without any of the fields had none
+  assert.deepEqual([d.messages[0].reactions, d.messages[0].stickers, d.messages[0].poll], [[], [], null]);
 });
 
 test("with the bridge's mark but no answer, Save downloads the JSON and says why", async () => {

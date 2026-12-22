@@ -16,7 +16,7 @@ import { build } from "../src/lib/build.js";
 import { ZipWriter } from "../src/lib/zip.js";
 import { readZipEntry, zipEntries } from "../src/lib/unzip.js";
 import { readDiscordSave } from "../bin/leket.js";
-import { channelSaves, dmSaves, dmVoice, ids } from "./fixtures/discord-saves.js";
+import { channelSaves, dmSaves, dmVoice, ids, extrasSaves } from "./fixtures/discord-saves.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const BIN = join(here, "..", "bin", "leket.js");
@@ -35,6 +35,33 @@ test("a DM split by year matches the golden files", () => {
   const files = fileMap(dmFiles());
   assert.deepEqual(Object.keys(files), ["dm-2024.md", "dm-2025.md"]);
   for (const [name, text] of Object.entries(files)) assert.equal(text, golden(name), name);
+});
+
+const extrasFile = (saves) => render(mergeSaves(saves), { base: "extras", timeZone: "UTC", embeds: true })[0].text;
+
+test("reactions, stickers and polls match the golden file, their words kept on one line", () => {
+  const text = extrasFile([extrasSaves().now]);
+  assert.equal(text, golden("extras.md"));
+  assert.ok(!/^> -# Forged/m.test(text), "a poll answer can't pass for a message's header");
+});
+
+test("merge: a save without reactions, stickers and polls takes them from one that has them, in either order", () => {
+  const { now, before } = extrasSaves();
+  const body = (t) => t.slice(t.indexOf("\n## "));
+  const alone = body(extrasFile([now]));
+  assert.equal(body(extrasFile([before, now])), alone);
+  assert.equal(body(extrasFile([now, before])), alone);
+  // both have them: the first save's stand, an empty list included
+  const later = { ...now, messages: now.messages.map((m) => ({ ...m, reactions: [{ emoji: "🆕", count: 9, me: false }] })) };
+  assert.equal(body(extrasFile([now, later])), alone);
+  // the old save alone converts as it did: nothing new on it
+  assert.doesNotMatch(extrasFile([before]), /reactions|sticker|poll/);
+  // the saves given aren't changed by the merge
+  assert.deepEqual(before, extrasSaves().before);
+  // a copy whose forward came out empty is replaced, and still gives what the other lacks
+  const [m] = before.messages.filter((x) => x.forwarded);
+  const merged = mergeSaves([{ ...now, messages: [{ ...m, forwarded: [], reactions: [{ emoji: "👍", count: 1, me: false }] }] }, { ...before, messages: [m] }]);
+  assert.deepEqual([merged.messages[0].forwarded.length, merged.messages[0].reactions.length], [1, 1]);
 });
 
 test("a server channel: monthly files, participants and index match the golden files", () => {

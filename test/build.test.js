@@ -887,6 +887,35 @@ test("a Discord notice with nothing to show says what it is instead of an empty 
   }
 });
 
+test("the page shows reactions, stickers and polls in words, escaped, and a message of only those isn't bare", () => {
+  const e = exp();
+  const [m] = e.messages;
+  const blank = { ...m, text: "", attachments: [], embeds: [], edited: false, reactions: [], stickers: [], poll: null };
+  const answer = (over) => ({ text: null, votes: 0, me: false, ...over });
+  e.messages = [
+    { ...blank, id: "1", text: "hi", reactions: [{ emoji: "👍", count: 3, me: true }, { emoji: "<b>", emoji_id: "3", count: 1, me: true }, { emoji: null, count: 2, me: false }] },
+    { ...blank, id: "2", type: 7, stickers: [{ id: "7", name: "<i>Hi", format_type: 1 }] },
+    { ...blank, id: "3", type: 7, poll: { question: "<u>Lunch?", multiple: true, ends: "2021-01-05T12:00:00.000Z", finalized: false,
+      answers: [answer({ text: "Soup", emoji: "🍲", votes: 1, me: true }), answer({ text: "<s>", votes: 2 }), answer({ votes: null })] } },
+    { ...blank, id: "4", reply_to: "2", text: "a" }, { ...blank, id: "5", reply_to: "3", text: "b" },
+    { ...blank, id: "6", forward_of: { message_id: "9" }, forwarded: [{ text: "", attachments: [], embeds: [], stickers: [{ id: "8", name: "Passed on", format_type: 1 }] }] },
+    { ...blank, id: "7", type: 7, reactions: [{ emoji: "👋", count: 1, me: false }] },
+  ];
+  const html = render(e, [], { timeZone: "UTC" });
+  const row = (id) => html.slice(html.indexOf(`id="m${id}"`)).split('<div class="msg')[0];
+  assert.ok(row(1).includes('<ul class="reactions" aria-label="Reactions"><li>👍 3 (including you)</li><li>:&lt;b&gt;: 1 (you)</li><li>unknown emoji 2</li></ul>'), row(1));
+  assert.ok(row(2).includes('Sticker: &lt;i&gt;Hi <em>(image not saved)</em>') && !row(2).includes("a Discord notice"), row(2));
+  assert.ok(row(3).includes("&lt;u&gt;Lunch?") && !row(3).includes("a Discord notice"), row(3));
+  assert.ok(row(3).includes("<li>🍲 Soup: 1 vote (you)</li><li>&lt;s&gt;: 2 votes</li><li>no text: votes not known</li>"), row(3));
+  assert.match(row(3), /Not final when saved: set to close Jan 5, 2021, 12:00\sPM · more than one answer allowed/);
+  assert.ok(row(4).includes("<em>sticker</em>") && row(5).includes("<em>poll</em>"));
+  assert.ok(row(6).includes("Sticker: Passed on"));
+  // a notice with a reaction on it is still a notice
+  assert.ok(row(7).includes("a Discord notice (type 7)") && row(7).includes("👋 1"));
+  // a save from before has none of the fields, and shows none
+  assert.doesNotMatch(render(exp(), [], { timeZone: "UTC" }), /Sticker:|Poll|<ul class="reactions"/);
+});
+
 test("an abort signal stops the stream save after the part in flight: the rest is leftBehind, the manifest still goes out", async () => {
   const big = "x".repeat(40000);
   const three = exp();
