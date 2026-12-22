@@ -3,6 +3,7 @@
 import { FOLDER } from "./files.js";
 import { plural, were } from "./plural.js";
 import { wordless } from "./wordless.js";
+import { unread } from "./unread.js";
 import { POLL_RESULT, isPollResult, outcome, pollResult } from "./poll-result.js";
 
 export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -252,6 +253,9 @@ export function render(exp, records, { timeZone = "UTC", streamed = false } = {}
   if (exp.forwards_without_snapshot) notes.push(`${esc(plural(exp.forwards_without_snapshot, "forwarded message"))} ${were(exp.forwards_without_snapshot)} saved without what was forwarded.`);
   const unnamed = exp.reactor_names?.not_named;
   if (unnamed) notes.push(`${esc(plural(unnamed, "reaction"))} ${were(unnamed)} saved without the names of who reacted.`);
+  if (unread(exp).length) notes.push(`Not readable, so missing from this save: ${esc(unread(exp).join(", "))}. Each message that lacks something says so.`);
+  // the same, at the message or forwarded copy it is missing from
+  const lacks = (x) => (unread(x).length ? `<div class="file missing"><em>not readable, so missing here: ${esc(unread(x).join(", "))}</em></div>` : "");
   const failed = (records || []).filter((r) => r.error);
   const noPicture = failed.filter((r) => r.sticker).length;
   if (failed.length > noPicture) notes.push(`${plural(failed.length - noPicture, "attachment")} could not be saved.`);
@@ -280,7 +284,7 @@ export function render(exp, records, { timeZone = "UTC", streamed = false } = {}
     const head = sameAuthor ? "" : `<div class="head"><span class="name">${esc(nameOf(m))}</span>` +
       `<span class="time">${d ? esc(clock.format(d)) : ""}</span></div>`;
     const fwd = (m.forwarded || []).map((f, k) => `<div class="forward"><div class="f-label">Forwarded</div>${text(f.text)}` +
-      listed(f.attachments, `${m.id}|${k}`) + stickers(f.stickers) + (f.embeds || []).map(embed).join("") + `</div>`).join("") +
+      listed(f.attachments, `${m.id}|${k}`) + stickers(f.stickers) + (f.embeds || []).map(embed).join("") + lacks(f) + `</div>`).join("") +
       (m.forward_of && !(m.forwarded || []).length ? `<div class="forward"><em>forwarded message: its content was not found</em></div>` : "");
     // a join, pin, call or boost notice carries no text of its own: say what it is rather
     // than leave a name over an empty bubble. Only Discord's documented system types: a
@@ -293,7 +297,7 @@ export function render(exp, records, { timeZone = "UTC", streamed = false } = {}
     body += `<div class="msg${sameAuthor ? " cont" : ""}" id="m${esc(m.id)}">${reply}${head}` +
       `<div class="text">${notice}${text(m.text)}${m.edited ? ' <span class="edited">(edited)</span>' : ""}</div>` +
       fwd + listed(m.attachments, `${m.id}|`) + stickers(m.stickers) + poll(m.poll) + noResult + (m.embeds || []).map(embed).join("") +
-      reactions(m.reactions) + `</div>`;
+      lacks(m) + reactions(m.reactions) + `</div>`;
     last = m;
   }
 

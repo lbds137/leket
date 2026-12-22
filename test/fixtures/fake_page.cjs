@@ -111,6 +111,23 @@ if (scenario === "dm-extras") {
       { id: snowflake(17), author: users.mod, content: "", poll: { ...question("When?"), expiry: "soon" } },
     );
   }
+  // ODD=1: embeds, embed fields and attachments that aren't lists, or have an empty entry
+  if (process.env.ODD === "1") {
+    const card = { rawTitle: "Card", fields: [{ rawName: "a", rawValue: "b" }] };
+    const file = { filename: "f.png", url: "https://cdn.discordapp.com/attachments/1/1/f.png" };
+    msgs.push(
+      { id: snowflake(16), author: users.mod, content: "embeds no list", embeds: { 0: card } },
+      { id: snowflake(17), author: users.mod, content: "embeds hole", embeds: [null, card, undefined] },
+      { id: snowflake(18), author: users.mod, content: "fields no list", embeds: [{ ...card, fields: "a" }] },
+      { id: snowflake(19), author: users.mod, content: "fields hole", embeds: [{ ...card, fields: [null, ...card.fields] }] },
+      { id: snowflake(20), author: users.mod, content: "files no list", attachments: { 0: file } },
+      { id: snowflake(21), author: users.mod, content: "files hole", attachments: [file, null] },
+      { id: snowflake(22), author: users.mod, content: "", messageReference: { type: 1, message_id: "83" },
+        messageSnapshots: [{ message: { content: "passed on", attachments: [null], embeds: [null, card] } }] },
+      { id: snowflake(23), author: users.mod, content: "none at all", embeds: null, attachments: undefined },
+      { id: snowflake(24), author: users.mod, content: "last" },
+    );
+  }
 }
 // dm-names | dm-group-names | guild-names: reactions whose names Save asks for, from a store
 // that answers as Discord's does (an event, once per key). NAMES picks how: silent (the

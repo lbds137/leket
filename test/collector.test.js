@@ -87,6 +87,7 @@ const WARM = [
   ["dm-names", [], { NAMES: "both" }],
   ["dm-names", [], { NAMES: "no-user" }],
   ["dm-extras", [], { BARE: "1" }],
+  ["dm-extras", [], { ODD: "1" }],
   ["auto"],
   ["auto", [], { DATE_BAD: "stop-at" }],
   ["auto", [], { DATE_BAD: "start-at" }],
@@ -375,6 +376,45 @@ test("a reaction without its count's parts, and a poll whose closing time can't 
   assert.deepEqual(bare.reactions, [{ emoji: "🙂", count: 2, me: true }, { emoji: "🙃", count: 1, me: false }]);
   assert.deepEqual([poll.poll.question, poll.poll.ends], ["When?", "soon"]);
   assert.ok(render(d, []).includes("Not final when saved"));
+});
+
+test("an embed, embed field or attachment that can't be read is left out and counted, and the Save finishes", async () => {
+  const { export: d, status } = await runPage("dm-extras", [], { ODD: "1" });
+  const odd = d.messages.slice(-9);
+  const card = { title: "Card", fields: [{ name: "a", value: "b" }] };
+  const file = { filename: "f.png", url: "https://cdn.discordapp.com/attachments/1/1/f.png" };
+  assert.deepEqual(odd.map((m) => [m.text, m.embeds, m.embeds_unread, m.attachments, m.attachments_unread]), [
+    ["embeds no list", [], 1, [], undefined],
+    ["embeds hole", [card], 2, [], undefined],
+    ["fields no list", [{ title: "Card" }], 1, [], undefined],
+    ["fields hole", [card], 1, [], undefined],
+    ["files no list", [], undefined, [], 1],
+    ["files hole", [], undefined, [file], 1],
+    ["", [], undefined, [], undefined],
+    ["none at all", [], undefined, [], undefined],
+    ["last", [], undefined, [], undefined],
+  ]);
+  const [fwd] = odd[6].forwarded;
+  assert.deepEqual([fwd.text, fwd.embeds, fwd.embeds_unread, fwd.attachments, fwd.attachments_unread], ["passed on", [card], 1, [], 1]);
+  // the whole save, forwarded copies included
+  assert.deepEqual([d.attachments_unread, d.embeds_unread], [3, 6]);
+  assert.match(status, /; not readable, so missing from this save: 3 attachments, 6 embeds or embed fields/);
+  const page = render(d, []);
+  assert.ok(page.includes("Not readable, so missing from this save: 3 attachments, 6 embeds or embed fields."));
+  const at = (m) => page.slice(page.indexOf(`id="m${m.id}"`)).split('<div class="msg')[0];
+  assert.ok(at(odd[0]).includes("not readable, so missing here: 1 embed or embed field<"));
+  assert.ok(at(odd[5]).includes("not readable, so missing here: 1 attachment<"));
+  assert.ok(at(odd[6]).includes("not readable, so missing here: 1 attachment, 1 embed or embed field<"));
+  assert.ok(!at(odd[8]).includes("not readable"));
+  const text = transcript(mergeSaves([d]), { base: "x", timeZone: "UTC" })[0].text;
+  assert.match(text, /> embeds hole\n> \[not readable, so missing: 2 embeds or embed fields\]\n/);
+  assert.match(text, /> passed on\n> \[not readable, so missing from the forward: 1 attachment, 1 embed or embed field\]\n/);
+  assert.equal(text.match(/not readable/g).length, 7);
+  // a save that read everything says nothing
+  const whole = await runPage("dm-extras");
+  assert.deepEqual([whole.export.attachments_unread, whole.export.embeds_unread], [0, 0]);
+  assert.ok(!whole.export.messages.some((m) => "embeds_unread" in m || "attachments_unread" in m));
+  assert.doesNotMatch(render(whole.export, []) + whole.status, /not readable/i);
 });
 
 // who reacted, by username, on the messages the -names scenarios add
