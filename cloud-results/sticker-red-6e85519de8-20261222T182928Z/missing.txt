@@ -1,0 +1,2 @@
+MISSING: smoke.out (that step never ran)
+MISSING: smoke.rc (that step never ran)

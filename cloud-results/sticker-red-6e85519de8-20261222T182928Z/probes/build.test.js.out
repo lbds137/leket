@@ -1,0 +1,76 @@
+✔ file names follow the Python fetcher's layout and stay under 240 bytes (8.204047ms)
+✔ a save streams when the attachments are big, or their sizes unknown (0.348069ms)
+✔ an expired link isn't retried; a network error is, then reported (104.669753ms)
+✔ maxBytes refuses a file that says or turns out to be larger, once, and lets go of its body (4.598118ms)
+✔ a download that stalls is dropped after the idle time, and the build goes on (204.207575ms)
+✔ a stop cuts a retry's back-off short and drops the try in flight (45.329292ms)
+✔ the zip holds the JSON, the page, the manifest and the files that came (78.007014ms)
+✔ without attachments, nothing is fetched and the page says so (40.314999ms)
+✔ a streamed page names the manifest as its failure list; a small save's page does not (1.93768ms)
+✔ past the part limit the save comes in numbered parts, the page in the first (57.768672ms)
+✔ streamed, the text part goes out first and the attachment parts follow, one part at a time (54.401908ms)
+✔ when the last attachment part fails, nothing is left behind: retrying that part completes the save (4.374364ms)
+✔ streamed with nothing fetched (every link gone), the text and the manifest still come out (41.922479ms)
+✔ a handed-off part's blob is released once its download is done, mid-build (3.400154ms)
+✔ onPart false stops the save: nothing downloads after the failed part, the manifest lists the rest (54.877909ms)
+✔ a fetch in flight when the save stops still counts as failed (46.298196ms)
+✔ streamed hand-offs gate the fetches: a failing worker waits, it does not churn on (5.226505ms)
+✔ streamed gate: a worker waking at the gate after others claimed the last record stops cleanly (167.243872ms)
+✔ a dead link answering while a part downloads parks its worker at the gate; the save still finishes (5.011459ms)
+✔ streamed build records a duplicate zip entry name on that record instead of rejecting the build (36.337232ms)
+✔ the page escapes what people wrote and shows Discord's markup readably (2.367387ms)
+✔ the page renders Discord's markdown subset while keeping code and edge cases literal (1.594375ms)
+✔ review follow-ups: sentinels, unclosed fences, bold links, CRLF, list type switch (1.673992ms)
+✔ ordered list start numbers, backslash escapes, backtick-bounded URLs, single-line fences and escaped note counts (5.87438ms)
+✔ attachments are fetched two at a time by default, each worker resting between files (6.306846ms)
+✔ a worker that finishes while the last file is still unclaimed rests, then finds nothing left (5.874658ms)
+✔ the default rest between files is 0.5-1 s (0.362219ms)
+✔ with no gap given, a worker rests at least half a second between files (517.105471ms)
+✔ a worker that rests past the last file stops there: an odd count with two workers (27.241559ms)
+✔ a stop landing during a worker's rest: nothing more is fetched after it (253.774054ms)
+✔ a stop landing while a worker sits in the part hand-off: nothing more is fetched after it (4.734916ms)
+✔ a stop reaches a worker retrying a 503: the manifest goes out without waiting the back-off (2.630397ms)
+✔ the save's name keeps the collector's shape and stays short enough for its zip parts (1.742379ms)
+✔ a Discord notice with nothing to show says what it is instead of an empty bubble (1.747969ms)
+✔ the page shows reactions, stickers and polls in words, escaped, and a message of only those isn't bare (1.684333ms)
+✔ an abort signal stops the stream save after the part in flight: the rest is leftBehind, the manifest still goes out (40.770681ms)
+✔ an abort during a small save keeps the readable save and lists every attachment unsaved (43.037164ms)
+✔ a signal already aborted before build() keeps the readable part and stops the rest (43.763764ms)
+✔ a stop while a part fails: the failed part keeps its failedPart marking (3.064618ms)
+✔ a press after a refused part's stop is the refusal's save, not the user's (review #369 r2) (1.575595ms)
+✔ a sticker is fetched once, from where Discord serves its format; one with no usable id or format isn't (0.832387ms)
+✖ a sticker's unknown size doesn't stream a save: its cap counts instead (1.659037ms)
+✔ sticker pictures land in the zip and on the page; one that couldn't be saved says why (45.053514ms)
+✔ the manifest names each sticker by its id, beside the attachments (40.116176ms)
+ℹ tests 44
+ℹ suites 0
+ℹ pass 43
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2117.293896
+
+✖ failing tests:
+
+test at test/build.test.js:1093:1
+✖ a sticker's unknown size doesn't stream a save: its cap counts instead (1.659037ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  true !== false
+  
+      at TestContext.<anonymous> (file:///home/user/leket/test/build.test.js:1095:10)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: true,
+    expected: false,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+rc=1
