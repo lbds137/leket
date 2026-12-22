@@ -1395,7 +1395,8 @@ async function scenarios(cdp, downloads) {
       check(names.some((n) => n.endsWith("note.txt")), `discord: the zip holds the attachment (names: ${names.join(", ")})`);
       // reddened by dropping the sticker's cap from needsParts: the save then streams
       check(names.includes("discord-attachments/sticker_71.png"), `discord: the same zip holds the sticker's picture (names: ${names.join(", ")})`);
-      check(zips[0] === "discord-smoke-111.zip", `discord: a sticker of unknown size leaves a small save in one zip (${zips[0]})`);
+      // the name the page gave its link: on disk this browser names files by id
+      check(first.startsWith("discord-smoke-111.zip"), `discord: a sticker of unknown size leaves a small save in one zip (${first})`);
     }
   },
   // the cleanup: disarmed and unhooked whatever happened above — a discord block that
