@@ -4,7 +4,7 @@ title: 'Discord: a save keeps reactions, stickers and polls'
 status: In Progress
 assignee: []
 created_date: '2026-12-22T17:41:00Z'
-updated_date: '2026-12-22T19:23:07Z'
+updated_date: '2026-12-22T20:45:55Z'
 labels:
   - discord
 dependencies: []
@@ -43,4 +43,6 @@ Not included, each Lila's call: who reacted (the page object has no names; it wo
 0.23.0 adds sticker pictures; the live check should include an ordinary server sticker and a GIF one if she has them, since those two addresses are read from Discord's client code and not fetched yet.
 
 0.24.0 (names of who reacted, TASK-127) is the version Lila's big export waits for. The live check now covers, in a server or group DM: names under a reaction someone else left, a poll, a PNG sticker and a GIF one, with attachments on. If no names come back, check first that Discord's getReactions returns a Map: the collector assumes it does.
+
+Live, 2026-12-22: a group DM save on 0.24.0 named every reaction, with matching counts, so getReactions answers as the collector expects. Still open for AC 4: a PNG and a GIF sticker, a poll, several people on one reaction, Skip names, a server. To see TASK-124's result message the trial needs a poll that has closed.
 <!-- SECTION:NOTES:END -->

@@ -1,11 +1,12 @@
 ---
 id: TASK-128
 title: >-
-  Discord names: names and count can be from different times; the wait before
-  the first lookup is silent
-status: To Do
+  Discord: a reaction's names and count can be from different times; the wait
+  before the first lookup is silent
+status: Done
 assignee: []
 created_date: '2026-12-22T19:23:06Z'
+updated_date: '2026-12-22T20:45:52Z'
 labels:
   - discord
 dependencies: []
@@ -24,6 +25,12 @@ From the round 2 review of PR 392 (0.24.0, merged); both can be noticed by whoev
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A save whose names and count disagree says why, or they agree
-- [ ] #2 The wait before the first lookup is shown and announced
+- [x] #1 A save whose names and count disagree says why, or they agree
+- [x] #2 The wait before the first lookup is shown, announced and counted in the time estimate
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+0.24.1: a whole answer gives the count along with the names; a list longer than the count raises it. A reaction everyone took back before the Save keeps its earlier count, unnamed, and the save says why.
+<!-- SECTION:NOTES:END -->

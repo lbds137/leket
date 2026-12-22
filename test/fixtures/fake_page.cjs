@@ -97,7 +97,20 @@ if (scenario === "dm-extras") {
     { id: snowflake(13), author: users.mod, content: "", poll: { ...question("Tea?"), expiry: null }, reactions: [] },
     { id: snowflake(14), author: users.mod, content: "", messageReference: { type: 1, message_id: "82" },
       messageSnapshots: [{ message: { content: "", attachments: [], embeds: [], stickerItems: [{ id: "73", name: "Passed on", format_type: 2 }] } }] },
+    // the message Discord posts when a poll closes, its fields as the client's record names them
+    { id: snowflake(15), type: 46, author: users.mod, content: "", messageReference: { type: 0, message_id: snowflake(12) },
+      embeds: [{ type: "poll_result", fields: Object.entries({ poll_question_text: "Dinner?", victor_answer_votes: "4", total_votes: "6",
+        victor_answer_id: "2", victor_answer_text: "Toast", victor_answer_emoji_id: "44", victor_answer_emoji_name: "toasty", victor_answer_emoji_animated: "false" })
+        .map(([rawName, rawValue]) => ({ rawName, rawValue, inline: false })) }] },
   );
+  // BARE=1: a reaction with no count_details, and a poll whose closing time can't be read
+  if (process.env.BARE === "1") {
+    msgs.push(
+      { id: snowflake(16), author: users.mod, content: "bare", reactions: [{ emoji: { id: null, name: "🙂" }, count: 2, me: true },
+        { emoji: { id: null, name: "🙃" }, count: 1, burst_count: 1, me: false }] },
+      { id: snowflake(17), author: users.mod, content: "", poll: { ...question("When?"), expiry: "soon" } },
+    );
+  }
 }
 // dm-names | dm-group-names | guild-names: reactions whose names Save asks for, from a store
 // that answers as Discord's does (an event, once per key). NAMES picks how: silent (the
@@ -107,9 +120,18 @@ if (scenario === "dm-extras") {
 // partial (the first list was loaded before, with fewer people than the count: no event),
 // live (the first list holds one who reacted meanwhile, and its answer still comes), both (one
 // person left a plain and a super reaction), climb (Save during an Auto-scroll, the last of
-// its 20 lookups bringing the long rest)
+// its 20 lookups bringing the long rest), climb-wait (Save in the pause after a step of an
+// Auto-scroll), climb-skip (Save in its long rest, as many reactions as cap, then Skip pressed
+// and a date gone bad),
+// changed (since the messages were read more people left the first reaction, and the
+// others were taken back; changed-loaded: a list the page already held says so;
+// changed-again: Save pressed twice), new (a
+// reaction comes in while the first lookup is out), no-bus (the
+// store has no dispatcher), no-user (the page doesn't say who the saver is), hidden (the tab
+// is in the background throughout)
 const NAMED = /-names$/.test(scenario);
 const NAMES = process.env.NAMES || "";
+const CHANGED = NAMES.startsWith("changed");
 const nameLog = { calls: [], open: 0, maxOpen: 0, waits: [], during: null };
 if (NAMED) {
   const n = (emoji, normal, burst, me, me_burst) => ({ emoji, count: normal, burst_count: burst, me, me_burst, count_details: { normal, burst } });
@@ -119,7 +141,7 @@ if (NAMED) {
         : [n({ id: null, name: "👍" }, NAMES === "partial" || NAMES === "live" ? 3 : 1, 1, false, true)]),
       n({ id: "33", name: "wave", animated: true }, 1, 0, false, false)] },
     { id: snowflake(9), author: users.mod, content: "mine alone", reactions: [n({ id: null, name: "🍞" }, 1, 0, true, false)] },
-    ...Array.from({ length: { cap: 305, climb: 17 }[NAMES] || 0 }, (_, i) => ({ id: String(BigInt(snowflake(10)) + BigInt(i)),
+    ...Array.from({ length: { cap: 305, climb: 17, "climb-skip": 305 }[NAMES] || 0 }, (_, i) => ({ id: String(BigInt(snowflake(10)) + BigInt(i)),
       author: users.alice, content: `m${i}`, reactions: [n({ id: null, name: "👍" }, 1, 0, false, false)] })),
   );
 }
@@ -192,21 +214,23 @@ if (scenario !== "guild-guildstore-roles") modules[7] = { exports: { default: ne
 if (NAMED) {
   const subs = {};
   const lists = new Map();
-  const reactors = { "👍:0": NAMES === "live" ? [users.mod, users.alice, users.left] : [users.mod],
-    "👍:1": NAMES === "same" ? [users.mod] : [users.alice], "wave:0": [users.left] };
+  const reactors = { "👍:0": NAMES === "changed-loaded" ? [users.alice, users.left] : NAMES === "live" || CHANGED ? [users.mod, users.alice, users.left] : [users.mod],
+    "👍:1": CHANGED ? [] : NAMES === "same" ? [users.mod] : [users.alice], "wave:0": CHANGED ? [] : [users.left] };
   nameLog.listeners = () => Object.values(subs).flat().length;
   class MessageReactionsStore extends Store {
     constructor() {
       super();
       this._dispatcher = { subscribe: (t, f) => { (subs[t] ||= []).push(f); },
         unsubscribe: (t, f) => { subs[t] = (subs[t] || []).filter((x) => x !== f); } };
+      if (NAMES === "no-bus") delete this._dispatcher;
     }
     getReactions(channelId, messageId, emoji, limit, type) {
       const key = `${messageId}:${emoji.name}:${emoji.id}:${type}`;
       if (lists.has(key)) return lists.get(key);
       const who = reactors[`${emoji.name}:${type}`];
       const started = (NAMES === "partial" || NAMES === "live") && nameLog.calls.length === 0;
-      const list = new Map(NAMES === "loaded" ? who.map((u) => [u.id, u]) : started ? [[users.mod.id, users.mod]] : []);
+      const held = NAMES === "loaded" || (NAMES === "changed-loaded" && nameLog.calls.length === 0);
+      const list = new Map(held ? who.map((u) => [u.id, u]) : started ? [[users.mod.id, users.mod]] : []);
       lists.set(key, list);
       nameLog.calls.push([messageId === snowflake(8) ? "8" : "x", emoji.name, emoji.id, limit, type]);
       nameLog.maxOpen = Math.max(nameLog.maxOpen, ++nameLog.open);
@@ -216,7 +240,15 @@ if (NAMED) {
         (subs.MESSAGE_REACTION_ADD_USERS || []).forEach((f) => f({ type: "MESSAGE_REACTION_ADD_USERS", channelId, messageId, emoji: { id: emoji.id, name: emoji.name }, reactionType: type, users: who }));
       };
       const nth = nameLog.calls.length;
-      if (NAMES === "loaded" || (NAMES === "partial" && nth === 1) || (NAMES.startsWith("silent") && nth === 2)) return list;
+      if (held || (NAMES === "partial" && nth === 1) || (NAMES.startsWith("silent") && nth === 2)) return list;
+      if (NAMES === "new" && nth === 1) {
+        const arrival = { id: snowflake(10), author: users.alice, content: "just in", reactions: [{ emoji: { id: null, name: "👍" }, count: 1, me: false }] };
+        lis.push(el({ id: `chat-messages-${CHANNEL}-${arrival.id}`, parentElement: null,
+          "__reactFiber$x": { memoizedProps: { message: arrival }, return: null } }));
+        observed.forEach((cb) => cb([{ target: document.body }]));
+        setTimeout(answer, 8);
+        return list;
+      }
       if (NAMES === "late" && nth === 1) nameLog.late = answer;
       else if ((NAMES === "skip" || NAMES === "close") && nth === 1) {
         setTimeout(() => {
@@ -235,7 +267,7 @@ if (NAMED) {
     }
   }
   class UserStore extends Store {
-    getCurrentUser() { return users.mod; }
+    getCurrentUser() { return NAMES === "no-user" ? undefined : users.mod; }
     getUser(id) { return Object.values(users).find((u) => u.id === id); }
   }
   for (const [i, C, n] of [[8, MessageReactionsStore, "MessageReactionsStore"], [9, ChannelStore, "ChannelStore"], [10, UserStore, "UserStore"]]) {
@@ -333,7 +365,7 @@ const lis = msgs.map((m) => el({
 // delay before each Auto-scroll step is recorded in `paces`.
 const AUTO = scenario === "auto";
 // the JUMP variants whose settle loop starts a real climb need the same scroller wiring AUTO gets; NAMES=climb too
-const JUMP_CLIMB = ["e2e", "during-run", "rejump", "discard-state", "stall", "save-race", "late-anchor"].includes(process.env.JUMP) || NAMES === "climb";
+const JUMP_CLIMB = ["e2e", "during-run", "rejump", "discard-state", "stall", "save-race", "late-anchor"].includes(process.env.JUMP) || NAMES.startsWith("climb");
 const AUTO_LOADS = Number(process.env.AUTO_LOADS_COUNT) || 25;
 let loads = 0, vnow = Date.UTC(2021, 1, 1);
 const paces = [], restNotes = [], restLoads = [];
@@ -1264,8 +1296,19 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
   const status = statusLine();
   const panel = status.textContent;
   // CLOSE=saved: Save is pressed twice, the second while the first is still under way
-  if (NAMES === "climb") autoButton().onclick();
+  if (NAMES.startsWith("climb")) autoButton().onclick();
+  // a second message loading means the pause after the first step has been set; climb-skip
+  // waits for the long rest, over as many reactions as cap has
+  while (NAMES === "climb-wait" ? loads < 2 : NAMES === "climb-skip" && autoButton().textContent === "Stop" && !/resting for up to a minute/.test(statusLine().textContent)) await new Promise((r) => setTimeout(r, 1));
+  if (NAMES === "hidden") fireVisibility(true);
   const first = save.onclick();
+  if (NAMED) nameLog.start = statusLine().textContent;
+  if (NAMES === "climb-skip") {
+    breakDate("start-at");
+    skipButton().click();
+    await first;
+    nameLog.autoAfter = autoButton().textContent;
+  }
   let saveOffDuringSave = null;
   if (CLOSE === "saved") {
     saveOffDuringSave = save.disabled === true;

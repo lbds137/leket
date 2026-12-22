@@ -3,6 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { render } from "../src/lib/render.js";
+import { mergeSaves, render as transcript } from "../src/modules/discord/convert.js";
 
 const RUN = fileURLToPath(new URL("./fixtures/fake_page.cjs", import.meta.url));
 // One page per (scenario, args, env): the same key always prints the same JSON, so each
@@ -81,8 +83,10 @@ const WARM = [
   ["dm-names"],
   ["dm-group-names"],
   ["guild-names"],
-  ...["silent", "silent-again", "late", "again", "skip", "close", "loaded", "cap", "partial", "live", "same", "climb"].map((NAMES) => ["guild-names", [], { NAMES }]),
+  ...["silent", "silent-again", "late", "again", "skip", "close", "loaded", "cap", "partial", "live", "same", "climb", "climb-wait", "climb-skip", "changed", "changed-loaded", "changed-again", "new", "no-bus", "hidden"].map((NAMES) => ["guild-names", [], { NAMES }]),
   ["dm-names", [], { NAMES: "both" }],
+  ["dm-names", [], { NAMES: "no-user" }],
+  ["dm-extras", [], { BARE: "1" }],
   ["auto"],
   ["auto", [], { DATE_BAD: "stop-at" }],
   ["auto", [], { DATE_BAD: "start-at" }],
@@ -336,7 +340,7 @@ test("a forward keeps what was forwarded; a reply is not a forward", async () =>
 
 test("reactions, stickers and polls are kept, in the client's shape and the API's", async () => {
   const d = (await runPage("dm-extras")).export;
-  const [liked, sticker, oldSticker, open, closed, unknown, fwd] = d.messages.slice(7);
+  const [liked, sticker, oldSticker, open, closed, unknown, fwd, result] = d.messages.slice(7);
   // normal and super together, once, in both shapes; an entry nobody is left on is dropped
   assert.deepEqual(liked.reactions, [{ emoji: "👍", count: 3, me: true }, { emoji: "wave", emoji_id: "33", count: 1, me: false }]);
   assert.deepEqual(sticker.reactions, [{ emoji: "👍", count: 3, me: true }]);
@@ -356,6 +360,21 @@ test("reactions, stickers and polls are kept, in the client's shape and the API'
   assert.deepEqual(unknown.poll.answers.map((a) => a.votes), [null, null, null]);
   // a message object without any of the fields had none
   assert.deepEqual([d.messages[0].reactions, d.messages[0].stickers, d.messages[0].poll], [[], [], null]);
+  // the message a closed poll leaves, from Discord's record to words in both outputs
+  assert.deepEqual([result.type, result.reply_to, result.poll], [46, closed.id, null]);
+  const page = render(d, []);
+  assert.ok(page.includes('<div class="e-author">Poll result</div><div class="e-title">Dinner?</div><div>Winner: :toasty: Toast (4 votes, 6 votes in all)</div>'));
+  const text = transcript(mergeSaves([d]), { base: "x", timeZone: "UTC" })[0].text;
+  assert.match(text, /> \[reply to Global Mod's poll\]\n> \[poll result: Dinner\?\]\n> - Winner: :toasty: Toast \(4 votes, 6 votes in all\)\n/);
+  assert.doesNotMatch(page + text, /poll_question_text|victor_|total_votes/);
+});
+
+test("a reaction without its count's parts, and a poll whose closing time can't be read, are kept", async () => {
+  const d = (await runPage("dm-extras", [], { BARE: "1" })).export;
+  const [bare, poll] = d.messages.slice(-2);
+  assert.deepEqual(bare.reactions, [{ emoji: "🙂", count: 2, me: true }, { emoji: "🙃", count: 1, me: false }]);
+  assert.deepEqual([poll.poll.question, poll.poll.ends], ["When?", "soon"]);
+  assert.ok(render(d, []).includes("Not final when saved"));
 });
 
 // who reacted, by username, on the messages the -names scenarios add
@@ -482,6 +501,69 @@ test("one Save asks at most 300 times, rests every 20, and says what it left", a
   assert.equal(n.waits.filter((ms) => ms >= 30000).length, 14);
   assert.deepEqual([d.reactor_names.not_named, d.reactor_names.why_missing], [8, "limit"]);
   assert.match(status, /8 reactions saved without names \(a save asks for at most 300: save again/);
+});
+
+test("the count comes from Discord's answer with the names, so the two agree", async () => {
+  // read as 2, one of them the saver's super reaction. By the Save the super one was gone and
+  // the plain one had three people, the saver among them; or, on the list the page already
+  // held, two people and not the saver
+  for (const [NAMES, me, who] of [["changed", true, ["mod_u", "alice_u", "left_u"]], ["changed-loaded", false, ["alice_u", "left_u"]]]) {
+    const { export: d, status } = await runPage("guild-names", [], { NAMES });
+    const [liked, wave] = d.messages[7].reactions;
+    assert.deepEqual([liked.count, liked.me, liked.by.map((p) => p.username), "by_more" in liked],
+      [who.length, me, who, false], NAMES);
+    // nobody is left on this one: what was read is kept, and the save says why it has no names
+    assert.deepEqual([wave.count, "by" in wave], [1, false], NAMES);
+    assert.deepEqual([d.reactor_names.not_named, d.reactor_names.why_missing], [1, "taken-back"], NAMES);
+    assert.match(status, /1 reaction saved without names \(they were taken back before Discord was asked/);
+  }
+  // the next Save has nothing left to ask, and still says why
+  const { export: d, names: n } = await runPage("guild-names", [], { NAMES: "changed-again" });
+  assert.deepEqual([n.calls.length, d.reactor_names.not_named, d.reactor_names.why_missing], [3, 1, "taken-back"]);
+});
+
+test("the wait before the first lookup is shown, announced and can be skipped", async () => {
+  // the few seconds between two steps are no rest, and aren't called one
+  const { names: n } = await runPage("guild-names", [], { NAMES: "climb-wait" });
+  assert.match(n.start, /0 of 3, about 1 min left\. Keep this tab open/);
+  assert.ok(n.spoken.some((t) => /^Asking Discord who reacted: 3 lookups, about 1 min\. Press Skip/.test(t)), JSON.stringify(n.spoken));
+  assert.equal(n.calls.length, 3);
+  // with nothing to wait for, no rest is claimed
+  const plain = (await runPage("guild-names")).names;
+  assert.match(plain.start, /0 of 3, about 1 min left\. Keep/);
+  assert.ok(plain.spoken.some((t) => /3 lookups, about 1 min\. Press Skip/.test(t)));
+  // Skip in that wait asks nothing. The climb can't go on over a date that can't be read:
+  // that is said, and focus stays where it was
+  const skip = await runPage("guild-names", [], { NAMES: "climb-skip" });
+  // the estimate has the scrolling's long rest in it: 300 lookups alone are 26 min
+  assert.match(skip.names.start, /0 of 300, about 27 min left — resting for up to a minute, to keep a person's pace\. Keep this tab open/);
+  assert.ok(skip.names.spoken.some((t) => /^Asking Discord who reacted: 300 lookups, about 27 min, after a rest of up to a minute\. Press Skip/.test(t)));
+  assert.deepEqual([skip.names.calls.length, skip.export.reactor_names.why_missing], [0, "skipped"]);
+  assert.equal(skip.names.autoAfter, "Auto-scroll");
+  assert.ok(skip.names.spoken.some((t) => /^Auto-scroll didn't go on: a date on the panel can't be read\.$/.test(t)), JSON.stringify(skip.names.spoken));
+  assert.deepEqual(skip.focused, []);
+});
+
+test("a reaction that comes in while names are asked for says so", async () => {
+  const { export: d, names: n, status } = await runPage("guild-names", [], { NAMES: "new" });
+  assert.equal(n.calls.length, 3);
+  assert.deepEqual([d.messages.length, d.reactor_names.not_named, d.reactor_names.why_missing], [10, 1, "new"]);
+  assert.match(status, /1 reaction saved without names \(they came in while names were being asked for/);
+});
+
+test("without Discord's dispatcher, or the saver's own record in a DM, nothing is asked and the save says so", async () => {
+  const bus = await runPage("guild-names", [], { NAMES: "no-bus" });
+  assert.deepEqual([bus.names.calls.length, bus.export.reactor_names.why_missing], [0, "not-found"]);
+  const dm = await runPage("dm-names", [], { NAMES: "no-user" });
+  assert.deepEqual([dm.names.calls.length, dm.export.reactor_names.why_missing], [0, "not-found"]);
+  // the other person's alone needs no record of the saver
+  assert.deepEqual(whoReacted(dm.export.messages), [[undefined, ["alice_u"]], [undefined]]);
+});
+
+test("names are asked for with the tab in the background too", async () => {
+  const { export: d, names: n } = await runPage("guild-names", [], { NAMES: "hidden" });
+  assert.deepEqual(n.calls, LOOKUPS);
+  assert.equal(d.reactor_names.not_named, 0);
 });
 
 test("with the bridge's mark but no answer, Save downloads the JSON and says why", async () => {

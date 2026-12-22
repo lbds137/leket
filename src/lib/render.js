@@ -3,6 +3,7 @@
 import { FOLDER } from "./files.js";
 import { plural, were } from "./plural.js";
 import { wordless } from "./wordless.js";
+import { POLL_RESULT, isPollResult, outcome, pollResult } from "./poll-result.js";
 
 export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -187,6 +188,7 @@ export function render(exp, records, { timeZone = "UTC", streamed = false } = {}
   // only web addresses become links: anything else (javascript:, data:) is shown as text
   const web = (u) => /^https?:\/\//i.test(String(u || ""));
   const embed = (e) => {
+    if (isPollResult(e)) return result(e);
     const title = e.title ? (web(e.url) ? `<a href="${esc(e.url)}">${esc(e.title)}</a>` : esc(e.title)) : "";
     return `<div class="embed">` +
       (e.author ? `<div class="e-author">${esc(e.author)}</div>` : "") +
@@ -213,6 +215,12 @@ export function render(exp, records, { timeZone = "UTC", streamed = false } = {}
     return `<div class="file">${label} <em>(an animation this page can't play: <a href="${href}">its file</a>)</em></div>`;
   };
   const stickers = (list) => (list || []).map(sticker).join("");
+  const answerText = (a) => [a.emoji && emojiText(a), esc(a.text)].filter(Boolean).join(" ") || "no text";
+  const result = (e) => {
+    const r = pollResult(e);
+    return `<div class="embed"><div class="e-author">Poll result</div>${r.question ? `<div class="e-title">${esc(r.question)}</div>` : ""}` +
+      `<div>${outcome(r, r.winner && answerText(r.winner))}</div></div>`;
+  };
   const poll = (p) => {
     if (!p) return "";
     const ends = p.ends && when(p.ends);
@@ -221,7 +229,7 @@ export function render(exp, records, { timeZone = "UTC", streamed = false } = {}
       p.multiple ? "more than one answer allowed" : "",
     ].filter(Boolean).join(" · ");
     return `<div class="embed"><div class="e-author">Poll</div><div class="e-title">${esc(p.question || "no question")}</div><ul>` +
-      (p.answers || []).map((a) => `<li>${[a.emoji && emojiText(a), esc(a.text)].filter(Boolean).join(" ") || "no text"}: ` +
+      (p.answers || []).map((a) => `<li>${answerText(a)}: ` +
         `${a.votes == null ? "votes not known" : esc(plural(a.votes, "vote"))}${you(a.me, a.votes)}</li>`).join("") +
       `</ul><div class="e-footer">${esc(foot)}</div></div>`;
   };
@@ -281,9 +289,10 @@ export function render(exp, records, { timeZone = "UTC", streamed = false } = {}
       && !(m.stickers || []).length && !m.poll;
     const notice = bare && NOTICE_TYPES.has(m.type)
       ? `<em>a Discord notice (type ${m.type}): its wording isn't saved</em>` : "";
+    const noResult = m.type === POLL_RESULT && !(m.embeds || []).some(isPollResult) ? result(null) : "";
     body += `<div class="msg${sameAuthor ? " cont" : ""}" id="m${esc(m.id)}">${reply}${head}` +
       `<div class="text">${notice}${text(m.text)}${m.edited ? ' <span class="edited">(edited)</span>' : ""}</div>` +
-      fwd + listed(m.attachments, `${m.id}|`) + stickers(m.stickers) + poll(m.poll) + (m.embeds || []).map(embed).join("") +
+      fwd + listed(m.attachments, `${m.id}|`) + stickers(m.stickers) + poll(m.poll) + noResult + (m.embeds || []).map(embed).join("") +
       reactions(m.reactions) + `</div>`;
     last = m;
   }

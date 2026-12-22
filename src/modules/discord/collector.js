@@ -757,7 +757,7 @@
       : Date.now() < restUntil ? " — resting for up to a minute so the history loads at a person's pace" : "";
     let next;
     if (naming) {
-      next = `Asking Discord who reacted: ${naming.done} of ${naming.total}, about ${minutes(naming.total - naming.done)} min left`
+      next = `Asking Discord who reacted: ${naming.done} of ${naming.total}, about ${minutes(naming.total - naming.done, naming.first)} min left`
         + (naming.resting ? " — resting for up to a minute, to keep a person's pace" : "") + ". Keep this tab open; Skip names saves without the rest.";
     } else if (savingWait) {
       next = "Opening blocked/ignored messages…" + liveNote;
@@ -1291,11 +1291,24 @@
       announce(`Auto-scroll stopped, ${seen.size} message${seen.size === 1 ? "" : "s"}.`);
       return;
     }
-    if (!scroller()) return alert("Open the conversation first, then press Auto-scroll again.");
+    const wrong = startAuto();
+    if (wrong === "closed") alert("Open the conversation first, then press Auto-scroll again.");
+    else if (wrong) wrong.focus();
+  });
+  // a climb the names phase held goes on without a press: whatever keeps it from starting is
+  // said, with no alert and no focus moved under someone reading something else
+  function resumeAuto() {
+    const wrong = startAuto();
+    if (wrong) announce(`Auto-scroll didn't go on: ${wrong === "closed" ? "the conversation is no longer open" : "a date on the panel can't be read"}.`);
+  }
+  // starts the climb and returns null, or what stands in its way: "closed" (no conversation
+  // on the page), or the first date field that can't be read
+  function startAuto() {
+    if (!scroller()) return "closed";
     // the reason shows under the fields, and focus goes to the first bad one; nothing
     // scrolls until both read (a bad "start at" is caught now, not after a long climb)
     const check = dateCheck();
-    if (check.first) return void check.first.focus();
+    if (check.first) return check.first;
     const hadHold = statusHold !== null;
     const heldKind = statusHold ? statusHold.kind : null;
     statusHold = null;
@@ -1306,7 +1319,7 @@
       pausedHidden = true;
       render();
       announce("Auto-scroll paused while this tab is in the background: switch back to continue.");
-      return;
+      return null;
     }
     const left = Math.max(0, nextStepAt - Date.now());
     const resting = (restCut || restOwed) && left > 0;
@@ -1323,7 +1336,8 @@
     if (!resting && !savingWait && heldKind !== "save") announce("");
     restCut = false;
     timer = setTimeout(step, left);
-  });
+    return null;
+  }
   // a stop during a rest or hidden pause drops the note at once; callers set statusHold + render after
   function stopAuto() {
     nudgePrev = null;
@@ -1411,10 +1425,13 @@
       nameStores.listening = true;
     } catch { nameStores.listening = false; }
   };
+  const saverUser = () => call(nameStores.users, "getCurrentUser");
+  const otherPerson = (channel) => call(nameStores.users, "getUser", listOf(channel.recipients)[0])
+    || listOf(channel.rawRecipients)[0];
   // names from what the page already holds, no request: a reaction that is the saver's
   // alone, and either person's in a one-to-one DM
   const knownNames = (r) => {
-    const mine = call(nameStores.users, "getCurrentUser");
+    const mine = saverUser();
     if (r.me && !mine) return null;
     const by = r.me ? [mine] : [];
     if (r.count > by.length) {
@@ -1427,7 +1444,7 @@
       if (ask.normal > 2 || ask.burst > 2) return null;
       const others = REACTION_KINDS.some(([k]) => ask[k] === 2 || (ask[k] === 1 && !ask.mine[k]));
       if (!others) return null;
-      const other = call(nameStores.users, "getUser", listOf(channel.recipients)[0]) || listOf(channel.rawRecipients)[0];
+      const other = otherPerson(channel);
       if (!other) return null;
       by.push(other);
     }
@@ -1436,14 +1453,28 @@
   // the lookups a reaction takes; its names are set once all of them are answered
   const lookupsOf = (m, r) => REACTION_KINDS.filter(([k]) => askOf.get(r)[k] > 0)
     .map(([k, kind]) => ({ messageId: m.id, emoji: askOf.get(r).emoji, kind, count: askOf.get(r)[k], key: keyOf(m.id, askOf.get(r).emoji, kind) }));
+  // every lookup answered whole, and nobody in any of them: taken back since the message was read
+  const takenBack = (m, r) => {
+    const got = lookupsOf(m, r).map((l) => answers.get(l.key));
+    return got.length > 0 && got.every((a) => a && a.whole && !a.people.length);
+  };
   const settleNames = (m, r) => {
     const got = lookupsOf(m, r).map((l) => [l, answers.get(l.key)]);
-    if (!got.length || !got.every(([, a]) => a)) return;
+    if (!got.length || !got.every(([, a]) => a) || takenBack(m, r)) return;
     r.by = [...new Map(got.flatMap(([, a]) => a.people).map((p) => [p.id, p])).values()];
-    // how many the lists lack, kept apart: someone in both kinds is counted twice and named
-    // once, so the count less the names would say more than are missing
-    const more = got.reduce((n, [l, a]) => n + (a.whole ? 0 : Math.max(0, l.count - a.people.length)), 0);
+    // the message was read earlier, maybe hours ago, and people come and go: a whole answer
+    // gives the count as well, and a list longer than the count raises it, so the two agree
+    const count = got.map(([l, a]) => (a.whole ? a.people.length : Math.max(l.count, a.people.length)));
+    r.count = count.reduce((n, c) => n + c, 0);
+    // how many the lists lack, taken list by list: someone in both kinds is counted twice and
+    // named once, so the count less the names would say more than are missing
+    const more = got.reduce((n, [, a], i) => n + count[i] - a.people.length, 0);
     if (more) r.by_more = more;
+    const mine = saverUser();
+    if (mine) {
+      const named = r.by.some((p) => p.id === String(mine.id));
+      r.me = named || (more > 0 && r.me);
+    }
   };
   const unnamed = () => [...seen.values()].sort((x, y) => (BigInt(x.id) < BigInt(y.id) ? -1 : 1))
     .flatMap((m) => (m.reactions || []).filter((r) => !r.by).map((r) => [m, r]));
@@ -1455,7 +1486,8 @@
     function done() { clearTimeout(t); if (naming) naming.wake = null; resolve(); }
     naming.wake = done;
   });
-  const minutes = (n) => Math.max(1, Math.round((n * 3 + Math.floor(n / REST_EVERY) * 45) / 60));
+  // n lookups and their rests, after a first wait of ms
+  const minutes = (n, ms) => Math.max(1, Math.round((n * 3 + Math.floor(n / REST_EVERY) * 45 + ms / 1000) / 60));
   // returns why names are missing (a NAMES_WHY key), or null
   async function nameReactors() {
     findNameStores();
@@ -1468,22 +1500,31 @@
     // a DM not known to be a group one is never asked about: one between two people was
     // promised no requests
     const channel = IS_DM ? call(nameStores.channels, "getChannel", CHANNEL) : null;
-    if (channel && channel.type === 1) return "unclear";
+    if (channel && channel.type === 1) return saverUser() && otherPerson(channel) ? "unclear" : "not-found";
     if (!nameStores.listening || (IS_DM && !channel)) return "not-found";
     const all = unnamed().flatMap(([m, r]) => lookupsOf(m, r)).filter((l) => l.emoji.name);
     const todo = all.filter((l) => !asked.has(l.key));
-    if (!todo.length) return all.length ? "no-answer" : "no-emoji";
+    if (!todo.length) return all.some((l) => !answers.has(l.key)) ? "no-answer" : all.length ? "taken-back" : "no-emoji";
     const total = Math.min(todo.length, NAMES_PER_SAVE);
     // one paced stream of requests at a time: a climb under way waits for this one
     const climbing = !!timer || pausedHidden;
     stopAuto();
-    naming = { done: 0, total, resting: false, skipped: false, wake: null };
+    // the scrolling's own pause is waited out first, and said when it is a long rest
+    const first = Math.max(0, nextStepAt - Date.now());
+    const resting = (restCut || restOwed) && first > 0;
+    naming = { done: 0, total, first, resting, skipped: false, wake: null };
     let why = null;
     skipBtn.style.display = "";
     render();
-    announce(`Asking Discord who reacted: ${total} ${total === 1 ? "lookup" : "lookups"}, about ${minutes(total)} min. Press Skip names to save without the rest.`);
+    announce(`Asking Discord who reacted: ${total} ${total === 1 ? "lookup" : "lookups"}, about ${minutes(total, first)} min`
+      + `${resting ? ", after a rest of up to a minute" : ""}. Press Skip names to save without the rest.`);
     try {
-      await nap(Math.max(0, nextStepAt - Date.now()));
+      await nap(first);
+      naming.first = 0;
+      if (naming.resting) {
+        naming.resting = false;
+        if (!closed) render();
+      }
       for (const l of todo.slice(0, total)) {
         if (closed || naming.skipped) break;
         asked.add(l.key);
@@ -1526,9 +1567,10 @@
       }
     }
     for (const [m, r] of unnamed()) settleNames(m, r);
-    if (climbing && !closed) autoBtn.click();
+    if (climbing && !closed) resumeAuto();
     return why || (todo.length > total ? "limit" : all.some((l) => !answers.has(l.key)) ? "no-answer"
       : unnamed().some(([m, r]) => lookupsOf(m, r).some((l) => l.emoji.name && !asked.has(l.key))) ? "new"
+      : unnamed().some(([m, r]) => takenBack(m, r)) ? "taken-back"
       : unnamed().length ? "no-emoji" : null);
   }
   let namesAsked = 0;
@@ -1537,6 +1579,7 @@
     limit: `a save asks for at most ${NAMES_PER_SAVE}: save again to name more`,
     skipped: "you skipped the rest",
     "no-emoji": "Discord gave no name for the emoji, so it can't be looked up",
+    "taken-back": "they were taken back before Discord was asked, so the count is the one read earlier",
     new: "they came in while names were being asked for: save again to name them",
     unclear: "Discord's page doesn't say which of you they are from",
     "not-found": "Leket couldn't find Discord's list of who reacted",
@@ -1624,7 +1667,7 @@
         method:
           `Saved by the Leket collector on the open ${IS_DM ? "DM" : "server channel"}. ` +
           "Text, author, attachments, embeds (their text fields), reactions, stickers, polls, reply, forward and edit state come from the React message object; " +
-          "reactions carry a count and whether the saver is in it, as of when the message was read, and in by who reacted, as Discord answered at the save (at most 100 names for each kind of reaction, by_more saying how many the list lacked; no by where it was not asked or did not answer: see reactor_names); a sticker is its name and id here, its picture is a file beside this one when the save had its attachments. " +
+          "reactions carry a count and whether the saver is in it, as of when the message was read, or of the save where Discord was asked who reacted, and in by who that was (at most 100 names for each kind of reaction, by_more saying how many the list lacked; no by where it was not asked or did not answer: see reactor_names); a sticker is its name and id here, its picture is a file beside this one when the save had its attachments. " +
           "datetime comes from the snowflake id. Rows marked from_dom used rendered text only. " +
           (IS_DM ? "A DM has no server nicknames or roles. "
             : `Server nicknames and roles come from Discord's own stores (found: ${memberData}), ` +

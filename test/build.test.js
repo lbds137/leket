@@ -923,6 +923,32 @@ test("the page shows reactions, stickers and polls in words, escaped, and a mess
   assert.doesNotMatch(render(exp(), [], { timeZone: "UTC" }), /Sticker:|Poll|<ul class="reactions"/);
 });
 
+test("the message a closed poll leaves reads in words, escaped, whatever its fields hold", () => {
+  const e = exp();
+  const [m] = e.messages;
+  const shown = (fields, over = {}) => {
+    const embeds = fields ? [{ type: "poll_result", fields: Object.entries(fields).map(([name, value]) => ({ name, value })) }] : [];
+    e.messages = [{ ...m, id: "1", type: 46, text: "", attachments: [], embeds, edited: false, ...over },
+      { ...m, id: "2", text: "ha", attachments: [], embeds: [], reply_to: "1" }];
+    const html = render(e, [], { timeZone: "UTC" });
+    assert.ok(html.includes("<em>poll result</em>"), "a reply to it says what it answers");
+    assert.doesNotMatch(html, /victor_|poll_question|total_votes|a Discord notice/);
+    return html.match(/Poll result<\/div>(.*?)<\/div><\/div>/s)[1];
+  };
+  const won = { poll_question_text: "<u>Lunch?", victor_answer_votes: "3", total_votes: "5", victor_answer_id: "1" };
+  assert.equal(shown({ ...won, victor_answer_text: "<b>Soup", victor_answer_emoji_name: "🍲" }),
+    '<div class="e-title">&lt;u&gt;Lunch?</div><div>Winner: 🍲 &lt;b&gt;Soup (3 votes, 5 votes in all)');
+  assert.match(shown({ ...won, victor_answer_emoji_name: "<i>", victor_answer_emoji_id: "44" }), /Winner: :&lt;i&gt;: \(/);
+  assert.match(shown(won), /Winner: no text \(3 votes, 5 votes in all\)$/);
+  // no answer won alone: Discord names no winner
+  assert.match(shown({ poll_question_text: "Q", victor_answer_votes: "1", total_votes: "2" }), /<div>No single winner \(the most any answer got: 1 vote, 2 votes in all\)$/);
+  assert.match(shown({ poll_question_text: "Q", victor_answer_votes: "0", total_votes: "0" }), /<div>No votes$/);
+  // counts that aren't counts are left out, and an embed without the fields, or none at all, says so
+  assert.match(shown({ ...won, victor_answer_text: "Soup", victor_answer_votes: "<b>", total_votes: "" }), /<div>Winner: Soup$/);
+  assert.equal(shown({ other: "x" }), "<div>The result isn't in this save");
+  assert.equal(shown(null), "<div>The result isn't in this save");
+});
+
 test("an abort signal stops the stream save after the part in flight: the rest is leftBehind, the manifest still goes out", async () => {
   const big = "x".repeat(40000);
   const three = exp();
