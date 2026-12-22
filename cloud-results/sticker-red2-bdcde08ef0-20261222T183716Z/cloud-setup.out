@@ -1,0 +1,65 @@
+== host
+vm
+4
+Ubuntu 24.04.5 LTS
+node: v22.24.0
+npm: 10.9.9
+git: /usr/bin/git
+python3: /usr/local/bin/python3
+openssl: /usr/bin/openssl
+pgrep: /usr/bin/pgrep
+free: /usr/bin/free
+unzip: /usr/local/bin/unzip
+curl: /usr/local/bin/curl
+node-v24.21.0-linux-x64.tar.gz: OK
+node: system was v22.24.0; installed v24.21.0 at /usr/local/lib/leket-cloud-node24 (node now reports v24.21.0)
+== installs (best effort)
+user root (uid 0)
+== env file /tmp/cloud-env.sh
+# written by .claude/cloud/setup.sh; source before running repo tools
+export PATH=/usr/local/lib/leket-cloud-node24/bin:"$PATH"
+== npm ci
+npm ci ok (added 2 packages in 2s)
+== oracle warmup
+oracle ok
+oracle warmup ok
+== test user (browser tier)
+smoke tree: bdcde08ef0630ac23791f29bb5c55ff58a9a305a
+playwright system deps ok
+b.zip: OK
+chromium 1248 (156.0.8078.4) installed from Chrome for Testing into /var/lib/leket-cloud-smoke/pw-browsers/chromium-1248
+[1120:1136:1222/183800.293993:ERROR:dbus/bus.cc:405] Failed to connect to the bus: Failed to connect to socket /run/dbus/system_bus_socket: No such file or directory
+[1120:1136:1222/183800.294383:ERROR:dbus/bus.cc:405] Failed to connect to the bus: Could not parse server address: Unknown address type (examples of valid types are "tcp" and on UNIX "unix")
+[1120:1136:1222/183800.312780:ERROR:dbus/bus.cc:405] Failed to connect to the bus: Failed to connect to socket /run/dbus/system_bus_socket: No such file or directory
+[1120:1136:1222/183800.312986:ERROR:dbus/bus.cc:405] Failed to connect to the bus: Failed to connect to socket /run/dbus/system_bus_socket: No such file or directory
+[1120:1136:1222/183800.313008:ERROR:dbus/bus.cc:405] Failed to connect to the bus: Failed to connect to socket /run/dbus/system_bus_socket: No such file or directory
+[1120:1136:1222/183800.313152:ERROR:dbus/bus.cc:405] Failed to connect to the bus: Could not parse server address: Unknown address type (examples of valid types are "tcp" and on UNIX "unix")
+[1120:1136:1222/183800.313309:ERROR:dbus/bus.cc:405] Failed to connect to the bus: Could not parse server address: Unknown address type (examples of valid types are "tcp" and on UNIX "unix")
+[1120:1136:1222/183800.316873:ERROR:dbus/bus.cc:405] Failed to connect to the bus: Could not parse server address: Unknown address type (examples of valid types are "tcp" and on UNIX "unix")
+[1120:1136:1222/183800.345298:ERROR:dbus/bus.cc:405] Failed to connect to the bus: Could not parse server address: Unknown address type (examples of valid types are "tcp" and on UNIX "unix")
+[1120:1120:1222/183800.444751:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.DBus.NameHasOwner: object_path= /org/freedesktop/DBus: unknown error type: 
+[1120:1120:1222/183800.444959:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.DBus.NameHasOwner: object_path= /org/freedesktop/DBus: unknown error type: 
+[1120:1136:1222/183800.445031:ERROR:dbus/bus.cc:405] Failed to connect to the bus: Could not parse server address: Unknown address type (examples of valid types are "tcp" and on UNIX "unix")
+[1120:1136:1222/183800.445128:ERROR:dbus/bus.cc:405] Failed to connect to the bus: Could not parse server address: Unknown address type (examples of valid types are "tcp" and on UNIX "unix")
+[1120:1120:1222/183800.454037:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.DBus.NameHasOwner: object_path= /org/freedesktop/DBus: unknown error type: 
+[1120:1120:1222/183800.459022:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.DBus.NameHasOwner: object_path= /org/freedesktop/DBus: unknown error type: 
+[1120:1136:1222/183800.459155:ERROR:dbus/bus.cc:405] Failed to connect to the bus: Could not parse server address: Unknown address type (examples of valid types are "tcp" and on UNIX "unix")
+[1120:1120:1222/183800.475533:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.DBus.NameHasOwner: object_path= /org/freedesktop/DBus: unknown error type: 
+[1120:1136:1222/183800.475634:ERROR:dbus/bus.cc:405] Failed to connect to the bus: Failed to connect to socket /run/dbus/system_bus_socket: No such file or directory
+[1120:1136:1222/183800.475681:ERROR:dbus/bus.cc:405] Failed to connect to the bus: Failed to connect to socket /run/dbus/system_bus_socket: No such file or directory
+[1120:1120:1222/183800.476290:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.DBus.NameHasOwner: object_path= /org/freedesktop/DBus: unknown error type: 
+[1120:1136:1222/183800.478012:ERROR:dbus/bus.cc:405] Failed to connect to the bus: Could not parse server address: Unknown address type (examples of valid types are "tcp" and on UNIX "unix")
+[1120:1120:1222/183800.480019:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.DBus.NameHasOwner: object_path= /org/freedesktop/DBus: unknown error type: 
+[1120:1120:1222/183800.490811:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.DBus.Properties.GetAll: object_path= /org/freedesktop/UPower/devices/DisplayDevice: unknown error type: 
+[1120:1120:1222/183800.491207:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.DBus.NameHasOwner: object_path= /org/freedesktop/DBus: unknown error type: 
+[1120:1136:1222/183800.494112:ERROR:dbus/bus.cc:405] Failed to connect to the bus: Could not parse server address: Unknown address type (examples of valid types are "tcp" and on UNIX "unix")
+[1120:1120:1222/183800.504912:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.DBus.NameHasOwner: object_path= /org/freedesktop/DBus: unknown error type: 
+[1120:1136:1222/183800.505029:ERROR:dbus/bus.cc:405] Failed to connect to the bus: Could not parse server address: Unknown address type (examples of valid types are "tcp" and on UNIX "unix")
+[1120:1136:1222/183800.516412:ERROR:dbus/bus.cc:405] Failed to connect to the bus: Failed to connect to socket /run/dbus/system_bus_socket: No such file or directory
+[1120:1120:1222/183800.520885:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.DBus.NameHasOwner: object_path= /org/freedesktop/DBus: unknown error type: 
+[1120:1120:1222/183800.522992:ERROR:dbus/object_proxy.cc:572] Failed to call method: org.freedesktop.NetworkManager.GetDevices: object_path= /org/freedesktop/NetworkManager: unknown error type: 
+chromium ok as cloudtest: Google Chrome for Testing 156.0.8078.4 
+node ok as cloudtest: v24.21.0
+smoke as cloudtest: bash /var/lib/leket-cloud-smoke/leket-smoke.sh
+== browser tier done
+setup_rc=0
