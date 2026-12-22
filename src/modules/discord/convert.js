@@ -9,7 +9,7 @@
 //   > the text, line by line
 //   > [attachment: photo.png]
 //   > [reactions: 👍 3 (incl. the saver; by Name, Other, Third), :wave: 1]
-// Stickers and polls get lines of their own, before the reactions.
+// Stickers, polls and a closed poll's result get lines of their own, before the reactions.
 // Names are the account's display name unless --name maps its username to a label.
 // --embeds adds each message's embeds as `[embed: title]` at the end of its last line, so
 // line numbers stay the same as without it. A voice map ("<message id>_<n>", or
@@ -20,6 +20,7 @@ import { escapeHeading } from "../../lib/html-md.js";
 import { shown } from "../../lib/shown.js";
 import { plural } from "../../lib/plural.js";
 import { wordless } from "../../lib/wordless.js";
+import { POLL_RESULT, isPollResult, outcome, pollResult } from "../../lib/poll-result.js";
 
 // a snowflake id is past 2^53: compared as BigInt, never as a Number
 const byId = (a, b) => {
@@ -162,12 +163,17 @@ const reactors = (r, name) => {
   const mine = !r.me ? "" : r.count === 1 ? "the saver" : "incl. the saver";
   return mine || who ? ` (${[mine, who].filter(Boolean).join("; ")})` : "";
 };
+const answerText = (a) => [a.emoji && emoji(a), oneLine(a.text)].filter(Boolean).join(" ") || "(no text)";
 const pollLines = (p, local) => [
   `[poll: ${oneLine(p.question) || "no question"}]`,
-  ...(p.answers || []).map((a) => `- ${[a.emoji && emoji(a), oneLine(a.text)].filter(Boolean).join(" ") || "(no text)"}: `
+  ...(p.answers || []).map((a) => `- ${answerText(a)}: `
     + `${a.votes == null ? "votes not known" : plural(a.votes, "vote")}${saver(a.me, a.votes)}`),
   `[poll ${p.finalized ? "closed" : `still open or being counted when saved${Number.isFinite(Date.parse(p.ends)) ? `; set to close ${local(p.ends).stamp}` : ""}`}${p.multiple ? "; more than one answer allowed" : ""}]`,
 ];
+const resultLines = (e) => {
+  const r = pollResult(e);
+  return [`[poll result${r.question ? `: ${oneLine(r.question)}` : ""}]`, `- ${outcome(r, r.winner && answerText(r.winner))}`];
+};
 const cell = (s) => String(s ?? "").replace(/\|/g, "\\|");
 // a gap's ends in minutes, or in seconds (or milliseconds) when the ends need them, so
 // a short gap never reads "12:00 UTC to 12:00 UTC"
@@ -232,7 +238,11 @@ export function render(conv, { base, by = conv.isDm ? "none" : "month", title = 
     }
     for (const s of m.stickers || []) out.push(`[sticker: ${oneLine(s.name) || "no name"}]`);
     if (m.poll) out.push(...pollLines(m.poll, local));
-    const tags = embeds ? (m.embeds || []).map((e) => `[embed: ${e.title || e.type || "no title"}]`) : [];
+    // in words with or without --embeds, so the lines are the same either way
+    const results = (m.embeds || []).filter(isPollResult);
+    if (!results.length && m.type === POLL_RESULT) results.push(null);
+    for (const e of results) out.push(...resultLines(e));
+    const tags = embeds ? (m.embeds || []).filter((e) => !isPollResult(e)).map((e) => `[embed: ${e.title || e.type || "no title"}]`) : [];
     if (!out.length) out.push(tags.length ? tags.join(" ") : `[no text; message type ${m.type ?? "unknown"}]`);
     else if (tags.length) out[out.length - 1] = `${out[out.length - 1]} ${tags.join(" ")}`.trim();
     // last, under the embeds: they are about the message, not part of it

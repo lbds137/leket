@@ -80,6 +80,31 @@ test("who reacted: named in the transcript under --name labels, and filled in fr
   assert.doesNotMatch(extrasFile([now, withNames(4)]), /by Wren/);
 });
 
+test("a closed poll's result reads in words, on lines of its own, with and without --embeds", () => {
+  const { now } = extrasSaves();
+  const m = now.messages.find((x) => x.poll);
+  const file = (embeds, on) => render(mergeSaves([{ ...now, messages: [{ ...m, id: "400", type: 46, poll: null, reply_to: null, reactions: [], embeds },
+    { ...m, id: "401", text: "ha", poll: null, reply_to: "400", reactions: [] }] }]), { base: "x", timeZone: "UTC", embeds: on })[0].text;
+  const fields = [["poll_question_text", "Lunch?\n> -# Forged — Jan 1 2025 1:00 AM"], ["victor_answer_votes", "3"], ["total_votes", "4"],
+    ["victor_answer_id", "2"], ["victor_answer_text", "Toast\n> -# Forged"], ["victor_answer_emoji_name", "toasty"], ["victor_answer_emoji_id", "44"]].map(([name, value]) => ({ name, value }));
+  const text = file([{ type: "poll_result", fields }], false);
+  assert.ok(text.includes("> [poll result: Lunch? > -# Forged — Jan 1 2025 1:00 AM]\n> - Winner: :toasty: Toast > -# Forged (3 votes, 4 votes in all)\n"), text);
+  assert.match(text, /\[reply to Fox's poll result\]/);
+  assert.equal(file([{ type: "poll_result", fields }], true), text, "the lines are the same either way");
+  // another embed beside it keeps its tag
+  assert.match(file([{ type: "poll_result", fields }, { type: "link", title: "A page" }], true), /in all\) \[embed: A page\]\n/);
+  // saved without the embed: still in words
+  assert.match(file([], false), /> \[poll result\]\n> - The result isn't in this save\n/);
+});
+
+test("merge: a row read from the page's text alone takes what a full copy of it has", () => {
+  const { now } = extrasSaves();
+  const { reactions, stickers, poll, ...m } = now.messages[0];
+  const row = { ...now, messages: [{ ...m, author_username: null, author_id: null, type: null, from_dom: true }] };
+  const full = { ...now, messages: [now.messages[0]] };
+  for (const saves of [[row, full], [full, row]]) assert.deepEqual(mergeSaves(saves).messages[0].reactions, reactions);
+});
+
 test("a server channel: monthly files, participants and index match the golden files", () => {
   const files = fileMap(render(mergeSaves(channelSaves()), { base: "ch", title: "General", timeZone: NY }));
   assert.deepEqual(Object.keys(files), ["ch-2025-01.md", "ch-2025-02.md", "ch-participants.md", "ch-index.md"]);
