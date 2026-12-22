@@ -479,7 +479,7 @@
   const readable = (x) => {
     if (!x) return { list: [], unread: 0 };
     if (!Array.isArray(x)) return { list: [], unread: 1 };
-    const list = x.filter((e) => e && typeof e === "object");
+    const list = x.filter((e) => e && typeof e === "object" && !Array.isArray(e));
     return { list, unread: x.length - list.length };
   };
   // a bot's message (a ban log, a ticket) often has no content, only embeds; the client's
@@ -538,7 +538,8 @@
     } catch { return String(t); }
   };
 
-  // holes dropped: one odd entry must not stop the harvest
+  // The empty entries dropped, uncounted, for stickers, reactions and polls. Not readable():
+  // a DM's recipients are ids, which it would leave out
   const listOf = (x) => (Array.isArray(x) ? x.filter(Boolean) : []);
   // a custom emoji has an id and a name; a standard one is its own character, with no id
   const emojiOf = (e) => ({ emoji: (e && e.name) || null, ...(e && e.id ? { emoji_id: String(e.id) } : {}) });
@@ -782,7 +783,8 @@
       : Date.now() < restUntil ? " — resting for up to a minute so the history loads at a person's pace" : "";
     let next;
     if (naming) {
-      next = `Asking Discord who reacted: ${naming.done} of ${naming.total}, about ${minutes(naming.total - naming.done, naming.first)} min left`
+      const first = naming.first && Math.max(0, nextStepAt - Date.now()); // what is left of the first wait
+      next = `Asking Discord who reacted: ${naming.done} of ${naming.total}, about ${minutes(naming.total - naming.done, first)} min left`
         + (naming.resting ? " — resting for up to a minute, to keep a person's pace" : "") + ". Keep this tab open; Skip names saves without the rest.";
     } else if (savingWait) {
       next = "Opening blocked/ignored messages…" + liveNote;
@@ -1045,7 +1047,13 @@
         jumpSettleTimer = setTimeout(settle, 250);
         return;
       }
-      if (timer || pausedHidden) { autoBtn.click(); jumpSettleTimer = setTimeout(settle, 250); return; }
+      if (timer || pausedHidden) {
+        // the next tick is set first: the stop redraws the panel, and Save must still read
+        // as held (review #368)
+        jumpSettleTimer = setTimeout(settle, 250);
+        autoBtn.click();
+        return;
+      }
       const withoutAnchor = !seen.has(anchor);
       // the anchor page is the mounted one: anything harvested while the route's fetch
       // was in flight belonged to the old view, so the chunk resets again here, and this
@@ -1060,11 +1068,12 @@
         return;
       }
       clearJump();
+      harvest(); // the anchor page is mounted but maybe not yet observed: collect it now
+      autoBtn.click(); // idle: the climb starts from the anchor
+      // after the press, which clears the live region: said before it, this was never heard
       if (withoutAnchor) {
         announce("Jumped, but the linked message didn't load in time — the climb started from the top of the view; check the chunk's range against the link once the save is in.");
       }
-      harvest(); // the anchor page is mounted but maybe not yet observed: collect it now
-      autoBtn.click(); // idle: the climb starts from the anchor
     };
     // Discord routes a same-origin link click in place; this is that click
     const a = document.createElement("a");

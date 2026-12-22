@@ -290,7 +290,7 @@ export function render(exp, records, { timeZone = "UTC", streamed = false } = {}
     // than leave a name over an empty bubble. Only Discord's documented system types: a
     // bot's command reply (20, 23) or a thread starter (21) can be empty and is no notice
     const bare = !m.text && !(m.attachments || []).length && !(m.embeds || []).length && !fwd
-      && !(m.stickers || []).length && !m.poll;
+      && !(m.stickers || []).length && !m.poll && !unread(m).length;
     const notice = bare && NOTICE_TYPES.has(m.type)
       ? `<em>a Discord notice (type ${m.type}): its wording isn't saved</em>` : "";
     const noResult = m.type === POLL_RESULT && !(m.embeds || []).some(isPollResult) ? result(null) : "";
