@@ -1,0 +1,141 @@
+
+> leket@0.26.0 test
+> node --test test/collector.test.js || true
+
+✔ a server member has nick and roles, highest first (60.612873ms)
+✔ a bot message keeps its embeds' text (6.727482ms)
+✔ a member who left, and one the store dropped before the save (1.131026ms)
+✔ members and roles loaded after their messages are resolved at the save (0.454861ms)
+✔ each name a webhook posts under is its own participant (0.478885ms)
+✔ roles from the guild when there is no role store (32.727831ms)
+✔ without stores, member fields are null and the nick comes from the page (8.602441ms)
+✔ stores are found without a module cache, through Flux's registry, or by their methods (64.891151ms)
+✔ every runtime is searched; a cache without stores requires only the modules naming them (6.345548ms)
+✔ a member store that can't be asked says null, not false (46.909351ms)
+✔ a DM has no member data (7.628376ms)
+✔ the save records Leket's version from the bridge's mark (9.668791ms)
+✔ blocked and ignored bars are opened and their messages kept (26.848304ms)
+✔ a bar scrolled out and back is clicked again; a bar that is a list item with its rows inside (49.140928ms)
+✔ an error opening bars is reported and the harvest goes on (0.346332ms)
+✔ the file name is the same with or without unread marks (0.38968ms)
+✔ a forward keeps what was forwarded; a reply is not a forward (142.683621ms)
+✔ reactions, stickers and polls are kept, in the client's shape and the API's (39.34749ms)
+✔ a reaction without its count's parts, and a poll whose closing time can't be read, are kept (136.442471ms)
+✔ an embed, embed field or attachment that can't be read is left out and counted, and the Save finishes (181.255754ms)
+✔ a Save asks who reacted one lookup at a time, at a person's pace, and names them (3.553537ms)
+✔ a one-to-one DM's reactions are named with no lookup at all (0.29098ms)
+✔ a DM whose kind can't be told is not asked about (0.248467ms)
+✔ a lookup with no answer ends the asking, and the Save still goes through (2.103984ms)
+✔ a second Save asks again for nothing, and takes an answer that came late (0.558978ms)
+✔ Skip names saves at once with the rest unnamed; Close ends the asking and saves nothing (0.228757ms)
+✔ a reaction list Discord had already loaded is used, though no answer follows (0.140477ms)
+✔ a list with fewer people than the count is used after the wait, says what it lacks, and doesn't end the asking (0.488904ms)
+✔ one person's plain and super reaction: named once, with nobody said to be missing (0.217833ms)
+✔ a one-to-one DM names nobody the counts don't settle (53.386526ms)
+✔ a climb that goes on after the names says it is in the long rest they earned (10138.760135ms)
+✔ one Save asks at most 300 times, rests every 20, and says what it left (3.006843ms)
+✔ the count comes from Discord's answer with the names, so the two agree (0.927228ms)
+✔ the wait before the first lookup is shown, announced and can be skipped (4.201139ms)
+✔ a reaction that comes in while names are asked for says so (0.539928ms)
+✔ without Discord's dispatcher, or the saver's own record in a DM, nothing is asked and the save says so (0.486984ms)
+✔ names are asked for with the tab in the background too (0.269846ms)
+✔ with the bridge's mark but no answer, Save downloads the JSON and says why (2.28733ms)
+✔ with the bridge's mark, Save posts the export instead of downloading it (0.42125ms)
+✔ attachment sizes are kept, the newest edge is in the export, and the panel estimates the total (0.637133ms)
+✔ the panel's fields are labelled, the dates as date pickers (0.514663ms)
+✔ a pasted message link asks about the collected island, then jumps and starts the climb (39729.268202ms)
+✔ a jump during a climb asks, then discards, stops it and starts a fresh one from the anchor (0.722497ms)
+✔ a Jump pressed mid-settle cancels it and the climb still runs whole (0.187851ms)
+✔ Auto-scroll pressed while a jump settles is stopped with Save still held (0.116761ms)
+✔ closing the panel mid-settle ends the settle with it (0.113435ms)
+✔ when the route lands but the anchor never enters seen, the climb starts after the grace, without a reload (1030.053274ms)
+✔ a Save pressed while a settle is in flight finishes first; the settle neither resets nor starts the climb under it (1444.788455ms)
+✔ the anchor rendering mid-grace is used: the climb starts from the link, start at filled (review #368) (4926.550836ms)
+✔ the confirmed discard resets the whole chunk's provenance, not just its messages (0.517401ms)
+✔ a Save in flight disables Jump (0.188112ms)
+✔ after a give-up, Save works again without another Jump press (review #368 round 2) (0.190458ms)
+✔ with nothing collected, the fallback reloads without asking (0.21594ms)
+✔ a link that is not a message link says what to paste instead (0.218482ms)
+✔ a link to another conversation is refused (0.301186ms)
+✔ a reload after the jump fills “start at” from the intent and waits for the press (0.176659ms)
+✔ a stale or foreign jump intent is dropped (0.158479ms)
+✔ a half-typed stop-at date blocks Auto-scroll and says why, instead of climbing to the start (0.363856ms)
+✔ a whole stop-at date stops the climb at that day (0.325382ms)
+✔ a whole stop-at date before 2015 blocks Auto-scroll like a half-typed one (0.21534ms)
+✔ a stop-at date being retyped mid-climb gets one step's grace: fixed in time, the climb goes on (0.531264ms)
+✔ fixing a date after Auto-scroll refused clears the reason and aria-invalid as she types (0.217297ms)
+✔ a stop-at date made unreadable mid-climb stops the climb, not runs it to the start (0.165757ms)
+✔ Save still saves with a half-typed start-at, and says it recorded none (0.332428ms)
+✔ start at records a chunk's newest edge and calls the overlap harmless (0.254461ms)
+✔ start at warns when the newest message is more than a day before start-at, not when it is one day before (0.318496ms)
+✔ a message quoting the start header's wording doesn't end the climb as the start (0.298757ms)
+✔ auto-scroll climbs at a paced 2-4 s a step, with a 30-60 s rest every 20 steps (0.322046ms)
+✔ Stop during the long rest takes the rest note off the panel at once (0.206996ms)
+✔ Stop and Auto-scroll again mid-climb keep counting toward the long rest (0.28456ms)
+✔ Stop in the wait after a nudge, and Auto-scroll again, wait out the pacing gap (0.19537ms)
+✔ Stop in the wait after the 20th nudge, and Auto-scroll again, still take the long rest (0.224256ms)
+✔ Stop and Auto-scroll again during the long rest wait out the rest (0.187436ms)
+✔ hidden tab pauses Auto-scroll without stalling, cancels queued nudge rAF, and resumes when visible (TASK-73) (0.667134ms)
+✔ terminal and Save statuses survive panel-only and external DOM mutations, and pause/resume while Auto-scroll runs alongside Save (TASK-87) (1.021677ms)
+✔ a held Save result survives a plain arrival; a newly shut blocked group brings the counts and warnings back (#295 low) (0.332389ms)
+✔ a shut group opening while another newly shuts still releases the hold: the hold compares the shut KEYS, not the count (TASK-87) (0.353621ms)
+✔ long rest interrupted by hide, Stop while hidden, then restart: the climb finishes and announces exactly rest, pause, stop, outcome (0.44439ms)
+✔ status live region announces terminal, Save, and pause/resume transitions without spamming counts (TASK-88) (0.98065ms)
+✔ panel controls (TASK-59): Save is off until a message is collected; Close with unsaved messages asks in place, and closes at once when nothing is unsaved (0.687769ms)
+✖ every page the tests ask for is in WARM (1.65014ms)
+✔ each author's profile picture is kept by its hash, null where none is set, in a server and a DM (0.390586ms)
+✖ the picture of an author's newest message is kept, though an older message is read later (0.607214ms)
+ℹ tests 83
+ℹ suites 0
+ℹ pass 81
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 58339.122537
+
+✖ failing tests:
+
+test at test/collector.test.js:1418:1
+✖ every page the tests ask for is in WARM (1.65014ms)
+  AssertionError [ERR_ASSERTION]: a WARM entry no test asks for; remove it or fix its key
+  + actual - expected
+  
+  + [
+  +   '["dm-old-avatar",[],{}]'
+  + ]
+  - []
+  
+      at TestContext.<anonymous> (file:///home/user/leket/test/collector.test.js:1422:10)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: [ '["dm-old-avatar",[],{}]' ],
+    expected: [],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at test/collector.test.js:1434:1
+✖ the picture of an author's newest message is kept, though an older message is read later (0.607214ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  '0ld' !== 'a1b2'
+  
+      at TestContext.<anonymous> (file:///home/user/leket/test/collector.test.js:1438:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '0ld',
+    expected: 'a1b2',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
