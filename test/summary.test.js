@@ -247,6 +247,8 @@ test("a lost custom emoji is named as one, and says a deleted one may not come b
 
 test("a lost profile picture is named as one, without the expiring-link advice", () => {
   const r = rec("Al's profile picture", { avatar: "1_a" });
-  const s = summarize({ failed: [r], records: [r], messages: 2, attachments: 1, streamed: false, results: [{ index: 1, ok: true }], first: true });
-  assert.equal(s.lostText, "1 profile picture could not be saved. The save still names them; save again to retry.");
+  const lost = (failed) => summarize({ failed, records: failed, messages: 2, attachments: 1, streamed: false, results: [{ index: 1, ok: true }], first: true }).lostText;
+  assert.equal(lost([r]), "1 profile picture could not be saved. The page shows an initial in its place; save again to retry.");
+  assert.equal(lost([r, rec("Bo's profile picture", { avatar: "2_b" })]),
+    "2 profile pictures could not be saved. The page shows initials in their place; save again to retry.");
 });
