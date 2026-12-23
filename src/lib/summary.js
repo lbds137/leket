@@ -51,10 +51,13 @@ const lostText = (lost, allLeftOut, thing) => {
     // one whose part was built but didn't download needs only that part again
     const how = lost.every((r) => r.failedPart) ? "click the part above that didn't finish" : "save again";
     const one = lost.length === 1;
+    const gone = lost.some((r) => r.emoji && !r.failedPart) ? " An emoji its server has deleted may be gone for good." : "";
+    const count = `${plural(lost.length, pictureWord(lost))} could not be saved.`;
+    // the page never names a profile picture: it shows the person's initial there
+    if (lost.every((r) => r.avatar)) return `${count} The page shows ${one ? "an initial in its" : "initials in their"} place; ${how} to retry.`;
     const names = lost.every((r) => r.sticker) ? (one ? "that sticker" : "those stickers")
       : lost.every((r) => r.emoji) ? (one ? "that emoji" : "those emoji") : "them";
-    const gone = lost.some((r) => r.emoji && !r.failedPart) ? " An emoji its server has deleted may be gone for good." : "";
-    return `${plural(lost.length, pictureWord(lost))} could not be saved. The save still names ${names}; ${how} to retry.${gone}`;
+    return `${count} The save still names ${names}; ${how} to retry.${gone}`;
   }
   return `${plural(lost.length, thing)} could not be saved. Links Discord gives out expire after about a day: reload the Discord tab and save again to retry them.`;
 };

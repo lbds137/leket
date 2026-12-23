@@ -34,7 +34,7 @@ Chrome may show a banner about developer-mode extensions when it starts. That's 
 4. When the panel says it reached the start, click **Save**. A new tab opens and saves the zip to your Downloads folder — a large save arrives in parts, downloaded one at a time. Attachments are fetched two at a time with a short pause between files, so a save with many of them takes a while. Keep that tab open until it says it's done.
 5. Unzip the file and open `index.html`.
 
-If you only want the messages, untick **save attachments too** before clicking Save.
+If you only want the messages, untick **save attachments too** before clicking Save. That leaves out the stickers, custom emoji and profile pictures too. They are fetched at the same pace as attachments, each once, so a big server channel with hundreds of people and custom emoji can take a few minutes longer than its attachments alone.
 
 **What a Discord save leaves out**: videos, GIFs and Tenor embeds, which are kept as a link rather than downloaded. Stickers are saved as pictures along with the attachments, each once however often it was sent; Discord's own animated ones of the Lottie kind are saved as their animation file, which the page names but can't play. A sticker that couldn't be fetched keeps its name. Reactions and poll votes are counted as they stood when the collector read the message; where Save asked Discord who reacted, that answer gives the count too. The message Discord posts when a poll closes is put in words, winner and votes. Who voted in a poll is not saved. Saves made before version 0.22.0 have no reactions, stickers or polls at all: collect the conversation again to get them; saves from 0.22.0 have the stickers' names but not their pictures.
 

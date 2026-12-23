@@ -169,6 +169,9 @@ if (NAMED) {
       author: users.alice, content: `m${i}`, reactions: [n({ id: null, name: "👍" }, 1, 0, false, false)] })),
   );
 }
+// dm-old-avatar: a message older than all the rest, read after them, by an author whose
+// picture was another one then
+if (scenario === "dm-old-avatar") msgs.push({ id: snowflake(0), author: { ...users.alice, avatar: "0ld" }, content: "zero" });
 const lateSnapshots = scenario === "dm-forward" ? msgs.find((m) => m.id === snowflake(12)) : null;
 // as a real page had them: the header's text carries a server tag badge or
 // hover text after the name; the name's own element (Alice's) holds the name alone

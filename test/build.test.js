@@ -1323,3 +1323,26 @@ test("a save from before profile pictures were collected has no place for them",
   const html = render(exp(), attachmentList(exp()), { timeZone: "UTC" });
   assert.ok(!html.includes('class="avatar"') && html.includes("<main>"));
 });
+
+test("a streamed page is drawn before the pictures are fetched: it points at them, and the manifest lists the lost ones", async () => {
+  for (const [e, img] of [[emojiExp(), emojiImg("81", "wave")], [avatarExp(), avatarImg("1", HASH_A)]]) {
+    const blobs = [];
+    const { records } = await build(e, { file: "d.json", fetchFn: async () => new Response("", { status: 404 }), wait: 0, gap: 0,
+      onPart: async (p) => { blobs.push(p.blob); } });
+    const [text, manifest] = await unzip(blobs.map((blob) => ({ blob })));
+    assert.ok(stickerRow(Buffer.from(text["index.html"]).toString(), 1).includes(img));
+    const listed = JSON.parse(Buffer.from(manifest["discord-attachments.json"]).toString());
+    assert.equal(listed.length, records.length);
+    assert.ok(listed.length && listed.every((r) => r.error === "link expired or gone (HTTP 404)"));
+  }
+});
+
+test("with attachments turned off no emoji or profile picture is fetched: names and initials stand in", async () => {
+  for (const [e, stand] of [[emojiExp(), '<span class="emoji">:wave:</span>'], [avatarExp(), '<span class="avatar" aria-hidden="true">A</span>']]) {
+    const { parts } = await build(e, { file: "x.json", attachments: false, fetchFn: () => assert.fail("fetched") });
+    const [z] = await unzip(parts);
+    assert.deepEqual(Object.keys(z), ["x.json", "index.html"]);
+    const row = stickerRow(Buffer.from(z["index.html"]).toString(), 1);
+    assert.ok(row.includes(stand) && !/<img/.test(row), row);
+  }
+});

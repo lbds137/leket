@@ -112,7 +112,8 @@ function stickerList(exp) {
 // 13 public ones checked was 238,492 bytes. The fetch refuses a larger one.
 export const EMOJI_CAP = 1024 * 1024;
 // a custom emoji in a message's text, skipping what the page shows as typed: code, and one
-// whose "<" is escaped
+// whose "<" is escaped. The same rules as render.js's TOKEN and its text(): change both, or an
+// emoji is fetched and never drawn, or drawn by its name only
 const EMOJI_IN_TEXT = /```[\s\S]*?(?:```|$)|`[^`\n]+`|\\[^0-9A-Za-z\s]|<a?:([\w~-]+):(\d+)>/g;
 
 // one entry per custom emoji, however often it was used, under the first message it is in:
