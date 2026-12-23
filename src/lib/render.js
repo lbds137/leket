@@ -1,6 +1,6 @@
 // The readable page in the zip: index.html, the conversation as Discord showed it, with
 // the saved attachments inline. It opens offline; nothing on it is fetched from the web.
-import { FOLDER } from "./files.js";
+import { FOLDER, isPicture, pictureWord } from "./files.js";
 import { plural, were } from "./plural.js";
 import { wordless } from "./wordless.js";
 import { unread } from "./unread.js";
@@ -17,7 +17,9 @@ const AUDIO = /\.(ogg|oga|mp3|wav|m4a|flac|opus)$/i;
 const NOTICE_TYPES = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17, 18, 22, 24, 25]);
 
 // Discord's own markup in a message: inline code, links, mentions, custom emoji, timestamps, escapes.
-const TOKEN = /`([^`\n]+)`|(https?:\/\/[^\s<>"`]+)|<@!?(\d+)>|<@&(\d+)>|<#(\d+)>|<a?:([\w~-]+):\d+>|<t:(-?\d+)(?::[tTdDfFR])?>|\\([^0-9A-Za-z\s])/g;
+const TOKEN = /`([^`\n]+)`|(https?:\/\/[^\s<>"`]+)|<@!?(\d+)>|<@&(\d+)>|<#(\d+)>|<a?:([\w~-]+):(\d+)>|<t:(-?\d+)(?::[tTdDfFR])?>|\\([^0-9A-Za-z\s])/g;
+// a custom emoji's markup as its name, for the one-line preview of a replied-to message
+const emojiNames = (s) => s.replace(/<a?(:[\w~-]+:)\d+>/g, "$1");
 
 export function render(exp, records, { timeZone = "UTC", streamed = false } = {}) {
   const day = new Intl.DateTimeFormat("en-US", { timeZone, weekday: "long", year: "numeric", month: "long", day: "numeric" });
@@ -37,12 +39,20 @@ export function render(exp, records, { timeZone = "UTC", streamed = false } = {}
   const files = new Map();
   // stickers by id: one file, shown at every message that sent it
   const pictures = new Map();
+  // custom emoji the same way; only those saved (or, streamed, still to be fetched)
+  const emojiFiles = new Map();
   for (const r of records || []) {
     if (r.sticker) { pictures.set(r.sticker, r); continue; }
+    if (r.emoji) { if (!r.error) emojiFiles.set(r.emoji, r.file); continue; }
     const k = `${r.message_id}|${r.forwarded ?? ""}`;
     if (!files.has(k)) files.set(k, []);
     files.get(k).push(r);
   }
+  // the name is the picture's alt, so it is what shows where the file is missing
+  const emojiPicture = (id, name) => {
+    const file = emojiFiles.get(String(id)), label = `:${esc(name)}:`;
+    return file ? `<img class="emoji" loading="lazy" src="${FOLDER}/${encodeURIComponent(file)}" alt="${label}" title="${label}">` : "";
+  };
 
   const inline = (raw) => {
     const holds = [];
@@ -53,7 +63,7 @@ export function render(exp, records, { timeZone = "UTC", streamed = false } = {}
     for (const t of raw.matchAll(TOKEN)) {
       out += esc(raw.slice(at, t.index));
       at = t.index + t[0].length;
-      const [whole, code, url, user, role, channel, emoji, unix, escaped] = t;
+      const [whole, code, url, user, role, channel, emoji, emojiId, unix, escaped] = t;
       if (code !== undefined) {
         out += put(`<code>${esc(code)}</code>`);
       } else if (url) {
@@ -70,7 +80,7 @@ export function render(exp, records, { timeZone = "UTC", streamed = false } = {}
       } else if (user) out += put(`<span class="mention">@${esc(personName(user) || user)}</span>`);
       else if (role) out += put(`<span class="mention">@role</span>`);
       else if (channel) out += put(`<span class="mention">#channel</span>`);
-      else if (emoji) out += put(`<span class="emoji">:${esc(emoji)}:</span>`);
+      else if (emoji) out += put(emojiPicture(emojiId, emoji) || `<span class="emoji">:${esc(emoji)}:</span>`);
       else if (unix) {
         const d = new Date(Number(unix) * 1000);
         out += Number.isNaN(+d) ? esc(whole) : put(`<span class="mention">${esc(stamp.format(d))}</span>`);
@@ -203,7 +213,7 @@ export function render(exp, records, { timeZone = "UTC", streamed = false } = {}
 
   // whose vote or reaction "you" is: the account the save was made from
   const you = (me, count) => (!me ? "" : count === 1 ? " (you)" : " (including you)");
-  const emojiText = (e) => (e.emoji_id && e.emoji ? `:${esc(e.emoji)}:` : esc(e.emoji) || "unknown emoji");
+  const emojiText = (e) => (e.emoji_id && e.emoji ? emojiPicture(e.emoji_id, e.emoji) || `:${esc(e.emoji)}:` : esc(e.emoji) || "unknown emoji");
   // the caption names the picture, so the picture's own alt stays empty; it also stands
   // alone where a streamed save turned out not to get the file
   const sticker = (s) => {
@@ -257,9 +267,9 @@ export function render(exp, records, { timeZone = "UTC", streamed = false } = {}
   // the same, at the message or forwarded copy it is missing from
   const lacks = (x) => (unread(x).length ? `<div class="file missing"><em>not readable, so missing here: ${esc(unread(x).join(", "))}</em></div>` : "");
   const failed = (records || []).filter((r) => r.error);
-  const noPicture = failed.filter((r) => r.sticker).length;
-  if (failed.length > noPicture) notes.push(`${plural(failed.length - noPicture, "attachment")} could not be saved.`);
-  if (noPicture) notes.push(`${plural(noPicture, "sticker picture")} could not be saved.`);
+  const noPicture = failed.filter(isPicture);
+  if (failed.length > noPicture.length) notes.push(`${plural(failed.length - noPicture.length, "attachment")} could not be saved.`);
+  if (noPicture.length) notes.push(`${plural(noPicture.length, pictureWord(noPicture))} could not be saved.`);
   // a streamed save renders before its attachments are fetched, so it cannot know which
   // failed; the manifest part is the failure list
   if (streamed) notes.push("This page was written before its attachments were fetched: files missing here are listed in discord-attachments.json, in the save's final part.");
@@ -276,7 +286,7 @@ export function render(exp, records, { timeZone = "UTC", streamed = false } = {}
     let reply = "";
     if (m.reply_to) {
       const r = byId.get(m.reply_to);
-      reply = r ? `<a class="reply" href="#m${esc(r.id)}">↪ ${esc(nameOf(r))}: ${esc((r.text || "").replace(/\s+/g, " ").slice(0, 100)) || `<em>${wordless(r)}</em>`}</a>`
+      reply = r ? `<a class="reply" href="#m${esc(r.id)}">↪ ${esc(nameOf(r))}: ${esc(emojiNames(r.text || "").replace(/\s+/g, " ").slice(0, 100)) || `<em>${wordless(r)}</em>`}</a>`
         : `<div class="reply">↪ a message not in this save</div>`;
     }
     const sameAuthor = last && last.author_id && last.author_id === m.author_id && !reply
@@ -328,6 +338,7 @@ pre,code{background:var(--card);border-radius:4px;font:13px ui-monospace,monospa
 .img img{max-width:min(100%,520px);max-height:420px;border-radius:6px;margin-top:4px;display:block}
 video{max-width:min(100%,520px);margin-top:4px;display:block}
 .sticker{margin:4px 0 0}.sticker img{max-width:160px;max-height:160px;display:block}.sticker figcaption{font-size:12px;color:var(--muted)}
+img.emoji{height:1.45em;max-width:6em;object-fit:contain;vertical-align:-0.35em}
 .file{margin-top:4px}.missing{color:var(--warn)}
 .embed,.forward{border-left:4px solid var(--line);background:var(--card);border-radius:4px;padding:6px 10px;margin-top:4px;max-width:560px}
 .e-title{font-weight:600}.e-author,.e-footer,.f-label{font-size:12px;color:var(--muted)}.e-field{margin-top:4px}

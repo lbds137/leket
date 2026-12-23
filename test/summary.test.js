@@ -109,6 +109,7 @@ test("files left out of every part keep the save held, whatever the parts do", (
   // the retry is the whole conversation: a reload re-downloads the parts already on
   // disk too, and the wording says so (review #370 r1)
   assert.match(s.status, /reload this tab to save the whole conversation again \(those with it\)\./);
+  assert.doesNotMatch(s.status, /for the rest|for those\./);
   assert.match(s.status, /discord-attachments\.json was written before part 2 was saved/);
   // while a part is still failing, the stop's own advice shows
   const failing = summarize({ ...streamedFailure(), leftBehind: 4, first: true,
@@ -229,4 +230,17 @@ test("with a sticker among them the files are called files, and a lost sticker i
   assert.match(inPart.lostText, /click the part above that didn.t finish to retry\.$/);
   const stopped = summarize({ ...base, failed: [rec("Hi", { sticker: "71", error: STOP_ERROR })], userStopped: true });
   assert.equal(stopped.lostText, "You stopped the save, so 1 file was left out. Reload this tab to save again and fetch them.");
+});
+
+test("a lost custom emoji is named as one, and says a deleted one may not come back", () => {
+  const emoji = rec(":a:", { emoji: "81" });
+  const lost = (failed, over = {}) => summarize({ failed, records: failed, messages: 2, attachments: 5, streamed: false,
+    results: [{ index: 1, ok: true }], first: true, ...over }).lostText;
+  const gone = " An emoji its server has deleted may be gone for good.";
+  assert.equal(lost([emoji]), `1 emoji picture could not be saved. The save still names that emoji; save again to retry.${gone}`);
+  assert.equal(lost([emoji, rec(":b:", { emoji: "82" })]), `2 emoji pictures could not be saved. The save still names those emoji; save again to retry.${gone}`);
+  assert.equal(lost([emoji, rec("Hi", { sticker: "71" })]), `2 sticker or emoji pictures could not be saved. The save still names them; save again to retry.${gone}`);
+  assert.match(lost([emoji, rec("a")]), /^2 files could not be saved\. Links Discord gives out expire/);
+  assert.match(lost([rec(":a:", { emoji: "81", failedPart: 2 })], { streamed: true, results: [{ index: 1, ok: true }, { index: 2, ok: false }] }),
+    /click the part above that didn.t finish to retry\.$/);
 });
