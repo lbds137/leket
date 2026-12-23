@@ -143,12 +143,19 @@ export async function exportUpload(id, opts) {
     escape();
     const lang = clean(document.documentElement && document.documentElement.lang);
     const unknownLang = !!lang && !/^(en|he|iw)(?:-|$)/i.test(lang);
+    // a filled menu in a language whose Export label is known: the book has no Export at
+    // all. The labels go in the record, so a renamed Export would show there.
+    const labels = items.map((el) => clean(el.textContent)).filter(Boolean);
+    const notOffered = !!lang && !unknownLang && labels.length > 0;
     return {
       ok: false,
       noExportLabel: true,
       ...(lang ? { lang } : {}),
       ...(unknownLang ? { unknownLang: true } : {}),
-      reason: `no menu item reads as Export in a language Leket knows (the last reads "${clean(items.length ? items[items.length - 1].textContent : "")}")`,
+      ...(notOffered ? { notOffered: true } : {}),
+      reason: notOffered
+        ? `the book's menu has no Export in a language Leket knows (it has: ${labels.map((l) => `"${l}"`).join(", ")})`
+        : `no menu item reads as Export in a language Leket knows (the last reads "${clean(items.length ? items[items.length - 1].textContent : "")}")`,
     };
   }
   item.click();

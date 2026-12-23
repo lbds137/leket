@@ -39,6 +39,7 @@ test("downloaded is final; failed is retried; expired ACSMs only re-run when opt
   assert.equal(isDone(upload, { redownloadExpired: true, nowMs: atExp }), true);
 
   assert.equal(isDone(makeEntry({ ...base, status: "failed", error: "x" })), false);
+  assert.equal(isDone(makeEntry({ ...base, status: "no-export", error: "x" })), false, "Play Books may offer Export later");
   assert.equal(isDone(undefined), false);
 });
 
@@ -65,7 +66,7 @@ test("a later record for the same id replaces the earlier one, and counts follow
   s = record(s, makeEntry({ id: "v3", title: "P", author: "", kind: "plain", status: "downloaded", format: "epub" }));
   const c = counts(s);
   assert.equal(c.total, 3);
-  assert.deepEqual(c.status, { downloaded: 3, failed: 0 });
+  assert.deepEqual(c.status, { downloaded: 3, failed: 0, "no-export": 0 });
   assert.deepEqual(c.kind, { purchase: 1, plain: 1, upload: 0, family: 1 });
   assert.equal(s.v1.error, undefined);
 });

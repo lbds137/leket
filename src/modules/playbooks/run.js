@@ -184,7 +184,8 @@ async function saveAcsm(deps, book, authuser, { kind = "purchase", uiCut = "", r
     // dialogs, HTML error pages) still count toward MAX_FAILS_IN_A_ROW.
     const exempt = !!(plain.noExportLabel || plain.unknownLang || plain.unsure || plain.captcha || plain.noCount);
     return {
-      status: "failed",
+      status: plain.notOffered ? "no-export" : "failed",
+      ...(plain.notOffered ? { notOffered: true } : {}),
       triedExport: true,
       ...(plain.unsure ? { unsure: true } : {}),
       ...(plain.missingId ? { missingId: true } : {}),
@@ -252,6 +253,7 @@ async function saveViaExport(deps, book, { acceptAcsm = false, requireId = false
     return {
       status: "failed",
       ...(pressed && pressed.noExportLabel ? { noExportLabel: true } : {}),
+      ...(pressed && pressed.notOffered ? { notOffered: true } : {}),
       ...(pressed && pressed.unknownLang ? { unknownLang: true, ...(pressed.lang ? { lang: pressed.lang } : {}) } : {}),
       error: (pressed && pressed.reason) || "the Export button could not be pressed",
     };
@@ -330,6 +332,7 @@ function sizeKnownBook(item) {
 function runTally(thisRun) {
   const parts = [`${thisRun.downloaded} saved this run`];
   if (thisRun.failed) parts.push(`${thisRun.failed} failed`);
+  if (thisRun["no-export"]) parts.push(`${thisRun["no-export"]} with no Export`);
   return parts.join(", ");
 }
 
@@ -391,7 +394,7 @@ export async function runExport(deps, { authuser = "0" } = {}) {
   let state = (await deps.load()) || {};
   let handled = 0;
   let failsInARow = 0;
-  const thisRun = { downloaded: 0, failed: 0, skipped: 0, duplicates: 0 };
+  const thisRun = { downloaded: 0, failed: 0, "no-export": 0, skipped: 0, duplicates: 0 };
   const listed = {};
   const notes = [];
   const seenThisRun = new Set();
@@ -498,7 +501,7 @@ export async function runExport(deps, { authuser = "0" } = {}) {
       } catch (err) {
         out = { status: "failed", error: (err && err.message) || String(err) };
       }
-      const { unsure, missingId, navigated, signedOut, captcha, needRecover, unknownLang, lang, noExportLabel, noCount, skippedUi, triedExport, ...result } = out;
+      const { unsure, missingId, navigated, signedOut, captcha, needRecover, unknownLang, lang, noExportLabel, notOffered, noCount, skippedUi, triedExport, ...result } = out;
       if (skippedUi) plainCut = true;
       // A failed opted-in expired-ACSM re-download intentionally replaces the prior
       // downloaded record with status "failed" so the error lands in the manifest and
@@ -582,7 +585,8 @@ export async function runExport(deps, { authuser = "0" } = {}) {
             notes.push(`Play Books didn't show an Export option on ${MAX_NO_EXPORT_IN_A_ROW} uploads in a row, so no more uploads were pressed this run — Play Books may be in a language Leket doesn't know or have renamed Export`);
             break;
           }
-          if (!plainNoExportNoted) {
+          // books recorded as no-export get the end line's own sentence instead
+          if (!plainNoExportNoted && !notOffered) {
             plainNoExportNoted = true;
             notes.push(`${MAX_NO_EXPORT_IN_A_ROW} Export-button books in a row had no Export menu item — if Play Books is in another language or renamed Export, switch Play Books to English or Hebrew and start again`);
           }
@@ -675,9 +679,11 @@ export async function pauseWithFallback(ms, {
 
 // the status line for a finished run
 export function summary({ ended, thisRun, listed = {}, notes = [], counts: c }) {
+  const noExport = thisRun["no-export"] || 0;
   const parts = [
     `${plural(thisRun.downloaded, "book")} saved`,
     thisRun.failed ? `${thisRun.failed} failed` : "",
+    noExport ? `${noExport} with no Export in Play Books` : "",
     thisRun.skipped ? `${thisRun.skipped} already done` : "",
   ].filter(Boolean).join(", ");
   const found = Object.entries(listed).map(([k, n]) => plural(n, KIND_ONE[k])).join(", ");
@@ -697,6 +703,7 @@ export function summary({ ended, thisRun, listed = {}, notes = [], counts: c }) 
     `${lead} This run: ${parts}.`,
     found ? `Listed ${found}${dupNote}.` : "",
     ...notes.map((n) => `${n}.`),
+    noExport ? "Where Play Books' menu has no Export for a book, Leket can't save it; the manifest marks these “no-export”. If you do see Export on one of them, Play Books may have renamed it." : "",
     `In all: ${c.status.downloaded} of ${plural(c.total, "book")} saved.`,
   ].filter(Boolean).join(" ");
 }

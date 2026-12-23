@@ -445,6 +445,39 @@ test("noExportLabel on uploads never trips the signed-out stop, and cuts uploads
   assert.match(summary(r), /^Finished, except the uploads\..*5 uploads in a row/);
 });
 
+test("purchases and family books with no Export in their menu are recorded no-export, not failed, and tried again next run", async () => {
+  const NOT_FOUND = { ok: false, noAcsm: true, item: { mime: "text/html", fileSize: -1, finalUrl: "https://books.google.com/books/download/x", status: 404 } };
+  const press = { ok: false, noExportLabel: true, notOffered: true, lang: "he", reason: "the book's menu has no Export" };
+  const library = {
+    purchase: Array.from({ length: 6 }, (_, i) => book(`p${i}`)),
+    family: [book("f1"), book("f2")],
+  };
+  const h = harness({ library, kinds: ["purchase", "family"], acsm: () => NOT_FOUND, upload: () => ({ press, item: null }) });
+  const r = await runExport(h.deps);
+  assert.equal(r.ended, "done");
+  assert.equal(r.thisRun.failed, 0);
+  assert.equal(r.thisRun["no-export"], 8);
+  assert.deepEqual([r.state.p0.status, r.state.f1.status, r.state.f1.kind], ["no-export", "no-export", "family"]);
+  assert.match(r.state.p0.error, /the book's menu has no Export/);
+  assert.deepEqual(r.notes, [], "no advice to switch the language: it is known");
+  assert.match(summary(r), /^Finished\. This run: 0 books saved, 8 with no Export in Play Books\..*Leket can't save it.*In all: 0 of 8 books saved\.$/);
+
+  const again = harness({ library, kinds: ["purchase"], stored: r.state, acsm: () => NOT_FOUND });
+  const r2 = await runExport(again.deps);
+  assert.equal(r2.state.p0.status, "downloaded", "a book Play Books now offers Export for is saved");
+  assert.equal(r2.state.p0.error, undefined);
+  assert.doesNotMatch(summary(r2), /no Export/);
+});
+
+test("an upload with no Export in its menu stays a failure and still cuts uploads", async () => {
+  const uploads = Array.from({ length: 8 }, (_, i) => book(`u${i}`));
+  const h = harness({ library: { upload: uploads }, kinds: ["upload"], upload: () => ({ press: { ok: false, noExportLabel: true, notOffered: true, lang: "en", reason: "no Export" }, item: null }) });
+  const r = await runExport(h.deps);
+  assert.equal(r.ended, "upload-unsure");
+  assert.equal(r.state.u0.status, "failed");
+  assert.equal(r.thisRun.failed, MAX_NO_EXPORT_IN_A_ROW);
+});
+
 test("ACSM expiresAt is stored on acsm-* entries and opt-in redownloadExpired refreshes only expired ACSMs", async () => {
   const NOW = "2026-12-14T05:00:00.000Z";
   const FRESH_EXP = "2026-12-14T06:00:00.000Z";
