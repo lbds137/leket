@@ -174,6 +174,26 @@ test("a save that stopped at its asked-for day says so instead of PARTIAL", () =
   assert.match(render(mergeSaves([s]), { base: "x", timeZone: "UTC" })[0].text, /PARTIAL: the start of the DM was not reached/);
 });
 
+test("merged saves are described by the one reaching furthest back, in either order", () => {
+  const [s] = dmSaves();
+  const part = (days, over) => ({ ...s, reached_start: false, reached_since: null, extracted_at: "2025-06-01T00:00:00Z",
+    messages: days.map((d, i) => ({ ...s.messages[0], id: `${Date.parse(d)}${i}`, datetime: `${d}T12:00:00.000Z` })), ...over });
+  const source = (saves) => render(mergeSaves(saves), { base: "x", timeZone: "UTC" })[0].text;
+  const recent = part(["2025-05-02"], { reached_since: "2025-05-01" });
+  const older = part(["2025-03-24", "2025-05-03"]);
+  for (const saves of [[recent, older], [older, recent]]) {
+    const md = source(saves);
+    assert.match(md, /PARTIAL: the start of the DM was not reached/);
+    assert.ok(!md.includes("as asked"), md.slice(0, 400));
+  }
+  // the asked-for day still counts where that save is the one reaching furthest back
+  const asked = part(["2025-03-24"], { reached_since: "2025-03-01" });
+  for (const saves of [[asked, older], [older, asked], [recent, asked]]) {
+    assert.match(source(saves), /the earliest save began at 2025-03-01, as asked, so messages before that day were not collected/);
+  }
+  assert.match(source([recent, part(["2025-03-24"], { reached_start: true })]), /the collector reached the start of the DM/);
+});
+
 test("hidden bars: largest count per kind across saves; unopened bars skipped; a bar without a count marks +", () => {
   const [a, b] = channelSaves();
   const conv = mergeSaves([a, { ...b, hidden_groups: { groups: [{ kind: "ignored", count: null }] } }]);
