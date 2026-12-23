@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, fetchFile, restBetweenFiles } from "../src/lib/build.js";
-import { FOLDER, STICKER_CAP, attachmentList, fetchable, fileName, needsParts, saveName } from "../src/lib/files.js";
+import { FOLDER, EMOJI_CAP, STICKER_CAP, attachmentList, fetchable, fileName, needsParts, saveName } from "../src/lib/files.js";
 import { PART_LIMIT } from "../src/lib/zip.js";
 import { render } from "../src/lib/render.js";
 
@@ -20,7 +20,7 @@ const exp = () => ({
   participants: [{ id: "1", username: "alice_u", global_name: "Alice", nick: "Al", webhook: false }],
   messages: [
     { id: "10", datetime: "2021-01-01T10:00:00.000Z", author: "Alice", author_id: "1", nick: "Al",
-      text: "hi <@1> see https://example.com/a?b=1&c=2). <script>x</script> `code <b>` <:wave:123>",
+      text: "hi <@1> see https://example.com/a?b=1&c=2). <script>x</script> `code <b>`",
       reply_to: null, attachments: [{ filename: "cat pic.png", url: `${CDN}/10/cat.png?ex=1` }], embeds: [], edited: true },
     { id: "11", datetime: "2021-01-01T10:01:00.000Z", author: "Bob", author_id: "2", nick: null, text: "```js\nlet a = '<i>';\n```",
       reply_to: "10", attachments: [{ filename: "gone.mp4", url: `${CDN}/11/gone.mp4` }, { filename: "evil.png", url: "https://evil.example/x.png" }],
@@ -502,7 +502,10 @@ test("streamed build records a duplicate zip entry name on that record instead o
 test("the page escapes what people wrote and shows Discord's markup readably", () => {
   const records = attachmentList(exp());
   records[1].error = "link expired or gone (HTTP 404)";
-  const html = render(exp(), records, { timeZone: "UTC" });
+  // a custom emoji with no record of its picture, as in a save made without attachments
+  const e = exp();
+  e.messages[0].text += " <:wave:123>";
+  const html = render(e, records, { timeZone: "UTC" });
   assert.ok(!html.includes("<script>x</script>") && html.includes("&lt;script&gt;x&lt;/script&gt;"));
   assert.ok(html.includes("<title>general · Test &lt;Server&gt;</title>"));
   assert.ok(html.includes('<a href="https://example.com/a?b=1&amp;c=2">https://example.com/a?b=1&amp;c=2</a>).'));
@@ -1174,4 +1177,82 @@ test("the manifest names each sticker by its id, beside the attachments", async 
     "import sys,zipfile; print(zipfile.ZipFile(sys.argv[1]).read('discord-attachments.json').decode())", p], { encoding: "utf8" }));
   assert.deepEqual(manifest[0], { message_id: "1", sticker: "71", filename: "<i>Hi", file: "sticker_71.png" });
   assert.ok(!("sticker" in manifest.at(-1)));
+});
+
+// custom emoji in each place the page draws one
+const emojiUrl = (id) => `https://cdn.discordapp.com/emojis/${id}.webp?size=96&animated=true`;
+const emojiExp = () => {
+  const e = exp();
+  const [m] = e.messages;
+  const row = (id, over) => ({ ...m, id, text: "", attachments: [], embeds: [], stickers: [], reactions: [], poll: null, reply_to: null, ...over });
+  const field = (name, value) => ({ name, value });
+  e.messages = [
+    row("1", { text: "hi <:wave:81> and <a:spin:82> and <:wave:81>" }),
+    row("2", { reactions: [{ emoji: "wave", emoji_id: "81", count: 2, me: false }, { emoji: "react", emoji_id: "83", count: 1, me: false }, { emoji: "👍", count: 1, me: false }] }),
+    row("3", { poll: { question: "q", answers: [{ text: "Soup", emoji: "bowl", emoji_id: "84", votes: 1, me: false }] } }),
+    row("4", { forward_of: { message_id: "9" }, forwarded: [{ text: "<:fwd:85>", attachments: [], stickers: [], embeds: [{ description: "<:fdesc:86>" }] }] }),
+    row("5", { embeds: [{ description: "<:desc:87>", fields: [field("f", "<:field:88>")] }] }),
+    row("6", { type: 46, embeds: [{ type: "poll_result", fields: [field("victor_answer_id", "1"), field("victor_answer_emoji_name", "won"), field("victor_answer_emoji_id", "89")] }] }),
+    row("7", { text: "`<:code:90>` \\<:escaped:91> ```\n<:fence:92>\n``` ```<:open:93>" }),
+    row("8", { reactions: [{ emoji: "bad", emoji_id: "../94", count: 1, me: false }, { emoji: null, emoji_id: "95", count: 1, me: false }] }),
+    row("9", { reply_to: "1", text: "yes" }),
+  ];
+  return e;
+};
+const emojiImg = (id, name) => `<img class="emoji" loading="lazy" src="${FOLDER}/emoji_${id}.webp" alt=":${name}:" title=":${name}:">`;
+
+test("each custom emoji the page draws is listed once; code, an escaped one and one with no usable id or name aren't", () => {
+  const list = attachmentList(emojiExp());
+  assert.deepEqual(list.map((r) => [r.emoji, r.message_id, r.filename]), [
+    ["81", "1", ":wave:"], ["82", "1", ":spin:"], ["83", "2", ":react:"], ["84", "3", ":bowl:"], ["85", "4", ":fwd:"],
+    ["86", "4", ":fdesc:"], ["87", "5", ":desc:"], ["88", "5", ":field:"], ["89", "6", ":won:"]]);
+  assert.deepEqual(list[0], { message_id: "1", emoji: "81", filename: ":wave:", url: emojiUrl("81"), file: "emoji_81.webp", cap: EMOJI_CAP });
+  assert.ok(list.every((r) => fetchable(r.url)));
+  assert.equal(needsParts(list), false, "an unknown size counts as the cap");
+});
+
+test("custom emoji land in the zip once and show wherever they were used", async () => {
+  const calls = {};
+  const fetchFn = async (url) => { calls[url] = (calls[url] || 0) + 1; return new Response(PNG); };
+  const { parts, records } = await build(emojiExp(), { file: "x.json", fetchFn, wait: 0, gap: 0 });
+  const [z] = await unzip(parts);
+  assert.equal(Object.keys(z).filter((n) => n.startsWith(`${FOLDER}/emoji_`)).length, 9);
+  assert.ok(Object.values(calls).every((n) => n === 1), JSON.stringify(calls));
+  const html = render(emojiExp(), records, { timeZone: "UTC" });
+  const row = (id) => stickerRow(html, id);
+  assert.equal(row(1).split(emojiImg("81", "wave")).length, 3, "both uses");
+  assert.ok(row(1).includes(emojiImg("82", "spin")));
+  assert.ok(row(2).includes(`<li>${emojiImg("81", "wave")} 2</li><li>${emojiImg("83", "react")} 1</li><li>👍 1</li>`), row(2));
+  assert.ok(row(3).includes(`<li>${emojiImg("84", "bowl")} Soup: 1 vote</li>`), row(3));
+  assert.ok(row(4).includes(emojiImg("85", "fwd")) && row(4).includes(emojiImg("86", "fdesc")));
+  assert.ok(row(5).includes(emojiImg("87", "desc")) && row(5).includes(emojiImg("88", "field")));
+  assert.ok(row(6).includes(`Winner: ${emojiImg("89", "won")}`), row(6));
+  assert.ok(!/<img/.test(row(7)) && !/<img/.test(row(8)));
+  assert.ok(row(9).includes("hi :wave: and :spin: and :wave:</a>"), "a reply's preview names them");
+});
+
+test("a custom emoji that couldn't be saved stays as its name, and the page counts it apart from attachments", async () => {
+  const fetchFn = async (url) => {
+    if (url === emojiUrl("81")) return new Response("", { status: 404 });
+    if (url === emojiUrl("83")) return new Response("x", { headers: { "content-length": String(EMOJI_CAP + 1) } });
+    return new Response(PNG);
+  };
+  const { parts, records } = await build(emojiExp(), { file: "x.json", fetchFn, wait: 0, gap: 0 });
+  const [z] = await unzip(parts);
+  assert.ok(z[`${FOLDER}/emoji_82.webp`] && !z[`${FOLDER}/emoji_81.webp`], "the others are still saved");
+  assert.deepEqual(records.filter((r) => r.error).map((r) => [r.emoji, r.error]), [
+    ["81", "link expired or gone (HTTP 404)"], ["83", `larger than an emoji should be (over ${EMOJI_CAP} bytes)`]]);
+  const html = render(emojiExp(), records, { timeZone: "UTC" });
+  assert.ok(stickerRow(html, 1).includes(`hi <span class="emoji">:wave:</span> and ${emojiImg("82", "spin")}`));
+  assert.ok(stickerRow(html, 2).includes("<li>:wave: 2</li><li>:react: 1</li>"));
+  assert.ok(html.includes("2 emoji pictures could not be saved.") && !/attachments? could not be saved/.test(html));
+  const mixed = render(emojiExp(), [...records, { sticker: "71", error: "x" }], { timeZone: "UTC" });
+  assert.ok(mixed.includes("3 sticker or emoji pictures could not be saved."));
+});
+
+test("the manifest names each custom emoji by its id", async () => {
+  const { parts } = await build(emojiExp(), { file: "x.json", fetchFn: async () => new Response(PNG), wait: 0, gap: 0 });
+  const [z] = await unzip(parts);
+  const manifest = JSON.parse(Buffer.from(z["discord-attachments.json"]).toString());
+  assert.deepEqual(manifest[0], { message_id: "1", emoji: "81", filename: ":wave:", file: "emoji_81.webp" });
 });

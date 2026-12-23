@@ -2,7 +2,7 @@
 // click on a part's link does, and the summary drawn from where the save stands.
 
 import { plural } from "./plural.js";
-import { STOP_ERROR } from "./files.js";
+import { STOP_ERROR, isPicture, pictureWord } from "./files.js";
 
 // a click on a part's link, before Chrome is asked anything. "ignore": saved, or a click
 // is already being answered; "starting" / "downloading": a tracked download is under way
@@ -37,19 +37,24 @@ export function endStep({ ok, saved, latest, inFlight }) {
   return ok === false ? "didnt-finish" : "no-word";
 }
 
-// what a save's files are called: "attachment", or "file" once a sticker's picture is
-// among them (it is no attachment)
-export const thingWord = (records) => (records.some((r) => r.sticker) ? "file" : "attachment");
+// what a save's files are called: "attachment", or "file" once a sticker's or an emoji's
+// picture is among them (it is no attachment)
+export const thingWord = (records) => (records.some(isPicture) ? "file" : "attachment");
 
 // The line above the list of what wasn't saved. A stop the user chose reads differently
 // from a failure: the links under a stop are fine (they were just not fetched), so the
-// expiry warning doesn't apply. Nor does it to a sticker, whose address isn't a dated link.
+// expiry warning doesn't apply. Nor does it to a sticker or an emoji, whose address isn't a
+// dated link.
 const lostText = (lost, allLeftOut, thing) => {
   if (allLeftOut) return `You stopped the save, so ${plural(lost.length, thing)} ${lost.length === 1 ? "was" : "were"} left out. Reload this tab to save again and fetch them.`;
-  if (lost.every((r) => r.sticker)) {
+  if (lost.every(isPicture)) {
     // one whose part was built but didn't download needs only that part again
     const how = lost.every((r) => r.failedPart) ? "click the part above that didn't finish" : "save again";
-    return `${plural(lost.length, "sticker picture")} could not be saved. The save still names ${lost.length === 1 ? "that sticker" : "those stickers"}; ${how} to retry.`;
+    const one = lost.length === 1;
+    const names = lost.every((r) => r.sticker) ? (one ? "that sticker" : "those stickers")
+      : lost.every((r) => r.emoji) ? (one ? "that emoji" : "those emoji") : "them";
+    const gone = lost.some((r) => r.emoji && !r.failedPart) ? " An emoji its server has deleted may be gone for good." : "";
+    return `${plural(lost.length, pictureWord(lost))} could not be saved. The save still names ${names}; ${how} to retry.${gone}`;
   }
   return `${plural(lost.length, thing)} could not be saved. Links Discord gives out expire after about a day: reload the Discord tab and save again to retry them.`;
 };
@@ -111,9 +116,9 @@ export function summarize({ results, failed, leftBehind = 0, records = [], messa
     warn = !!staleNote;
   } else {
     const stopped = leftBehind ? ` The save stopped early, so ${leftBehind} of them never got into a part: reload this tab to save the whole conversation again (those with it).` : "";
-    // the retry is cheap: the Discord tab holds the save and the links under a stop are
-    // fresh, so reloading this tab rebuilds it (reloading the Discord tab would drop the
-    // held save)
+    // the retry needs no new collecting, though it downloads every file again: the Discord
+    // tab holds the save and the links under a stop are fresh, so reloading this tab
+    // rebuilds it (reloading the Discord tab would drop the held save)
     status = allLeftOut
       ? `${savedText} You stopped the save, so ${plural(lost.length, thing)} ${lost.length === 1 ? "was" : "were"} left out. Reload this tab to save again and fetch them.${staleNote}`
       : `${savedText} This tab stays open because ${plural(lost.length, thing)} could not be saved.${stopped}${staleNote}`;

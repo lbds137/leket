@@ -4,6 +4,7 @@
 // its message. A forwarded message's attachments are <date>_<message id>_f<k>_<n>_<filename>.
 
 import { PART_LIMIT } from "./zip.js";
+import { isPollResult, pollResult } from "./poll-result.js";
 
 export const FOLDER = "discord-attachments";
 export const MANIFEST = "discord-attachments.json";
@@ -66,6 +67,12 @@ export function needsParts(records, partLimit = PART_LIMIT) {
   return bytes > partLimit - 64 * 1024 * 1024;
 }
 
+// a record that is a sticker's or a custom emoji's picture, not an attachment
+export const isPicture = (r) => !!(r.sticker || r.emoji);
+// what such records are called together
+export const pictureWord = (list) => (list.every((r) => r.sticker) ? "sticker picture"
+  : list.every((r) => r.emoji) ? "emoji picture" : "sticker or emoji picture");
+
 // The most a sticker's file may weigh. Discord doesn't say a sticker's size; the largest of
 // 34 of its own checked was 1,000,663 bytes. The fetch refuses a larger one.
 export const STICKER_CAP = 2 * 1024 * 1024;
@@ -97,12 +104,50 @@ function stickerList(exp) {
   return [...out.values()];
 }
 
-// every file a save fetches: the stickers first (few and small, so a save stopped early
-// still has them), then one entry per attachment: {message_id, filename, url, file, size?,
-// forwarded?}; file is the name inside FOLDER, size the bytes Discord said the file is
-// (absent when it didn't say — an old export, or an attachment kind without one)
+// The most a custom emoji's picture may weigh. Discord doesn't say its size; the largest of
+// 13 public ones checked was 238,492 bytes. The fetch refuses a larger one.
+export const EMOJI_CAP = 1024 * 1024;
+// a custom emoji in a message's text, skipping what the page shows as typed: code, and one
+// whose "<" is escaped
+const EMOJI_IN_TEXT = /```[\s\S]*?(?:```|$)|`[^`\n]+`|\\[^0-9A-Za-z\s]|<a?:([\w~-]+):(\d+)>/g;
+
+// one entry per custom emoji, however often it was used, under the first message it is in:
+// {message_id, emoji, filename, url, file, cap}. The address asks for the animation, and a
+// still emoji answers it with its still picture, so a reaction (saved without saying
+// whether its emoji moves) needs no guess.
+function emojiList(exp) {
+  const out = new Map();
+  for (const m of exp.messages || []) {
+    const add = (id, name) => {
+      id = String(id ?? "");
+      if (!/^\d+$/.test(id) || !name || out.has(id)) return;
+      out.set(id, { message_id: m.id, emoji: id, filename: `:${name}:`,
+        url: `https://cdn.discordapp.com/emojis/${id}.webp?size=96&animated=true`, file: `emoji_${id}.webp`, cap: EMOJI_CAP });
+    };
+    const inText = (s) => { for (const [, name, id] of String(s ?? "").matchAll(EMOJI_IN_TEXT)) add(id, name); };
+    const inEmbeds = (list) => (list || []).forEach((e) => {
+      if (isPollResult(e)) {
+        const { winner } = pollResult(e);
+        if (winner) add(winner.emoji_id, winner.emoji);
+        return;
+      }
+      inText(e.description);
+      (e.fields || []).forEach((f) => inText(f.value));
+    });
+    inText(m.text);
+    inEmbeds(m.embeds);
+    for (const f of m.forwarded || []) { inText(f.text); inEmbeds(f.embeds); }
+    for (const e of [...(m.poll?.answers || []), ...(m.reactions || [])]) add(e.emoji_id, e.emoji);
+  }
+  return [...out.values()];
+}
+
+// every file a save fetches: the stickers and custom emoji first (small, so a save stopped
+// early still has them), then one entry per attachment: {message_id, filename, url, file,
+// size?, forwarded?}; file is the name inside FOLDER, size the bytes Discord said the file
+// is (absent when it didn't say — an old export, or an attachment kind without one)
 export function attachmentList(exp) {
-  const out = stickerList(exp);
+  const out = [...stickerList(exp), ...emojiList(exp)];
   for (const m of exp.messages || []) {
     const day = String(m.datetime || "").slice(0, 10);
     const add = (list, mid, extra) => (list || []).forEach((a, n) => {

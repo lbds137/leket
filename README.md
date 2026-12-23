@@ -59,8 +59,8 @@ If you only want the messages, untick **save attachments too** before clicking S
 |---|---|
 | `index.html` | The conversation, readable in any browser, with images, video and audio inline |
 | `discord-<name>-<channel>.json` | Everything that was collected: each message's text, author, time, replies, forwards, embeds, attachments, reactions and who made them, stickers, polls; in a server, each person's server nickname and roles; plus how and when the save was collected (see "How the save collects" above) |
-| `discord-attachments/` | The attachments, named `<date>_<message id>_<n>_<filename>`, and the stickers, named `sticker_<sticker id>` |
-| `discord-attachments.json` | Which message each attachment belongs to (for a sticker, the first message it was in), and any that failed |
+| `discord-attachments/` | The attachments, named `<date>_<message id>_<n>_<filename>`, the stickers, named `sticker_<sticker id>`, and the custom emoji, named `emoji_<emoji id>` |
+| `discord-attachments.json` | Which message each attachment belongs to (for a sticker or a custom emoji, the first message it was in), and any that failed |
 
 ## Without installing anything
 
