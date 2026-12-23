@@ -81,6 +81,7 @@ const WARM = [
   ["dm", [], { DATE_BAD: "start-at" }],
   ["dm-forward"],
   ["dm-extras"],
+  ["dm-old-avatar"],
   ["dm-names"],
   ["dm-group-names"],
   ["guild-names"],
@@ -1428,4 +1429,11 @@ test("each author's profile picture is kept by its hash, null where none is set,
     assert.equal(people.get("1|alice_u")?.avatar, "a1b2", scenario);
     assert.ok(d.participants.every((p) => p.id === "1" || p.avatar === null), scenario);
   }
+});
+
+test("the picture of an author's newest message is kept, though an older message is read later", async () => {
+  const [, people] = await exportOf("dm-old-avatar");
+  const alice = people.get("1|alice_u");
+  assert.equal(alice.first_message.slice(0, 10), "2020-12-31", "the older message was read");
+  assert.equal(alice.avatar, "a1b2");
 });

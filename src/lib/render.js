@@ -17,6 +17,8 @@ const AUDIO = /\.(ogg|oga|mp3|wav|m4a|flac|opus)$/i;
 const NOTICE_TYPES = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17, 18, 22, 24, 25]);
 
 // Discord's own markup in a message: inline code, links, mentions, custom emoji, timestamps, escapes.
+// files.js's EMOJI_IN_TEXT finds the emoji to fetch by the same code, escape and emoji rules (and
+// text()'s for ``` blocks): change both
 const TOKEN = /`([^`\n]+)`|(https?:\/\/[^\s<>"`]+)|<@!?(\d+)>|<@&(\d+)>|<#(\d+)>|<a?:([\w~-]+):(\d+)>|<t:(-?\d+)(?::[tTdDfFR])?>|\\([^0-9A-Za-z\s])/g;
 // a custom emoji's markup as its name, for the one-line preview of a replied-to message
 const emojiNames = (s) => s.replace(/<a?(:[\w~-]+:)\d+>/g, "$1");
