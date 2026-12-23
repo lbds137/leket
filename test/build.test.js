@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build, fetchFile, restBetweenFiles } from "../src/lib/build.js";
-import { FOLDER, EMOJI_CAP, STICKER_CAP, attachmentList, fetchable, fileName, needsParts, saveName } from "../src/lib/files.js";
+import { AVATAR_CAP, FOLDER, EMOJI_CAP, STICKER_CAP, attachmentList, fetchable, fileName, needsParts, saveName } from "../src/lib/files.js";
 import { PART_LIMIT } from "../src/lib/zip.js";
 import { render } from "../src/lib/render.js";
 
@@ -1255,4 +1255,71 @@ test("the manifest names each custom emoji by its id", async () => {
   const [z] = await unzip(parts);
   const manifest = JSON.parse(Buffer.from(z["discord-attachments.json"]).toString());
   assert.deepEqual(manifest[0], { message_id: "1", emoji: "81", filename: ":wave:", file: "emoji_81.webp" });
+});
+
+// profile pictures: two people with one, one without, and a webhook posting under two names
+const [HASH_A, HASH_B, HASH_C] = ["a", "b", "c"].map((c) => c.repeat(32));
+const avatarUrl = (id, hash) => `https://cdn.discordapp.com/avatars/${id}/${hash}.webp?size=80`;
+const avatarExp = () => {
+  const e = exp();
+  const person = (id, username, avatar, over) => ({ id, username, global_name: null, nick: null, webhook: false, avatar, ...over });
+  e.participants = [person("1", "alice_u", HASH_A, { nick: "Al" }), person("2", "bob_u", null), person("3", "bad_u", "../x"),
+    person("9", "Proxy One", HASH_B, { webhook: true }), person("9", "Proxy Two", HASH_C, { webhook: true })];
+  const row = (id, author_id, author_username, over) => ({ id, datetime: `2021-01-01T1${id}:00:00.000Z`, author: author_username, author_username,
+    author_id, nick: null, text: "t", reply_to: null, attachments: [], embeds: [], ...over });
+  e.messages = [row("1", "1", "alice_u"), row("2", "2", "bob_u"), row("3", "9", "Proxy One"), row("4", "9", "Proxy Two"), row("5", "1", "alice_u"),
+    // straight after message 5, by the same person: drawn without a second heading
+    row("8", "1", "alice_u", { datetime: "2021-01-01T15:01:00.000Z" }),
+    row("6", "3", "bad_u"), row("7", null, null, { author: null, from_dom: true })];
+  return e;
+};
+const avatarImg = (id, hash) => `<img loading="lazy" src="${FOLDER}/avatar_${id}_${hash}.webp" alt="" onerror="this.remove()">`;
+
+test("each person's profile picture is listed once, under their first message; an unusable one isn't", () => {
+  const list = attachmentList(avatarExp());
+  assert.deepEqual(list.map((r) => [r.avatar, r.message_id]), [[`1_${HASH_A}`, "1"], [`9_${HASH_B}`, "3"], [`9_${HASH_C}`, "4"]]);
+  assert.deepEqual(list[0], { message_id: "1", avatar: `1_${HASH_A}`, filename: "Al's profile picture", url: avatarUrl("1", HASH_A),
+    file: `avatar_1_${HASH_A}.webp`, cap: AVATAR_CAP });
+  assert.ok(list.every((r) => fetchable(r.url)));
+  assert.equal(needsParts(list), false, "an unknown size counts as the cap");
+});
+
+test("profile pictures land in the zip once and stand beside their person's name", async () => {
+  const calls = [];
+  const fetchFn = async (url) => { calls.push(url); return new Response(PNG); };
+  const { parts, records } = await build(avatarExp(), { file: "x.json", fetchFn, wait: 0, gap: 0 });
+  const [z] = await unzip(parts);
+  assert.deepEqual(calls.sort(), [avatarUrl("1", HASH_A), avatarUrl("9", HASH_B), avatarUrl("9", HASH_C)]);
+  assert.equal(Object.keys(z).filter((n) => n.startsWith(`${FOLDER}/avatar_`)).length, 3);
+  assert.equal(JSON.parse(Buffer.from(z["discord-attachments.json"]).toString())[0].avatar, `1_${HASH_A}`);
+  const html = render(avatarExp(), records, { timeZone: "UTC" });
+  const row = (id) => stickerRow(html, id);
+  assert.ok(row(1).includes(`<span class="avatar" aria-hidden="true">A${avatarImg("1", HASH_A)}</span><span class="name">`), row(1));
+  assert.ok(row(5).includes(avatarImg("1", HASH_A)));
+  assert.ok(!row(8).includes('class="avatar"'), "a message under the same heading has no second one");
+  assert.ok(row(3).includes(avatarImg("9", HASH_B)) && row(4).includes(avatarImg("9", HASH_C)), "each webhook name has its own");
+  for (const id of [2, 6]) assert.ok(row(id).includes('<span class="avatar" aria-hidden="true">B</span>'), row(id));
+  assert.match(row(7), /<span class="avatar" aria-hidden="true">.<\/span>/u, "a message with no author still has a mark");
+});
+
+test("a profile picture that couldn't be saved leaves the initial, and the rest of the save goes on", async () => {
+  const fetchFn = async (url) => {
+    if (url === avatarUrl("1", HASH_A)) return new Response("", { status: 404 });
+    if (url === avatarUrl("9", HASH_B)) return new Response("x", { headers: { "content-length": String(AVATAR_CAP + 1) } });
+    return new Response(PNG);
+  };
+  const { parts, records } = await build(avatarExp(), { file: "x.json", fetchFn, wait: 0, gap: 0 });
+  const [z] = await unzip(parts);
+  assert.ok(z["index.html"] && z[`${FOLDER}/avatar_9_${HASH_C}.webp`]);
+  assert.deepEqual(records.filter((r) => r.error).map((r) => r.error), ["link expired or gone (HTTP 404)", `larger than a profile picture should be (over ${AVATAR_CAP} bytes)`]);
+  const html = render(avatarExp(), records, { timeZone: "UTC" });
+  assert.ok(stickerRow(html, 1).includes('<span class="avatar" aria-hidden="true">A</span>'));
+  assert.ok(html.includes("2 profile pictures could not be saved.") && !/attachments? could not be saved/.test(html));
+  const mixed = render(avatarExp(), [...records, { sticker: "71", error: "x" }, { emoji: "81", error: "x" }], { timeZone: "UTC" });
+  assert.ok(mixed.includes("4 sticker, emoji or profile pictures could not be saved."));
+});
+
+test("a save from before profile pictures were collected has no place for them", () => {
+  const html = render(exp(), attachmentList(exp()), { timeZone: "UTC" });
+  assert.ok(!html.includes('class="avatar"') && html.includes("<main>"));
 });

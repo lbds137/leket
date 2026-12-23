@@ -1,6 +1,6 @@
 // The readable page in the zip: index.html, the conversation as Discord showed it, with
 // the saved attachments inline. It opens offline; nothing on it is fetched from the web.
-import { FOLDER, isPicture, pictureWord } from "./files.js";
+import { FOLDER, avatarKey, isPicture, pictureWord } from "./files.js";
 import { plural, were } from "./plural.js";
 import { wordless } from "./wordless.js";
 import { unread } from "./unread.js";
@@ -41,13 +41,29 @@ export function render(exp, records, { timeZone = "UTC", streamed = false } = {}
   const pictures = new Map();
   // custom emoji the same way; only those saved (or, streamed, still to be fetched)
   const emojiFiles = new Map();
+  // and profile pictures, by avatarKey
+  const avatarFiles = new Map();
   for (const r of records || []) {
     if (r.sticker) { pictures.set(r.sticker, r); continue; }
     if (r.emoji) { if (!r.error) emojiFiles.set(r.emoji, r.file); continue; }
+    if (r.avatar) { if (!r.error) avatarFiles.set(r.avatar, r.file); continue; }
     const k = `${r.message_id}|${r.forwarded ?? ""}`;
     if (!files.has(k)) files.set(k, []);
     files.get(k).push(r);
   }
+  // Profile pictures stand beside the names only in a save that collected them (0.26.0 on).
+  // Each covers its person's initial, which is what shows where there is no picture or its
+  // file is missing; the name beside it says who it is, so both are hidden from a reader.
+  const withAvatars = (exp.participants || []).some((p) => p.avatar !== undefined);
+  const byName = new Map((exp.participants || []).map((p) => [`${p.id}|${p.username}`, p]));
+  const avatar = (m) => {
+    if (!withAvatars) return "";
+    const p = byName.get(`${m.author_id}|${m.author_username}`) || people.get(m.author_id);
+    const file = p && avatarFiles.get(avatarKey(p));
+    const [initial = "?"] = nameOf(m).trim();
+    return `<span class="avatar" aria-hidden="true">${esc(initial.toUpperCase())}` +
+      (file ? `<img loading="lazy" src="${FOLDER}/${encodeURIComponent(file)}" alt="" onerror="this.remove()">` : "") + `</span>`;
+  };
   // the name is the picture's alt, so it is what shows where the file is missing
   const emojiPicture = (id, name) => {
     const file = emojiFiles.get(String(id)), label = `:${esc(name)}:`;
@@ -291,7 +307,7 @@ export function render(exp, records, { timeZone = "UTC", streamed = false } = {}
     }
     const sameAuthor = last && last.author_id && last.author_id === m.author_id && !reply
       && d && when(last.datetime) && d - when(last.datetime) < 7 * 60 * 1000;
-    const head = sameAuthor ? "" : `<div class="head"><span class="name">${esc(nameOf(m))}</span>` +
+    const head = sameAuthor ? "" : `<div class="head">${avatar(m)}<span class="name">${esc(nameOf(m))}</span>` +
       `<span class="time">${d ? esc(clock.format(d)) : ""}</span></div>`;
     const fwd = (m.forwarded || []).map((f, k) => `<div class="forward"><div class="f-label">Forwarded</div>${text(f.text)}` +
       listed(f.attachments, `${m.id}|${k}`) + stickers(f.stickers) + (f.embeds || []).map(embed).join("") + lacks(f) + `</div>`).join("") +
@@ -339,11 +355,14 @@ pre,code{background:var(--card);border-radius:4px;font:13px ui-monospace,monospa
 video{max-width:min(100%,520px);margin-top:4px;display:block}
 .sticker{margin:4px 0 0}.sticker img{max-width:160px;max-height:160px;display:block}.sticker figcaption{font-size:12px;color:var(--muted)}
 img.emoji{height:1.45em;max-width:6em;object-fit:contain;vertical-align:-0.35em}
+.avatars .msg{padding-left:52px}.avatars .msg:not(.cont){min-height:44px}.avatars .head{position:relative}
+.avatar{position:absolute;left:-52px;top:2px;width:40px;height:40px;border-radius:50%;overflow:hidden;background:var(--card);color:var(--muted);font-weight:600;line-height:40px;text-align:center}
+.avatar img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:var(--card)}
 .file{margin-top:4px}.missing{color:var(--warn)}
 .embed,.forward{border-left:4px solid var(--line);background:var(--card);border-radius:4px;padding:6px 10px;margin-top:4px;max-width:560px}
 .e-title{font-weight:600}.e-author,.e-footer,.f-label{font-size:12px;color:var(--muted)}.e-field{margin-top:4px}
 .reactions{list-style:none;display:flex;flex-wrap:wrap;gap:4px;margin:4px 0;padding:0;font-size:13px}.reactions li{overflow-wrap:anywhere;border:1px solid var(--line);background:var(--card);border-radius:8px;padding:1px 7px}
-</style></head><body><main>
+</style></head><body><main${withAvatars ? ' class="avatars"' : ""}>
 <header><h1>${esc(title)}</h1>
 <p>${plural(messages.length, "message")}${saved ? `, saved ${esc(stamp.format(saved))}` : ""} · times in ${esc(timeZone)}</p></header>
 ${notes.length ? `<div class="notes">${notes.map((n) => `<div>${n}</div>`).join("")}</div>` : ""}

@@ -37,13 +37,13 @@ export function endStep({ ok, saved, latest, inFlight }) {
   return ok === false ? "didnt-finish" : "no-word";
 }
 
-// what a save's files are called: "attachment", or "file" once a sticker's or an emoji's
+// what a save's files are called: "attachment", or "file" once a sticker's, emoji's or profile
 // picture is among them (it is no attachment)
 export const thingWord = (records) => (records.some(isPicture) ? "file" : "attachment");
 
 // The line above the list of what wasn't saved. A stop the user chose reads differently
 // from a failure: the links under a stop are fine (they were just not fetched), so the
-// expiry warning doesn't apply. Nor does it to a sticker or an emoji, whose address isn't a
+// expiry warning doesn't apply. Nor does it to a sticker, emoji or profile picture, whose address isn't a
 // dated link.
 const lostText = (lost, allLeftOut, thing) => {
   if (allLeftOut) return `You stopped the save, so ${plural(lost.length, thing)} ${lost.length === 1 ? "was" : "were"} left out. Reload this tab to save again and fetch them.`;

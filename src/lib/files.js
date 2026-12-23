@@ -67,11 +67,15 @@ export function needsParts(records, partLimit = PART_LIMIT) {
   return bytes > partLimit - 64 * 1024 * 1024;
 }
 
-// a record that is a sticker's or a custom emoji's picture, not an attachment
-export const isPicture = (r) => !!(r.sticker || r.emoji);
-// what such records are called together
-export const pictureWord = (list) => (list.every((r) => r.sticker) ? "sticker picture"
-  : list.every((r) => r.emoji) ? "emoji picture" : "sticker or emoji picture");
+// a record that is a sticker's, a custom emoji's or a person's picture, not an attachment
+export const isPicture = (r) => !!(r.sticker || r.emoji || r.avatar);
+// what such records are called together: "emoji picture", "sticker or emoji picture", …
+export const pictureWord = (list) => {
+  const kinds = [["sticker", "sticker"], ["emoji", "emoji"], ["avatar", "profile"]]
+    .filter(([k]) => list.some((r) => r[k])).map(([, word]) => word);
+  const last = kinds.pop();
+  return `${kinds.length ? `${kinds.join(", ")} or ` : ""}${last} picture`;
+};
 
 // The most a sticker's file may weigh. Discord doesn't say a sticker's size; the largest of
 // 34 of its own checked was 1,000,663 bytes. The fetch refuses a larger one.
@@ -142,12 +146,37 @@ function emojiList(exp) {
   return [...out.values()];
 }
 
-// every file a save fetches: the stickers and custom emoji first (small, so a save stopped
-// early still has them), then one entry per attachment: {message_id, filename, url, file,
-// size?, forwarded?}; file is the name inside FOLDER, size the bytes Discord said the file
-// is (absent when it didn't say — an old export, or an attachment kind without one)
+// The most a profile picture may weigh: at 80 pixels, still, three public ones checked were
+// under 3 kB. The fetch refuses a larger one.
+export const AVATAR_CAP = 256 * 1024;
+// a participant's picture as one key, "<id>_<hash>", or null where there is none to fetch.
+// Both halves become part of a link and of a file name, so anything else is left out. The
+// names a webhook posts under share its id, so the hash tells their pictures apart.
+export const avatarKey = (p) => (/^\d+$/.test(p?.id ?? "") && /^\w+$/.test(p.avatar ?? "") ? `${p.id}_${p.avatar}` : null);
+
+// one entry per picture, under its person's first message in the save:
+// {message_id, avatar, filename, url, file, cap}
+function avatarList(exp) {
+  const out = new Map(), first = new Map();
+  const who = (id, username) => `${id}|${username}`;
+  for (const m of exp.messages || []) { const k = who(m.author_id, m.author_username); if (!first.has(k)) first.set(k, m.id); }
+  for (const p of exp.participants || []) {
+    const key = avatarKey(p);
+    if (!key || out.has(key)) continue;
+    out.set(key, { message_id: first.get(who(p.id, p.username)) ?? null, avatar: key,
+      filename: `${p.nick || p.global_name || p.username || p.id}'s profile picture`,
+      url: `https://cdn.discordapp.com/avatars/${p.id}/${p.avatar}.webp?size=80`, file: `avatar_${key}.webp`, cap: AVATAR_CAP });
+  }
+  return [...out.values()];
+}
+
+// every file a save fetches: the stickers, custom emoji and profile pictures first (small,
+// so a save stopped early still has them), then one entry per attachment: {message_id,
+// filename, url, file, size?, forwarded?}; file is the name inside FOLDER, size the bytes
+// Discord said the file is (absent when it didn't say — an old export, or an attachment
+// kind without one)
 export function attachmentList(exp) {
-  const out = [...stickerList(exp), ...emojiList(exp)];
+  const out = [...stickerList(exp), ...emojiList(exp), ...avatarList(exp)];
   for (const m of exp.messages || []) {
     const day = String(m.datetime || "").slice(0, 10);
     const add = (list, mid, extra) => (list || []).forEach((a, n) => {

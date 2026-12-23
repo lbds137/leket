@@ -225,7 +225,7 @@ export async function build(exp, { file, attachments = true, timeZone = "UTC", p
         r.error = res.error || STOP_ERROR;
         failed++;
       } else if (res.error) {
-        r.error = res.tooBig && isPicture(r) ? `larger than ${r.sticker ? "a sticker" : "an emoji"} should be (over ${r.cap} bytes)` : res.error;
+        r.error = res.tooBig && isPicture(r) ? `larger than ${r.sticker ? "a sticker" : r.emoji ? "an emoji" : "a profile picture"} should be (over ${r.cap} bytes)` : res.error;
         failed++;
       } else if (got) {
         got[i] = res;
@@ -283,8 +283,8 @@ export async function build(exp, { file, attachments = true, timeZone = "UTC", p
     zip.add("index.html", enc.encode(render(exp, records, { timeZone })));
   }
   if (records.length) {
-    const manifest = records.map(({ message_id, sticker, emoji, filename, file: f, forwarded, error }) =>
-      ({ message_id, ...(sticker ? { sticker } : {}), ...(emoji ? { emoji } : {}), filename, file: f, ...(forwarded !== undefined ? { forwarded } : {}), ...(error ? { error } : {}) }));
+    const manifest = records.map(({ message_id, sticker, emoji, avatar, filename, file: f, forwarded, error }) =>
+      ({ message_id, ...(sticker ? { sticker } : {}), ...(emoji ? { emoji } : {}), ...(avatar ? { avatar } : {}), filename, file: f, ...(forwarded !== undefined ? { forwarded } : {}), ...(error ? { error } : {}) }));
     zip.add(MANIFEST, enc.encode(JSON.stringify(manifest, null, 1)));
   }
   if (got && !stopped) {
