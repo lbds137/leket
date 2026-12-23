@@ -14,8 +14,10 @@ export const ENTRY_KINDS = ["purchase", "plain", "upload", "family"];
 export const FORMATS = ["acsm-epub", "acsm-pdf", "epub", "pdf"];
 
 // One book's outcome. "downloaded" is final: a resumed run skips it. "failed" is
-// retried on the next run (after the books no run has tried yet).
-export const STATUSES = ["downloaded", "failed"];
+// retried on the next run (after the books no run has tried yet), and so is "no-export"
+// (a purchase or family book with no ACSM and no Export in its menu): Play Books may
+// offer Export later.
+export const STATUSES = ["downloaded", "failed", "no-export"];
 const FINAL = new Set(["downloaded"]);
 // Fallback lifetime for older acsm-* entries saved before expiresAt was parsed from XML
 // (Play Books ACSM fulfillment tokens expire 15 minutes after issue).

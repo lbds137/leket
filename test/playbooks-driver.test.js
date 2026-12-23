@@ -119,12 +119,13 @@ test("listLibrary returns no note when show-all grows the list, and show-all-no-
   });
 });
 
-test("exportUpload flags unknownLang only when a non-empty page language isn't known, and only noExportLabel when known or empty", async () => {
-  for (const { lang, labels, wantUnknown } of [
+test("exportUpload flags unknownLang only when a non-empty page language isn't known, and notOffered only for a filled menu in a known one", async () => {
+  for (const { lang, labels, wantUnknown, wantNotOffered = false } of [
     { lang: "fr", labels: ["Lire", "Exporter"], wantUnknown: true },
     { lang: "", labels: ["Lire", "Exporter"], wantUnknown: false },
-    { lang: "en-US", labels: ["Read"], wantUnknown: false },
-    { lang: "he", labels: ["קריאה"], wantUnknown: false },
+    { lang: "en-US", labels: ["Read", "Add to shelves"], wantUnknown: false, wantNotOffered: true },
+    { lang: "he", labels: ["קריאה"], wantUnknown: false, wantNotOffered: true },
+    { lang: "en", labels: [], wantUnknown: false },
   ]) {
     const prevDoc = globalThis.document;
     const prevKey = globalThis.KeyboardEvent;
@@ -152,6 +153,8 @@ test("exportUpload flags unknownLang only when a non-empty page language isn't k
       assert.equal(r.ok, false);
       assert.equal(r.noExportLabel, true);
       assert.equal(Boolean(r.unknownLang), wantUnknown, `lang=${lang}`);
+      assert.equal(Boolean(r.notOffered), wantNotOffered, `lang=${lang}, ${labels.length} items`);
+      if (wantNotOffered) for (const l of labels) assert.ok(r.reason.includes(`"${l}"`), "the record names every item the menu had");
       if (lang) assert.equal(r.lang, lang);
     } finally {
       if (prevDoc === undefined) delete globalThis.document;

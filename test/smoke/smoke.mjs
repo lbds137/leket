@@ -2820,7 +2820,7 @@ async function scenarios(cdp, downloads) {
     check(existsSync(spP) && readFileSync(spP, "utf8").includes("PK smoke acsm-plain epub"), "playbooks: an ACSM slot that answers with the DRM-free EPUB itself saves it directly (TASK-102)");
     const got = ["spA", "spB", "spC", "spF", "spG", "spM", "spD", "spE", "spP", "su1", "su2", "su3", "su4", "sf1"].map((id) => `${id}:${row(id).status}/${row(id).format}`).join(" ");
     const why = ["su1", "su4", "spA", "spB", "spG", "spM", "spD", "spE", "spP", "sf1"].filter((id) => row(id).status === "failed").map((id) => `${id}: ${row(id).error}`).join("; ");
-    check(got === "spA:downloaded/acsm-epub spB:downloaded/acsm-pdf spC:failed/null spF:failed/null spG:downloaded/epub spM:downloaded/epub spD:downloaded/epub spE:downloaded/acsm-epub spP:downloaded/epub su1:downloaded/pdf su2:failed/null su3:failed/null su4:downloaded/epub sf1:downloaded/acsm-epub",
+    check(got === "spA:downloaded/acsm-epub spB:downloaded/acsm-pdf spC:no-export/null spF:failed/null spG:downloaded/epub spM:downloaded/epub spD:downloaded/epub spE:downloaded/acsm-epub spP:downloaded/epub su1:downloaded/pdf su2:failed/null su3:failed/null su4:downloaded/epub sf1:downloaded/acsm-epub",
       `playbooks: the manifest records each book's outcome (${got})${why ? ` — ${why}` : ""}`);
     check(m.counts.total === 114 && row("spA").title === "Smoke Purchase A" && row("spA").author === "Smoke Author" && row("spA").kind === "purchase" && row("spD").kind === "plain" && row("spP").kind === "plain" && row("spE").kind === "purchase" && row("su1").kind === "upload" && row("sf1").kind === "family",
       `playbooks: the manifest has every book with its title, author and kind (${m.counts.total} books, spA.kind=${row("spA").kind})`);
