@@ -4,7 +4,7 @@ title: 'Discord: a save keeps reactions, stickers and polls'
 status: In Progress
 assignee: []
 created_date: '2026-12-22T17:41:00Z'
-updated_date: '2026-12-22T21:31:32Z'
+updated_date: '2026-12-23T03:15:09Z'
 labels:
   - discord
 dependencies: []
@@ -47,4 +47,6 @@ Not included, each Lila's call: who reacted (the page object has no names; it wo
 Live, 2026-12-22: a group DM save on 0.24.0 named every reaction, with matching counts, so getReactions answers as the collector expects. Still open for AC 4: a PNG and a GIF sticker, a poll, several people on one reaction, Skip names, a server. To see TASK-124's result message the trial needs a poll that has closed.
 
 2026-12-22: the big export waits only on Lila's ordinary-chat trial. The closed-poll check is separate and undated; when it happens, compare the result's wording and values (winner, votes, total) with what Discord shows, not only that a result line appears.
+
+2026-12-22: a real save of a group chat (290 messages) checked from its files: all 69 attachment files present, custom emoji and profile pictures saved, 12 reactor lookups and none left unnamed. It held no stickers, and polls were not checked, so both are still unseen on a real save. Its leket_version says 0.24.0 although it has the emoji (0.25.0) and profile pictures (0.26.0): probably newer files on disk run by an extension not yet reloaded (inferred).
 <!-- SECTION:NOTES:END -->

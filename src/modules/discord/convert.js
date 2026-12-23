@@ -63,7 +63,8 @@ export function mergeSaves(saves) {
   const people = new Map();
   const hidden = new Map();
   let reachedStart = false, guild = null, guildId = null, title = null;
-  const since = [], extracted = [], spans = [];
+  let oldest = Infinity, reachedSince = null;
+  const extracted = [], spans = [];
   for (const [i, d] of saves.entries()) {
     if (!d || typeof d !== "object" || !Array.isArray(d.messages)) throw new Error(`save ${i + 1} has no messages list: not a Discord save`);
     if (d.channel_id !== channel) throw new Error(`save ${i + 1} is of channel ${shown(d.channel_id)}, not ${shown(channel)}: give saves of one conversation`);
@@ -86,7 +87,9 @@ export function mergeSaves(saves) {
     guild = guild || d.guild_name || null;
     guildId = guildId || d.guild_id || null;
     reachedStart = reachedStart || !!d.reached_start;
-    if (d.reached_since) since.push(d.reached_since);
+    // the save that reaches furthest back says where the merged set begins: another save's
+    // asked-for day says nothing about messages this one holds from before it
+    if (lo < oldest || (lo === oldest && d.reached_since)) { oldest = lo; reachedSince = d.reached_since || null; }
     extracted.push(String(d.extracted_at || "").slice(0, 10));
     for (const m of d.messages) {
       const had = messages.get(m.id);
@@ -124,7 +127,7 @@ export function mergeSaves(saves) {
     // a server channel or thread has a server; a DM (or group DM) has none
     isDm: !guildId && !guild,
     reachedStart,
-    reachedSince: since.length ? since.sort()[0] : null,
+    reachedSince,
     saves: saves.length,
     extracted: extracted.filter(Boolean).sort(),
     messages: [...messages.values()].sort(byId),
@@ -203,7 +206,7 @@ export function render(conv, { base, by = conv.isDm ? "none" : "month", title = 
   const what = conv.isDm ? "DM" : "channel";
   const ex = conv.extracted;
   const start = conv.reachedStart ? `the collector reached the start of the ${what}`
-    : conv.reachedSince ? `the save began at ${conv.reachedSince}, as asked, so messages before that day were not collected`
+    : conv.reachedSince ? `${conv.saves === 1 ? "the save" : "the earliest save"} began at ${conv.reachedSince}, as asked, so messages before that day were not collected`
       : `PARTIAL: the start of the ${what} was not reached, so older messages are missing`;
   const source = `${plural(conv.saves, "save")} of channel ${conv.channel}${conv.isDm ? "" : ` in ${conv.guild || "the server"}`}`
     + (ex.length ? `, exported ${ex[0]}${ex[ex.length - 1] !== ex[0] ? ` to ${ex[ex.length - 1]}` : ""}` : "")
