@@ -244,3 +244,9 @@ test("a lost custom emoji is named as one, and says a deleted one may not come b
   assert.match(lost([rec(":a:", { emoji: "81", failedPart: 2 })], { streamed: true, results: [{ index: 1, ok: true }, { index: 2, ok: false }] }),
     /click the part above that didn.t finish to retry\.$/);
 });
+
+test("a lost profile picture is named as one, without the expiring-link advice", () => {
+  const r = rec("Al's profile picture", { avatar: "1_a" });
+  const s = summarize({ failed: [r], records: [r], messages: 2, attachments: 1, streamed: false, results: [{ index: 1, ok: true }], first: true });
+  assert.equal(s.lostText, "1 profile picture could not be saved. The save still names them; save again to retry.");
+});

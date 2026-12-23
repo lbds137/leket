@@ -281,6 +281,9 @@
         nick_source: null,
         // the name Discord rendered over their messages, read off the page
         shown_as: null,
+        // the hash of their account's profile picture, from a message of theirs; null: none
+        // set. A server's own picture for them is not collected
+        avatar: null,
         // the role whose colour that name wears, from the message header's props
         color_role: null,
         bot: !!a.bot,
@@ -291,6 +294,7 @@
       };
       people.set(key, p);
     }
+    if (typeof a.avatar === "string" && a.avatar) p.avatar = a.avatar;
     const when = isoFromSnowflake(id);
     p.messages++;
     if (!p.first_message || when < p.first_message) p.first_message = when;

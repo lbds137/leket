@@ -1421,3 +1421,11 @@ test("every page the tests ask for is in WARM", () => {
   assert.deepEqual([...warmKeys].filter((k) => !askedByTests.has(k)), [],
     "a WARM entry no test asks for; remove it or fix its key");
 });
+
+test("each author's profile picture is kept by its hash, null where none is set, in a server and a DM", async () => {
+  for (const scenario of ["guild", "dm"]) {
+    const [d, people] = await exportOf(scenario);
+    assert.equal(people.get("1|alice_u")?.avatar, "a1b2", scenario);
+    assert.ok(d.participants.every((p) => p.id === "1" || p.avatar === null), scenario);
+  }
+});

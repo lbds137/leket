@@ -26,7 +26,7 @@ const GUILD = "500", CHANNEL = "600";
 const snowflake = (n) => String((BigInt(Date.UTC(2021, 0, n) - 1420070400000) << 22n));
 
 const users = {
-  alice: { id: "1", username: "alice_u", globalName: "Alice" },
+  alice: { id: "1", username: "alice_u", globalName: "Alice", avatar: "a1b2" },
   mod: { id: "2", username: "mod_u", globalName: "Global Mod", bot: false },
   left: { id: "3", username: "left_u", global_name: "Gone" },
   late: { id: "4", username: "late_u", globalName: "Late" },
