@@ -177,7 +177,7 @@ function avatarList(exp) {
 // Discord said the file is (absent when it didn't say — an old export, or an attachment
 // kind without one)
 export function attachmentList(exp) {
-  const out = [...stickerList(exp), ...emojiList(exp), ...avatarList(exp)];
+  const out = [...stickerList(exp)];
   for (const m of exp.messages || []) {
     const day = String(m.datetime || "").slice(0, 10);
     const add = (list, mid, extra) => (list || []).forEach((a, n) => {

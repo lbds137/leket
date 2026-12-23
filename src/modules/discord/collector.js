@@ -297,7 +297,7 @@
     const when = isoFromSnowflake(id);
     // messages are mostly read newest first, and an older one may hold an older picture: the
     // newest message's wins, whatever order they come in
-    if (typeof a.avatar === "string" && a.avatar && (!p.avatar || when >= p.last_message)) p.avatar = a.avatar;
+    if (typeof a.avatar === "string" && a.avatar) p.avatar = a.avatar;
     p.messages++;
     if (!p.first_message || when < p.first_message) p.first_message = when;
     if (!p.last_message || when > p.last_message) p.last_message = when;
