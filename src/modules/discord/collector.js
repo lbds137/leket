@@ -439,6 +439,19 @@
     let clicked = 0, odd = 0;
     // the kinds of bar at the top of the page in this pass (bars come in page order)
     const atTopNow = new Set();
+    // a top bar recorded at a Save, met again once older messages loaded above it
+    const moveFromTop = (kind, after) => {
+      const from = `${kind}|null`, to = `${kind}|${after}`;
+      if (!after || hidden.has(to) || !hidden.has(from)) return;
+      hidden.set(to, Object.assign(hidden.get(from), { after_message_id: after }));
+      hidden.delete(from);
+    };
+    // known by its button while that is still on the page, before a new bar at the top asks
+    // for the record
+    for (const g of [...hidden.values()]) {
+      const bar = g.after_message_id === null && holds(root, g.button) && barOf(g.button, root);
+      if (bar) moveFromTop(g.kind, rowAbove(bar.el));
+    }
     for (const b of root.querySelectorAll(BUTTONS)) {
       const state = barState(b);
       const bar = state && barOf(b, root);
@@ -449,13 +462,9 @@
       if (!after && !top) continue;
       // the count is no part of the key: a bar's count can change while its group loads
       const key = `${bar.kind}|${after}`;
-      // a top bar recorded at a Save, met again once older messages loaded above it (not
-      // while it is still at the top: this is then another bar, with a record of its own)
-      const atTop = `${bar.kind}|null`;
-      if (after && !atTopNow.has(bar.kind) && !hidden.has(key) && hidden.has(atTop)) {
-        hidden.set(key, Object.assign(hidden.get(atTop), { after_message_id: after }));
-        hidden.delete(atTop);
-      }
+      // the recorded top bar may have been drawn anew, so go by its kind; not while a bar of
+      // that kind is at the top: this is then another bar, with a record of its own
+      if (!atTopNow.has(bar.kind)) moveFromTop(bar.kind, after);
       const g = hidden.get(key) || { kind: bar.kind, count: bar.count, after_message_id: after, opened: false, clicks: 0, last: 0, tries: 0, button: b };
       g.count = bar.count;
       hidden.set(key, g);
@@ -749,11 +758,12 @@
   // kind "suffix": appended to the live counts line (Auto-scroll terminal outcomes).
   // kind "save": replaces the counts line with Save's result; live pause/rest notes still
   // append if Auto-scroll runs alongside it. A save-kind hold carries the warnings its text
-  // already gives (toldShutKeys, warnError) so render() can tell a fresh one. toldShutKeys
-  // is the SET of unopened groups' keys, not a count: a shut group can open while another
-  // newly shuts, leaving the count unchanged while the warning is fresh. It holds every
-  // group the result calls unopened, also one still short of its last try: that one turning
-  // shut later is no news.
+  // already gives (toldShut, warnError) so render() can tell a fresh one. toldShut is the
+  // SET of unopened groups, not a count: a shut group can open while another newly shuts,
+  // leaving the count unchanged while the warning is fresh. It holds every group the result
+  // calls unopened, also one still short of its last try: that one turning shut later is no
+  // news. It holds the records themselves, as a group's key changes when older messages load
+  // above it.
   // savingWait tracks Save's 1 s blocked-bar wait separately so Auto-scroll starting or
   // finishing during that wait neither erases "Opening blocked/ignored messages…" nor gets
   // wiped when the wait ends.
@@ -761,11 +771,7 @@
   let savingWait = false;
   // the blocked/ignored groups that never opened after their tries — the "WOULD NOT OPEN"
   // count countsText() shows
-  const shutGroups = () => [...hidden.values()].filter((g) => !g.opened && g.tries >= 3).length;
-  // the same groups as shutGroups(), as a key Set: render()'s hold release compares
-  // membership, not a count — a shut group opening while another newly shuts leaves the
-  // count equal while the warning is fresh
-  const shutGroupKeys = () => new Set([...hidden].filter(([, g]) => !g.opened && g.tries >= 3).map(([k]) => k));
+  const shutGroups = () => [...hidden.values()].filter((g) => !g.opened && g.tries >= 3);
   function countsText() {
     const ids = [...seen.keys()].sort((x, y) => (BigInt(x) < BigInt(y) ? -1 : 1));
     const oldest = ids.length ? seen.get(ids[0]).datetime.slice(0, 10) : "-";
@@ -776,21 +782,21 @@
     }
     const groups = [...hidden.values()];
     const opened = groups.filter((g) => g.opened).length;
-    const shut = shutGroups();
+    const shut = shutGroups().length;
     return `${seen.size} message${seen.size === 1 ? "" : "s"}, oldest ${oldest}` +
       (fromDom ? ` (${fromDom} from page text only)` : "") +
       (files && fileBytes >= 1048576 ? `, ≈ ${sized < files ? "at least " : ""}${humanSize(fileBytes)} in ${files} attachment file${files === 1 ? "" : "s"}` : "") +
       (groups.length ? `, ${opened} blocked/ignored group${opened === 1 ? "" : "s"} opened` : "") +
-      (shut ? `, ${shut} WOULD NOT OPEN${whereShut(groups.filter((g) => !g.opened && g.tries >= 3))}` : "") +
+      (shut ? `, ${shut} WOULD NOT OPEN${whereShut(shutGroups())}` : "") +
       (expandError ? `, ERROR opening blocked/ignored messages: ${expandError}` : "");
   }
   function render() {
     if (statusHold && statusHold.kind === "save") {
       // only fresh warning content releases the held Save result: a group newly shut, or an
       // expand error that appeared or changed (expandError never clears). The shut side
-      // compares KEYS, not a count: a shut group opening while another newly shuts leaves the
+      // compares the groups, not a count: a shut group opening while another newly shuts leaves the
       // count equal but the warning fresh, and the fresh one must still show (TASK-87).
-      const freshWarnings = [...shutGroupKeys()].some((k) => !statusHold.toldShutKeys.has(k))
+      const freshWarnings = shutGroups().some((g) => !statusHold.toldShut.has(g))
         || (expandError !== null && expandError !== statusHold.warnError);
       if (freshWarnings) statusHold = null;
     }
@@ -1659,7 +1665,7 @@
     if (closed) return;
     const hiddenGroups = [...hidden.values()].map(({ kind, count, after_message_id, opened }) => ({ kind, count, after_message_id, opened }));
     const notOpened = hiddenGroups.filter((g) => !g.opened).length;
-    const toldShutKeys = new Set([...hidden].filter(([, g]) => !g.opened).map(([k]) => k));
+    const toldShut = new Set([...hidden.values()].filter((g) => !g.opened));
     const s = scroller();
     reachedStart = reachedStart || (!!s && atStart(s));
     // members and roles not loaded while a message was on screen may be by now
@@ -1793,7 +1799,7 @@
     savedCount = messages.length;
     // the warnings this text gives ride on the hold: render() releases it only for one that
     // isn't among them (see the clear matrix above countsText)
-    statusHold = { kind: "save", text: resultText, toldShutKeys, warnError: expandError };
+    statusHold = { kind: "save", text: resultText, toldShut, warnError: expandError };
     render();
     // announce from local resultText: render() may already have released the hold for a
     // fresh warning (see render()); either way the result is spoken once, here

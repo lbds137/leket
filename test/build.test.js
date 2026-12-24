@@ -1282,10 +1282,10 @@ test("each person's profile picture is listed once, under their first message; a
     file: `avatar_1_${HASH_A}.webp`, cap: AVATAR_CAP });
   assert.ok(list.every((r) => fetchable(r.url)));
   assert.equal(needsParts(list), false, "an unknown size counts as the cap");
-});
   const e = avatarExp();
   e.messages = e.messages.filter((m) => m.author_id !== "1");
   assert.ok(!attachmentList(e).some((r) => r.avatar.startsWith("1_")), "nor is that of someone with no message in the save");
+});
 
 test("profile pictures land in the zip once and stand beside their person's name", async () => {
   const calls = [];

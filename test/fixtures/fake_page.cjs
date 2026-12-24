@@ -623,7 +623,7 @@ if (scenario.startsWith("guild-hidden")) {
   // matching (this pins the occurrence half on the bar path; the later-first order is
   // pinned by the growing bar below, and on the start path by the auto scenario's
   // nested-quote test)
-  list.add(bar("1 blocked message", [{ id: hiddenId(1, -5), author: blocked, content: "message" }]));
+  list.add(bar("1 blocked message", [{ id: hiddenId(1, -5), author: blocked, content: "message" }], process.env.MUTATE_AFTER_SAVE_SHUT === "moved"));
   msgs.slice(0, 3).forEach((m) => list.add(rowNode(m)));
   // first seen while its group was still loading: "1 blocked message", then 2 by the save
   // the growing bar's INSIDE rows nest for the bar-path pin of ownText's later-first
@@ -1451,13 +1451,19 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
     // per harvest to let the clicks through — the third try makes a group shut, and its
     // WOULD NOT OPEN warning grows past the snapshot the hold took at Save.
     // "alone": the bar mounts with no message; "told": neither does, and only the bar the
-    // Save already called unopened runs out of tries
+    // Save already called unopened runs out of tries. "moved": the top bar never opens
+    // either, and an older message loads above it. "above": older messages load above the
+    // top bar, which had opened, the first of them another bar that never opens; then a
+    // second Save
+    const how = process.env.MUTATE_AFTER_SAVE_SHUT;
     let shiftMs = 0;
     const shutBar = bar("1 blocked message", [{ id: hiddenId(8, 1), author: { id: "7", username: "blocked_u", globalName: "Blocked" }, content: "shut bar" }], true);
     const arrival = { id: snowflake(97), author: users.alice, content: "after save, shut bar" };
     const at = list.children.length;
-    if (process.env.MUTATE_AFTER_SAVE_SHUT === "1") list.add(rowNode(arrival), at);
-    if (process.env.MUTATE_AFTER_SAVE_SHUT !== "told") list.add(shutBar, list.children.length);
+    if (how === "1") list.add(rowNode(arrival), at);
+    if (how === "1" || how === "alone") list.add(shutBar, list.children.length);
+    if (how === "moved" || how === "above") list.add(rowNode({ id: hiddenId(1, -9), author: users.alice, content: "older" }), 0);
+    if (how === "above") list.add(shutBar, 0);
     await mutated([{ target: document.body }]);
     const statusAfterArrival = status.textContent;
     sandbox.Date = class extends Date { static now() { return Date.now() + shiftMs; } };
@@ -1469,12 +1475,16 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
     await mutated([{ target: document.body }]);
     const statusAfterShut = status.textContent;
     out.shutReport = { statusAfterArrival, statusAfterShut };
+    if (how === "above") {
+      await save.onclick();
+      out.shutReport.second = JSON.parse(saved);
+    }
   }
   if (process.env.MUTATE_AFTER_SAVE_SWAP === "1") {
     // the count-swap case (TASK-87's never-hide guarantee): group A (the never-opens
     // "3 blocked messages" bar) must be SHUT when the hold snapshots, then A OPENS while a
     // new bar B newly shuts — the shut COUNT is unchanged (1 -> 1), so a count snapshot
-    // would keep the hold up and hide B's fresh WOULD NOT OPEN warning; a KEYS snapshot
+    // would keep the hold up and hide B's fresh WOULD NOT OPEN warning; a snapshot of the groups
     // releases it. The clock shifts (same trick as the shut block) drive A past the
     // 1.5 s re-click throttle to tries >= 3, then a second Save takes the snapshot with A
     // shut
