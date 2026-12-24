@@ -172,6 +172,9 @@ if (NAMED) {
 // dm-old-avatar: a message older than all the rest, read after them, by an author whose
 // picture was another one then
 if (scenario === "dm-old-avatar") msgs.push({ id: snowflake(0), author: { ...users.alice, avatar: "0ld" }, content: "zero" });
+// dm-gone-avatar: the newest message, read before the rest, is by an author who has since
+// taken their picture down
+if (scenario === "dm-gone-avatar") msgs.unshift({ id: snowflake(50), author: { ...users.alice, avatar: null }, content: "fifty" });
 const lateSnapshots = scenario === "dm-forward" ? msgs.find((m) => m.id === snowflake(12)) : null;
 // as a real page had them: the header's text carries a server tag badge or
 // hover text after the name; the name's own element (Alice's) holds the name alone
@@ -1052,7 +1055,7 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
       lis.push(el({ id: `chat-messages-${CHANNEL}-${jumped.id}`, parentElement: scrollEl,
         "__reactFiber$x": { memoizedProps: { message: jumped }, return: null } }));
       await mutated();
-      while (saveOffAtStop === null) await sleep(1);
+      for (let i = 0; i < 4000 && saveOffAtStop === null; i++) await sleep(1);
       fireVisibility(false);
       return void process.stdout.write(JSON.stringify({ saveOffAtStop, ...(await runAndSave()) }));
     }
@@ -1431,8 +1434,8 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
     await mutated([{ target: document.body }]);
     const qsaExtDelta = qsaCalls - q1;
     const afterExtMut = status.textContent;
-    // #294 low: once a new unsaved message is harvested (unsaved() > 0), the held Save status
-    // releases back to live counts so updated counts and warnings are never hidden
+    // a new unsaved message brings no fresh warning: the held Save result stays and counts it
+    // (TASK-120)
     const newer = { id: snowflake(99), author: users.alice, content: "after save" };
     lis.push(el({ id: `chat-messages-${CHANNEL}-${newer.id}`, parentElement: null,
       "__reactFiber$x": { memoizedProps: { message: newer }, return: null } }));
@@ -1440,19 +1443,21 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
     const afterNewMsg = status.textContent;
     out.mutReport = { beforeMut, qsaPanelDelta, afterPanelMut, qsaExtDelta, afterExtMut, afterNewMsg };
   }
-  if (process.env.MUTATE_AFTER_SAVE_SHUT === "1") {
+  if (process.env.MUTATE_AFTER_SAVE_SHUT) {
     // guild-hidden: after the Save, a new unsaved message arrives under the held Save result
     // and a blocked/ignored bar mounts under it whose group never opens. The arrival harvest
     // runs on the real clock, still inside the 1.5 s re-click throttle, so it is plain (no
     // bar is clicked, no warning changes); the fake then shifts the sandbox clock 2 s forward
     // per harvest to let the clicks through — the third try makes a group shut, and its
     // WOULD NOT OPEN warning grows past the snapshot the hold took at Save.
+    // "alone": the bar mounts with no message; "told": neither does, and only the bar the
+    // Save already called unopened runs out of tries
     let shiftMs = 0;
     const shutBar = bar("1 blocked message", [{ id: hiddenId(8, 1), author: { id: "7", username: "blocked_u", globalName: "Blocked" }, content: "shut bar" }], true);
     const arrival = { id: snowflake(97), author: users.alice, content: "after save, shut bar" };
     const at = list.children.length;
-    list.add(rowNode(arrival), at);
-    list.add(shutBar, at + 1);
+    if (process.env.MUTATE_AFTER_SAVE_SHUT === "1") list.add(rowNode(arrival), at);
+    if (process.env.MUTATE_AFTER_SAVE_SHUT !== "told") list.add(shutBar, list.children.length);
     await mutated([{ target: document.body }]);
     const statusAfterArrival = status.textContent;
     sandbox.Date = class extends Date { static now() { return Date.now() + shiftMs; } };
@@ -1472,9 +1477,7 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
     // would keep the hold up and hide B's fresh WOULD NOT OPEN warning; a KEYS snapshot
     // releases it. The clock shifts (same trick as the shut block) drive A past the
     // 1.5 s re-click throttle to tries >= 3, then a second Save takes the snapshot with A
-    // shut. B mounts after a poison-eater bar: the first new bar consumes the transferred
-    // "blocked|null" group (the top bar's, legitimately opened — its object would poison B
-    // with opened: true), so B's own group starts clean and can shut for real
+    // shut
     let shiftMs = 0;
     sandbox.Date = class extends Date { static now() { return Date.now() + shiftMs; } };
     const blockedAuthor = { id: "7", username: "blocked_u", globalName: "Blocked" };
@@ -1486,13 +1489,11 @@ const mutated = (records = []) => { observed.forEach((cb) => cb(records)); retur
     // A opens: its Show button reads Hide (Discord opened it server-side); the next harvest
     // sees the open state
     stuckBar.children.find((c) => c.role === "button").text = "Hide messages";
-    const poisonBar = bar("1 blocked message", [{ id: hiddenId(11, 1), author: blockedAuthor, content: "poison bar" }], true);
     const swapBar = bar("1 blocked message", [{ id: hiddenId(12, 1), author: blockedAuthor, content: "swap bar" }], true);
     const arrival = { id: snowflake(97), author: users.alice, content: "after save, swap bar" };
     const at = list.children.length;
-    list.add(poisonBar, at);
-    list.add(rowNode(arrival), at + 1);
-    list.add(swapBar, at + 2);
+    list.add(rowNode(arrival), at);
+    list.add(swapBar, at + 1);
     shiftMs = 6000;
     await mutated([{ target: document.body }]);
     shiftMs = 8000;

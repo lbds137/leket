@@ -163,8 +163,10 @@ function avatarList(exp) {
   for (const m of exp.messages || []) { const k = who(m.author_id, m.author_username); if (!first.has(k)) first.set(k, m.id); }
   for (const p of exp.participants || []) {
     const key = avatarKey(p);
-    if (!key || out.has(key)) continue;
-    out.set(key, { message_id: first.get(who(p.id, p.username)) ?? null, avatar: key,
+    // someone with no message in the save has no place on the page to show a picture
+    const messageId = first.get(who(p.id, p.username));
+    if (!key || out.has(key) || messageId === undefined) continue;
+    out.set(key, { message_id: messageId, avatar: key,
       filename: `${p.nick || p.global_name || p.username || p.id}'s profile picture`,
       url: `https://cdn.discordapp.com/avatars/${p.id}/${p.avatar}.webp?size=80`, file: `avatar_${key}.webp`, cap: AVATAR_CAP });
   }

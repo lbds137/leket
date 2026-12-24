@@ -1,9 +1,10 @@
 ---
 id: TASK-120
 title: Discord held-result release contract (TASK-118 L009/L010)
-status: Deferred
+status: In Progress
 assignee: []
 created_date: '2026-12-18T19:48:55Z'
+updated_date: '2026-12-24T01:40:49Z'
 labels:
   - discord
   - needs-lila
@@ -24,3 +25,9 @@ Two TASK-118 lines parked on the hold-contract decision they reopen. Moved here 
 Trigger: next Leket sitting with Lila — deciding the hold contract is her call.
 Related: TASK-87 (Done) owns the original hold semantics.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+2026-12-23, Lila (asked in the Leket session): after a Save, the result line stays and gets a note such as '+3 new since this save'. New warnings always show, also when no new message came with them (L009). Rejected: leaving it as is; going back to the live counts.
+<!-- SECTION:NOTES:END -->
