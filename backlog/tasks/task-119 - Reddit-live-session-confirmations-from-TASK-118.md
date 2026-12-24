@@ -1,10 +1,10 @@
 ---
 id: TASK-119
 title: Reddit live-session confirmations (from TASK-118)
-status: Deferred
+status: Done
 assignee: []
 created_date: '2026-12-18T19:48:49Z'
-updated_date: '2026-12-24T04:20:41Z'
+updated_date: '2026-12-24T05:06:10Z'
 labels:
   - reddit
   - needs-lila
@@ -36,4 +36,6 @@ Still open: Lila's save of a big thread on 0.26.5; the worker through a 60 s fir
 Live run of the 0.26.5 code on a public 980-comment thread: 484 comments became 960 in 17 s, 20 requests, no refusals. It first claimed 585 left; the leftover count is fixed (replayed on saved pages: 948 + 49 left of 982, 1,117 + 550 left of 1,658, sort pages only).
 
 12-23 23:10 (from that session's handoff): the slow-load check is done in real Chromium with the worker's debugger detached. A 55 s first load plus two 25 s branch answers: the save finished at 106 s with both files, and the idle worker went away 24-34 s after it, so the test harness wasn't what kept it alive. Left before closing: Lila's re-save of the 1,254-comment thread (572 before) on 0.26.5.
+
+12-24, Lila's live save on 0.26.6, of a different and bigger thread than the 1,254-comment one: 1,234 comments saved of the 1,621 reddit shows (76%; the 0.26.3 save of the other thread got 572 of 1,254, 46%). 130 markers left, naming 386 ids, none of them already saved. The save says 'At least 442' were left: 439 from reddit's own marker counts plus 3 depth cuts. That is more than 1,621 - 1,234 = 387, but the named ids alone make 1,620 before any replies under them, so reddit's total looks like the low figure, not the save's count (inferred). Both lines are settled: morechildren.json ruled out, worker survives the slow load. Closed.
 <!-- SECTION:NOTES:END -->
