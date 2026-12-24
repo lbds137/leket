@@ -18,6 +18,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+      # beside the suite, not in it: see the script's header
+      - run: node tools/backlog-check.js
       - run: npm test
 
   # The extension smoke (test/smoke/smoke.mjs) in a Playwright Chromium: branded Chrome no

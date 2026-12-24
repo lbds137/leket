@@ -6,6 +6,7 @@ title: >-
 status: Deferred
 assignee: []
 created_date: '2026-12-24T03:42:05Z'
+updated_date: '2026-12-24T04:20:45Z'
 labels:
   - playbooks
 dependencies: []
@@ -24,3 +25,9 @@ From the 12-23 live rerun (TASK-113). (1) 4 purchases with publisher-edition ids
 - [ ] #1 The page behind (1) is identified and recorded by name
 - [ ] #2 (2) is recorded as what it is instead of failed
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+12-23: (2) identified without a live session. On one public Play store search page, all 20 links under /store/audiobooks/ had ids starting AQAAA and none of the 20 under /store/books/ did, so the three family books are audiobooks by their ids. An audiobook has no PDF or EPUB to export; the module should record it as an audiobook, not a failure. (1) still waits for a sitting.
+<!-- SECTION:NOTES:END -->
