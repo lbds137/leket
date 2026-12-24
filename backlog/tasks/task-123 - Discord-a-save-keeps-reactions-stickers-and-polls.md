@@ -4,7 +4,7 @@ title: 'Discord: a save keeps reactions, stickers and polls'
 status: In Progress
 assignee: []
 created_date: '2026-12-22T17:41:00Z'
-updated_date: '2026-12-23T03:15:09Z'
+updated_date: '2026-12-24T02:26:43Z'
 labels:
   - discord
 dependencies: []
@@ -49,4 +49,6 @@ Live, 2026-12-22: a group DM save on 0.24.0 named every reaction, with matching 
 2026-12-22: the big export waits only on Lila's ordinary-chat trial. The closed-poll check is separate and undated; when it happens, compare the result's wording and values (winner, votes, total) with what Discord shows, not only that a result line appears.
 
 2026-12-22: a real save of a group chat (290 messages) checked from its files: all 69 attachment files present, custom emoji and profile pictures saved, 12 reactor lookups and none left unnamed. It held no stickers, and polls were not checked, so both are still unseen on a real save. Its leket_version says 0.24.0 although it has the emoji (0.25.0) and profile pictures (0.26.0): probably newer files on disk run by an extension not yet reloaded (inferred).
+
+Live, 2026-12-23: a DM save on 0.26.2 (3,890 messages) checked from its zip: all 865 files present, all 334 reactions named with matching counts, attachments_unread and embeds_unread 0, and six messages with PNG stickers, whose pictures are in the zip. 180 PNG/JPG attachments differ in size from the one Discord lists, some larger, some smaller; none is cut short, and saves back to 0.21.9 show the same (probably re-encoded by Discord, inferred). Still unseen live for AC 4: a poll and a GIF sticker.
 <!-- SECTION:NOTES:END -->

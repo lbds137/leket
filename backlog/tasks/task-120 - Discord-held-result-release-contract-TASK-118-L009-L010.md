@@ -1,10 +1,10 @@
 ---
 id: TASK-120
 title: Discord held-result release contract (TASK-118 L009/L010)
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-18T19:48:55Z'
-updated_date: '2026-12-24T01:40:49Z'
+updated_date: '2026-12-24T02:26:34Z'
 labels:
   - discord
   - needs-lila
@@ -30,4 +30,6 @@ Related: TASK-87 (Done) owns the original hold semantics.
 
 <!-- SECTION:NOTES:BEGIN -->
 2026-12-23, Lila (asked in the Leket session): after a Save, the result line stays and gets a note such as '+3 new since this save'. New warnings always show, also when no new message came with them (L009). Rejected: leaving it as is; going back to the live counts.
+
+Shipped in 0.26.3 (#400, c3868d6): both L009 and L010 as Lila decided. Its review also closed a case where a bar that never opened was saved as opened.
 <!-- SECTION:NOTES:END -->
