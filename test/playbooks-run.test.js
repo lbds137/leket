@@ -1322,3 +1322,48 @@ test("one upload Export navigating away cuts the uploads immediately, without to
   assert.ok(r.notes.some((n) => /One upload's Export opened another page instead of downloading/.test(n)));
   assert.equal(r.state.p2.status, "downloaded", "purchases continue after the upload cut");
 });
+
+const NO_ACSM = { ok: false, noAcsm: true, item: { mime: "text/html", fileSize: -1, finalUrl: "https://books.google.com/books/download/x", status: 404 } };
+const BOOK_CAPTCHA = { press: { ok: true }, item: { noDownload: true, navigatedTo: "https://books.google.com/books/download/A.epub" } };
+const SAVED = { press: { ok: true }, item: { state: "complete", filename: "/d/Play Books/b.epub", mime: "application/epub+zip", fileSize: 5000 } };
+
+test("an audiobook is recorded as one, without pressing Export or counting toward the sign-in stop", async () => {
+  const audio = Array.from({ length: MAX_FAILS_IN_A_ROW + 1 }, (_, i) => `AQAAAEabcdef${i}M`);
+  const library = { purchase: [book(audio[0]), book("eeeeBQAAQBAJ")], family: audio.slice(1).map((id) => book(id)) };
+  const h = harness({ library, kinds: ["purchase", "family"], acsm: () => NO_ACSM, upload: () => SAVED });
+  const r = await runExport(h.deps);
+  assert.equal(r.ended, "done");
+  assert.deepEqual(h.log.pressed, ["eeeeBQAAQBAJ"]);
+  assert.deepEqual(audio.map((id) => r.state[id].status), audio.map(() => "audiobook"));
+  assert.match(r.state[audio[0]].error, /this is an audiobook, which has no PDF or EPUB/);
+  assert.equal(r.thisRun.failed, 0);
+  assert.match(summary(r), /This run: 1 book saved, 6 audiobooks left out\..*the manifest marks them “audiobook”/);
+
+  // should Play Books ever hand one out, the next run saves it
+  const again = harness({ library, kinds: ["purchase"], stored: r.state });
+  const r2 = await runExport(again.deps);
+  assert.equal(r2.state[audio[0]].status, "downloaded");
+  assert.doesNotMatch(summary(r2), /audiobook/);
+});
+
+test("an upload behind a CAPTCHA page says nothing about the family's scanned books", async () => {
+  const library = { upload: [book("u1")], family: [book("ddddAAAAIAAJ")] };
+  const h = harness({ library, kinds: ["upload", "family"], acsm: () => NO_ACSM, upload: (id) => (id === "u1" ? BOOK_CAPTCHA : SAVED) });
+  const r = await runExport(h.deps);
+  assert.deepEqual(h.log.pressed, ["u1", "ddddAAAAIAAJ"]);
+  assert.equal(r.state.ddddAAAAIAAJ.status, "downloaded");
+});
+
+test("after a Google verification page cuts Export, a scanned book is failed for that, not called captcha", async () => {
+  const [first, sorry, scanned] = ["aaaaAAAAYAAJ", "eeeeBQAAQBAJ", "bbbbAAAAYAAJ"];
+  const h = harness({
+    library: { purchase: [first, sorry, scanned].map((id) => book(id)) },
+    kinds: ["purchase"],
+    acsm: () => NO_ACSM,
+    upload: (id) => (id === first ? BOOK_CAPTCHA : { press: { ok: true }, item: { noDownload: true, navigatedTo: "https://www.google.com/sorry/index" } }),
+  });
+  const r = await runExport(h.deps);
+  assert.deepEqual(h.log.pressed, [first, sorry]);
+  assert.equal(r.state[scanned].status, "failed");
+  assert.match(r.state[scanned].error, /Export button skipped after a Google verification page/);
+});
