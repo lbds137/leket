@@ -4,6 +4,7 @@ title: Reddit live-session confirmations (from TASK-118)
 status: Deferred
 assignee: []
 created_date: '2026-12-18T19:48:49Z'
+updated_date: '2026-12-24T03:58:33Z'
 labels:
   - reddit
   - needs-lila
@@ -23,3 +24,14 @@ Two TASK-118 lines that need a live, signed-in reddit session in real Chrome; bo
 Trigger: next Leket sitting with Lila (needs a live reddit login).
 Source: TASK-118 L002 leftovers.
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+12-23, live with Lila (0.26.3): a 393-comment thread saved 388 with nothing collapsed. A 1,254-comment thread saved 572; 105 markers were left, naming 509 ids (238 in one top-level marker, the rest under 104 comments), so one branch per request can't finish a thread like that inside 20.
+morechildren.json: ruled out. Asked from a signed-in, windowed Chrome on reddit.com, a GET answers 403 with reddit's 'blocked by network security' page, while the same page's thread .json answers 200. Not tried in other forms, which would be working around the block.
+Instead (0.26.5): the thread .json in other sort orders. On a 975-comment thread the default page held 483; adding new made 715, old 915, top 923, controversial 940, qa 943. On a 1,654-comment thread: 496, 842, 1071, 1084, 1121, 1150. The save loads new, old and controversial when the branches need more requests than the cap allows.
+Still open: Lila's save of a big thread on 0.26.5; the worker through a 60 s first load (the 1,254-comment save itself went through).
+
+Live run of the 0.26.5 code on a public 980-comment thread: 484 comments became 960 in 17 s, 20 requests, no refusals. It first claimed 585 left; the leftover count is fixed (replayed on saved pages: 948 + 49 left of 982, 1,117 + 550 left of 1,658, sort pages only).
+<!-- SECTION:NOTES:END -->
