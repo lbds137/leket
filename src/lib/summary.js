@@ -55,6 +55,7 @@ const lostText = (lost, allLeftOut, thing) => {
     const count = `${plural(lost.length, pictureWord(lost))} could not be saved.`;
     // the page never names a profile picture: it shows the person's initial there
     if (lost.every((r) => r.avatar)) return `${count} The page shows ${one ? "an initial in its" : "initials in their"} place; ${how} to retry.`;
+    if (lost.some((r) => r.avatar)) return `${count} ${how[0].toUpperCase()}${how.slice(1)} to retry.${gone}`;
     const names = lost.every((r) => r.sticker) ? (one ? "that sticker" : "those stickers")
       : lost.every((r) => r.emoji) ? (one ? "that emoji" : "those emoji") : "them";
     return `${count} The save still names ${names}; ${how} to retry.${gone}`;

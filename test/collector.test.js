@@ -82,6 +82,7 @@ const WARM = [
   ["dm-forward"],
   ["dm-extras"],
   ["dm-old-avatar"],
+  ["dm-gone-avatar"],
   ["dm-names"],
   ["dm-group-names"],
   ["guild-names"],
@@ -127,6 +128,8 @@ const WARM = [
   ["auto", [], { AUTO_RESTART_AFTER_SAVE: "1" }],
   ["auto", [], { AUTO_HIDE_AT_STEP: "rest", AUTO_HIDE_STOP: "1", AUTO_HIDE_STOP_RESTART: "1" }],
   ["guild-hidden", [], { MUTATE_AFTER_SAVE_SHUT: "1" }],
+  ["guild-hidden", [], { MUTATE_AFTER_SAVE_SHUT: "alone" }],
+  ["guild-hidden", [], { MUTATE_AFTER_SAVE_SHUT: "told" }],
   ["guild-hidden", [], { MUTATE_AFTER_SAVE_SWAP: "1" }],
   ["dm", [], { MUTATE_AFTER_SAVE: "1" }],
   ["dm", [], { MUTATE_AFTER_SAVE: "1", BRIDGE: "1" }],
@@ -1193,7 +1196,7 @@ test("terminal and Save statuses survive panel-only and external DOM mutations, 
   }
 
   // Save statuses (download fallback and bridge handoff) survive panel-only and external mutations
-  // while unsaved() === 0, then release back to live counts once new unsaved messages arrive (#294 low)
+  // and a new message, which is counted after them (TASK-120)
   for (const [env, pattern] of [
     [{ MUTATE_AFTER_SAVE: "1" }, /^Saved to Downloads\/discord-someone-600\.json/],
     [{ MUTATE_AFTER_SAVE: "1", BRIDGE: "1" }, /^Handed to the export tab/],
@@ -1208,6 +1211,8 @@ test("terminal and Save statuses survive panel-only and external DOM mutations, 
     // only fresh warning content releases the hold back to live counts (see the shut test)
     assert.match(page.mutReport.afterNewMsg, pattern,
       "a plain arrival keeps the held Save result line (the carried low's ask)");
+    assert.equal(page.mutReport.afterNewMsg, `${page.mutReport.beforeMut}; +1 new since this save`);
+    assert.equal(page.statusAnnouncements.length, 1, "the note is not read out");
   }
 
   // #294 low: starting Auto-scroll during Save's 1 s blocked-bar wait keeps
@@ -1237,6 +1242,7 @@ test("terminal and Save statuses survive panel-only and external DOM mutations, 
   assert.equal(midHandover.export.messages.length, 7);
   assert.match(midHandover.status, /^Handed to the export tab \(it opens next to this one\): 7 messages/,
     "a plain mid-handover arrival keeps the held Save result line");
+  assert.match(midHandover.status, /; \+1 new since this save$/, "a message the save just missed is counted");
   assert.equal(midHandover.statusAnnouncements.length, 1);
   assert.match(midHandover.statusAnnouncements[0], /^Handed to the export tab \(it opens next to this one\): 7 messages/);
 
@@ -1273,7 +1279,7 @@ test("a held Save result survives a plain arrival; a newly shut blocked group br
   // a blocked/ignored group newly shut: the hold releases so the fresh warning is never hidden
   assert.match(statusAfterShut, /^12 messages, oldest/,
     `live counts return once a group turns shut: ${statusAfterShut}`);
-  assert.match(statusAfterShut, /WOULD NOT OPEN/,
+  assert.match(statusAfterShut, /, 2 WOULD NOT OPEN .*after save, shut bar/,
     `the fresh warning shows in the counts line: ${statusAfterShut}`);
 });
 
@@ -1284,7 +1290,7 @@ test("a shut group opening while another newly shuts still releases the hold: th
   // the fresh warning is real and must never be hidden
   assert.match(statusAfterSwap, /^12 messages, oldest/,
     `live counts return when the shut SET changes even at an equal count: ${statusAfterSwap}`);
-  assert.match(statusAfterSwap, /WOULD NOT OPEN/,
+  assert.match(statusAfterSwap, /, 1 WOULD NOT OPEN .*after save, swap bar/,
     `the new group's fresh warning shows: ${statusAfterSwap}`);
 });
 
@@ -1420,6 +1426,23 @@ test("the picture of an author's newest message is kept, though an older message
   const alice = people.get("1|alice_u");
   assert.equal(alice.first_message.slice(0, 10), "2020-12-31", "the older message was read");
   assert.equal(alice.avatar, "a1b2");
+});
+
+test("a warning with no new message replaces a held Save result, unless the result already gave it (TASK-120)", async () => {
+  const alone = await runPage("guild-hidden", [], { MUTATE_AFTER_SAVE_SHUT: "alone" });
+  assert.match(alone.shutReport.statusAfterArrival, /^Saved to Downloads\//);
+  assert.doesNotMatch(alone.shutReport.statusAfterArrival, /new since/, "no message came");
+  assert.match(alone.shutReport.statusAfterShut, /^\d+ messages, oldest.*WOULD NOT OPEN/);
+
+  const told = await runPage("guild-hidden", [], { MUTATE_AFTER_SAVE_SHUT: "told" });
+  assert.match(told.shutReport.statusAfterArrival, /^Saved to Downloads\/.*1 WOULD NOT OPEN/);
+  assert.equal(told.shutReport.statusAfterShut, told.shutReport.statusAfterArrival);
+});
+
+test("an author whose newest message has no picture gets none, though an older message had one", async () => {
+  const [, people] = await exportOf("dm-gone-avatar");
+  assert.equal(people.get("1|alice_u").last_message.slice(0, 10), "2021-02-19", "the newest message was read");
+  assert.equal(people.get("1|alice_u").avatar, null);
 });
 
 test("every page the tests ask for is in WARM", () => {

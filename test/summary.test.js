@@ -251,4 +251,7 @@ test("a lost profile picture is named as one, without the expiring-link advice",
   assert.equal(lost([r]), "1 profile picture could not be saved. The page shows an initial in its place; save again to retry.");
   assert.equal(lost([r, rec("Bo's profile picture", { avatar: "2_b" })]),
     "2 profile pictures could not be saved. The page shows initials in their place; save again to retry.");
+  // the save doesn't name a profile picture, so a mix with one makes no such promise
+  const mixed = lost([r, rec("Hi", { sticker: "71" })]);
+  assert.match(mixed, /^2 .*pictures could not be saved\. Save again to retry\.$/);
 });

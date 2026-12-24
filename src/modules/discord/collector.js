@@ -296,8 +296,11 @@
     }
     const when = isoFromSnowflake(id);
     // messages are mostly read newest first, and an older one may hold an older picture: the
-    // newest message's wins, whatever order they come in
-    if (typeof a.avatar === "string" && a.avatar && (!p.avatar || when >= p.last_message)) p.avatar = a.avatar;
+    // newest message's wins, whatever order they come in, also when it says there is none
+    if ((typeof a.avatar === "string" || a.avatar === null) && !(when < avatarAt.get(p))) {
+      p.avatar = a.avatar || null;
+      avatarAt.set(p, when);
+    }
     p.messages++;
     if (!p.first_message || when < p.first_message) p.first_message = when;
     if (!p.last_message || when > p.last_message) p.last_message = when;
@@ -330,6 +333,8 @@
   // message header's React props carry the author as Discord rendered it ({nick,
   // colorString, colorRoleName}), the role named being the one whose colour the name wears.
   const pageAuthor = new Map();
+  // when the message each person's picture was read from was sent
+  const avatarAt = new Map();
   // An author object naming someone else (its id or userId not theirs) is passed over.
   const fiberAuthor = (el, uid) => {
     const key = Object.keys(el).find((k) => k.startsWith("__reactFiber$"));
@@ -432,18 +437,22 @@
     const s = scroller();
     const top = final || reachedStart || (!!s && atStart(s));
     let clicked = 0, odd = 0;
+    // the kinds of bar at the top of the page in this pass (bars come in page order)
+    const atTopNow = new Set();
     for (const b of root.querySelectorAll(BUTTONS)) {
       const state = barState(b);
       const bar = state && barOf(b, root);
       if (bar === undefined) odd++;
       if (!bar) continue;
       const after = rowAbove(bar.el);
+      if (!after) atTopNow.add(bar.kind);
       if (!after && !top) continue;
       // the count is no part of the key: a bar's count can change while its group loads
       const key = `${bar.kind}|${after}`;
-      // a top bar recorded at a Save, met again once older messages loaded above it
+      // a top bar recorded at a Save, met again once older messages loaded above it (not
+      // while it is still at the top: this is then another bar, with a record of its own)
       const atTop = `${bar.kind}|null`;
-      if (after && !hidden.has(key) && hidden.has(atTop)) {
+      if (after && !atTopNow.has(bar.kind) && !hidden.has(key) && hidden.has(atTop)) {
         hidden.set(key, Object.assign(hidden.get(atTop), { after_message_id: after }));
         hidden.delete(atTop);
       }
@@ -732,17 +741,19 @@
   // - Auto-scroll start clears ANY kind (the run owns the line from its first step on);
   // - Save's pre-harvest clears ONLY save-kind holds, so a terminal Auto-scroll outcome
   //   survives the second Save's blocked-bar wait;
-  // - an arrival releases a save-kind hold ONLY when fresh warning content appeared with it
+  // - fresh warning content releases a save-kind hold, whether or not a message came with it
   //   (a blocked/ignored group newly shut, or an expand error that appeared or changed) —
   //   the warnings render inside countsText() below, invisible while the hold stands, so
-  //   they must never be hidden (TASK-87's guarantee); a plain arrival keeps the result line.
+  //   they must never be hidden (TASK-87's guarantee); a plain arrival keeps the result line
+  //   and is counted after it ("+3 new since this save", TASK-120).
   // kind "suffix": appended to the live counts line (Auto-scroll terminal outcomes).
   // kind "save": replaces the counts line with Save's result; live pause/rest notes still
-  // append if Auto-scroll runs alongside it. A save-kind hold snapshots the warning state at
-  // its set (warnShutKeys, warnError) so render() can tell a fresh warning from a plain
-  // arrival. warnShutKeys is the SET of shut-group keys, not a count: a shut group can open
-  // while another newly shuts, leaving the count unchanged while the warning is fresh —
-  // only a key absent from the snapshot counts as fresh.
+  // append if Auto-scroll runs alongside it. A save-kind hold carries the warnings its text
+  // already gives (toldShutKeys, warnError) so render() can tell a fresh one. toldShutKeys
+  // is the SET of unopened groups' keys, not a count: a shut group can open while another
+  // newly shuts, leaving the count unchanged while the warning is fresh. It holds every
+  // group the result calls unopened, also one still short of its last try: that one turning
+  // shut later is no news.
   // savingWait tracks Save's 1 s blocked-bar wait separately so Auto-scroll starting or
   // finishing during that wait neither erases "Opening blocked/ignored messages…" nor gets
   // wiped when the wait ends.
@@ -774,14 +785,12 @@
       (expandError ? `, ERROR opening blocked/ignored messages: ${expandError}` : "");
   }
   function render() {
-    if (statusHold && statusHold.kind === "save" && unsaved() > 0) {
-      // an arrival releases the held Save result only when it brought fresh warning content:
-      // a group newly shut, or an expand error that appeared or changed (expandError never
-      // clears). A plain arrival keeps the result line — the held result is a real result,
-      // not a stale claim (the carried low's ask). The shut side compares KEYS, not a count:
-      // a shut group opening while another newly shuts leaves the count equal but the
-      // warning fresh, and the fresh one must still show (TASK-87).
-      const freshWarnings = [...shutGroupKeys()].some((k) => !statusHold.warnShutKeys.has(k))
+    if (statusHold && statusHold.kind === "save") {
+      // only fresh warning content releases the held Save result: a group newly shut, or an
+      // expand error that appeared or changed (expandError never clears). The shut side
+      // compares KEYS, not a count: a shut group opening while another newly shuts leaves the
+      // count equal but the warning fresh, and the fresh one must still show (TASK-87).
+      const freshWarnings = [...shutGroupKeys()].some((k) => !statusHold.toldShutKeys.has(k))
         || (expandError !== null && expandError !== statusHold.warnError);
       if (freshWarnings) statusHold = null;
     }
@@ -795,7 +804,8 @@
     } else if (savingWait) {
       next = "Opening blocked/ignored messages…" + liveNote;
     } else if (statusHold && statusHold.kind === "save") {
-      next = statusHold.text + liveNote;
+      const newer = unsaved();
+      next = statusHold.text + (newer ? `; +${newer} new since this save` : "") + liveNote;
     } else {
       next = countsText() + (liveNote || (statusHold ? statusHold.text : ""));
     }
@@ -1649,6 +1659,7 @@
     if (closed) return;
     const hiddenGroups = [...hidden.values()].map(({ kind, count, after_message_id, opened }) => ({ kind, count, after_message_id, opened }));
     const notOpened = hiddenGroups.filter((g) => !g.opened).length;
+    const toldShutKeys = new Set([...hidden].filter(([, g]) => !g.opened).map(([k]) => k));
     const s = scroller();
     reachedStart = reachedStart || (!!s && atStart(s));
     // members and roles not loaded while a message was on screen may be by now
@@ -1780,14 +1791,12 @@
       // Save never refuses (collected messages are not held back), but says what it left out
       (startDayProblem ? `; "start at" could not be read, so this save records no start-at (fix it and save again to have it checked)` : "");
     savedCount = messages.length;
-    // the warning state rides on the hold: render() releases it on an arrival only when
-    // that state grew (see the clear matrix above countsText). The shut side snapshots the
-    // SET of shut-group keys, so a shut group opening while another newly shuts (equal
-    // count, fresh warning) still releases
-    statusHold = { kind: "save", text: resultText, warnShutKeys: shutGroupKeys(), warnError: expandError };
+    // the warnings this text gives ride on the hold: render() releases it only for one that
+    // isn't among them (see the clear matrix above countsText)
+    statusHold = { kind: "save", text: resultText, toldShutKeys, warnError: expandError };
     render();
-    // announce from local resultText: render() keeps statusHold unless an arrival carried
-    // fresh warning content (see render()); either way the result is spoken once, here
+    // announce from local resultText: render() may already have released the hold for a
+    // fresh warning (see render()); either way the result is spoken once, here
     announce(resultText);
   }
   // one Save at a time, held until its handoff or download is done: a second press would
