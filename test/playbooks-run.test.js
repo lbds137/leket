@@ -469,6 +469,43 @@ test("purchases and family books with no Export in their menu are recorded no-ex
   assert.doesNotMatch(summary(r2), /no Export/);
 });
 
+test("a book behind Google's per-book CAPTCHA is recorded captcha, and only look-alike scanned books go unpressed after it", async () => {
+  const NOT_FOUND = { ok: false, noAcsm: true, item: { mime: "text/html", fileSize: -1, finalUrl: "https://books.google.com/books/download/x", status: 404 } };
+  const WALL = { press: { ok: true }, item: { noDownload: true, navigatedTo: "https://books.google.com/books/download/A_Title.epub?id=x&capid=secret" } };
+  const FILE = { press: { ok: true }, item: { state: "complete", filename: "/d/Play Books/b.epub", mime: "application/epub+zip", fileSize: 5000 } };
+  const [scanFirst, scan1, scan2, scanFam] = ["aaaaAAAAYAAJ", "bbbbAAAAYAAJ", "ccccAAAAMAAJ", "ddddAAAAIAAJ"];
+  const [paid, other] = ["eeeeBQAAQBAJ", "ffffffffEnIC"];
+  const library = { purchase: [scanFirst, scan1, other, paid, scan2].map((id) => book(id)), upload: [book("u1")], family: [book(scanFam)] };
+  const h = harness({ library, kinds: ["purchase", "upload", "family"], acsm: () => NOT_FOUND, upload: (id) => ([scanFirst, other].includes(id) ? WALL : FILE) });
+  const r = await runExport(h.deps);
+  assert.equal(r.ended, "done");
+  assert.deepEqual(h.log.pressed, [scanFirst, other, paid, "u1"], "scanned books after the first are not pressed; everything else still is");
+  assert.deepEqual(h.log.recovered, ["purchase", "purchase"], "the library comes back after each CAPTCHA page, and only then");
+  assert.deepEqual([scanFirst, scan1, other, scan2, scanFam].map((id) => r.state[id].status), Array(5).fill("captcha"));
+  assert.equal(r.state[scanFam].kind, "family");
+  assert.deepEqual([r.state[paid].status, r.state.u1.status], ["downloaded", "downloaded"]);
+  assert.match(r.state[scanFirst].error, /asks for a CAPTCHA before this book's file \(books\.google\.com\/books\/download\/A_Title\.epub\)/);
+  assert.doesNotMatch(r.state[scanFirst].error, /secret/, "never logs query strings");
+  assert.match(r.state[scan1].error, /Export not pressed: Google asked for a CAPTCHA/);
+  assert.equal(r.thisRun.failed, 0);
+  assert.equal(r.thisRun.captcha, 5);
+  assert.match(summary(r), /^Finished\. This run: 2 books saved, 5 behind a Google CAPTCHA\..*press Export on it in Play Books yourself.*In all: 2 of 7 books saved\.$/);
+
+  // the next run tries again, and a scanned book Google hands over without one is saved
+  const again = harness({ library, kinds: ["purchase"], stored: r.state, acsm: () => NOT_FOUND, upload: () => FILE });
+  const r2 = await runExport(again.deps);
+  assert.deepEqual([scanFirst, scan1, scan2].map((id) => r2.state[id].status), Array(3).fill("downloaded"));
+  assert.doesNotMatch(summary(r2), /CAPTCHA/);
+});
+
+test("an upload that opens the CAPTCHA page stays a failure and stops the uploads", async () => {
+  const h = harness({ library: { upload: [book("u1"), book("u2")] }, kinds: ["upload"], upload: () => ({ press: { ok: true }, item: { noDownload: true, navigatedTo: "https://books.google.com/books/download/A.epub" } }) });
+  const r = await runExport(h.deps);
+  assert.equal(r.ended, "upload-unsure");
+  assert.deepEqual(h.log.pressed, ["u1"]);
+  assert.equal(r.state.u1.status, "failed");
+});
+
 test("an upload with no Export in its menu stays a failure and still cuts uploads", async () => {
   const uploads = Array.from({ length: 8 }, (_, i) => book(`u${i}`));
   const h = harness({ library: { upload: uploads }, kinds: ["upload"], upload: () => ({ press: { ok: false, noExportLabel: true, notOffered: true, lang: "en", reason: "no Export" }, item: null }) });

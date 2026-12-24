@@ -1,7 +1,7 @@
 // src/modules/playbooks/urls.js: the library filters, the ACSM download URL, file names.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { libraryUrl, authuserOf, acsmUrl, saveName, isAcsm, isExplicitAcsm, formatOfFile, describeDownload, bookFormatOf, fromBookHost, urlVolumeId, describePageUrl, classifyNavigationUrl, isGoogleHost } from "../src/modules/playbooks/urls.js";
+import { libraryUrl, authuserOf, acsmUrl, saveName, isAcsm, isExplicitAcsm, formatOfFile, describeDownload, bookFormatOf, fromBookHost, urlVolumeId, describePageUrl, classifyNavigationUrl, isGoogleHost, isScannedId } from "../src/modules/playbooks/urls.js";
 
 test("libraryUrl names each kind's filter and carries the account index", () => {
   assert.equal(libraryUrl("purchase"), "https://play.google.com/books?source=purchases");
@@ -213,6 +213,17 @@ test("describePageUrl strips queries/hashes/data payloads, handles withheld URLs
   assert.equal(classifyNavigationUrl("https://accounts.books.google.com/sorry/"), "captcha");
   assert.equal(classifyNavigationUrl("https://books.googleusercontent.com/error"), "other");
   assert.equal(classifyNavigationUrl("chrome-error://chromewebdata/"), "other");
+  // the per-book CAPTCHA page sits at the file's own address
+  assert.equal(classifyNavigationUrl("https://books.google.com/books/download/A_Title.epub?id=x&capid=y&continue=z"), "book-captcha");
+  assert.equal(classifyNavigationUrl("https://books.google.co.uk/books/download/%D7%90.pdf"), "book-captcha");
+  assert.equal(classifyNavigationUrl("https://books.google.com/books/download/A_Title-epub.acsm?id=x"), "other");
+  assert.equal(classifyNavigationUrl("https://books.google.com/books?id=x"), "other");
+  assert.equal(classifyNavigationUrl("https://books.google.evil.com/books/download/A.epub"), "other");
+
+  assert.equal(isScannedId("abcdAAAAYAAJ"), true);
+  assert.equal(isScannedId("abcdBQAAQBAJ"), false, "a publisher's own edition");
+  assert.equal(isScannedId("abcdefghEnIC"), false);
+  assert.equal(isScannedId(undefined), false);
 
   assert.equal(isGoogleHost("lh3.googleusercontent.com"), true);
   assert.equal(isGoogleHost("storage.googleapis.com"), true);

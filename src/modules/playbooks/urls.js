@@ -237,7 +237,12 @@ export function isGoogleHost(hostname) {
 
 // Classify a non-Play-Books page URL the tab navigated to after pressing Export:
 // "signed-out" for accounts.google.com (country domains included), "captcha" for
-// *.google.com/sorry* (again country domains included), else "other".
+// *.google.com/sorry* (again country domains included), "book-captcha" for the page Google
+// Books puts before a scanned public-domain book's file, else "other". That page sits at
+// the file's own address (books.google.com/books/download/<name>.epub, plus a capid= in
+// the query), and asks for its CAPTCHA per book, so unlike /sorry it says nothing about
+// the session. The path alone decides: a file served there downloads and never becomes
+// the tab's page.
 export function classifyNavigationUrl(url) {
   try {
     const u = new URL(url);
@@ -257,8 +262,18 @@ export function classifyNavigationUrl(url) {
       const apex = core === "google.com" || APEX_COUNTRY_GOOGLE.test(core);
       return apex ? "signed-out" : "other";
     }
+    if (h.startsWith("books.google.") && /^\/books\/download\/[^/]+\.(?:epub|pdf)$/i.test(u.pathname)) return "book-captcha";
     return "other";
   } catch {
     return "other";
   }
+}
+
+// Books Google scanned from print mostly have a volume id ending in "AAJ". In the 12-23
+// live run every such purchase whose Export was pressed opened the CAPTCHA page's address,
+// but one had saved in an earlier run and a few CAPTCHA books have other endings: a hint
+// to act on once a run has seen the CAPTCHA, not a proof. Uploads carry
+// the same ending, so it means something only for purchases and family-shared books.
+export function isScannedId(id) {
+  return /^[A-Za-z0-9_-]{9}AAJ$/.test(String(id || ""));
 }

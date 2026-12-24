@@ -45,7 +45,7 @@
 //   now()            an ISO time for the record
 //   say(text, cls)   the status line
 import { makeEntry, record, isDone, counts } from "./manifest.js";
-import { acsmUrl, saveName, isAcsm, isExplicitAcsm, describeDownload, bookFormatOf, describePageUrl, classifyNavigationUrl } from "./urls.js";
+import { acsmUrl, saveName, isAcsm, isExplicitAcsm, describeDownload, bookFormatOf, describePageUrl, classifyNavigationUrl, isScannedId } from "./urls.js";
 import { plural } from "../../lib/plural.js";
 
 // this many failures in a row, among books no earlier run failed, means something is
@@ -100,7 +100,7 @@ const plainSaveCause = (got) => (got && got.plainSave
 // answer never counts toward the five-failure sign-in stop (noCount: true). A download
 // that was refused, interrupted, timed out or returned another HTTP error leaves the
 // book failed (counting toward the streak) without trying PDF or the UI.
-async function saveAcsm(deps, book, authuser, { kind = "purchase", uiCut = "", requireId = false, setPhase = () => {}, signal = null } = {}) {
+async function saveAcsm(deps, book, authuser, { kind = "purchase", uiCut = "", skipScanned = false, requireId = false, setPhase = () => {}, signal = null } = {}) {
   // an attempt whose deadline has fired stops before its next side effect, not after it
   const deadlineHit = () => signal && signal.aborted;
   const errors = [];
@@ -155,6 +155,13 @@ async function saveAcsm(deps, book, authuser, { kind = "purchase", uiCut = "", r
     break;
   }
   if (noAcsmFormats === 2) {
+    if (skipScanned && isScannedId(book.id)) {
+      return {
+        status: "captcha",
+        noCount: true,
+        error: `${errors.join("; ")}; Export not pressed: Google asked for a CAPTCHA before another book's file this run, and this looks like the same kind of book (scanned from print)`,
+      };
+    }
     if (uiCut) {
       const cutReason = uiCut === "lang"
         ? "an earlier unknown UI language"
@@ -184,7 +191,8 @@ async function saveAcsm(deps, book, authuser, { kind = "purchase", uiCut = "", r
     // dialogs, HTML error pages) still count toward MAX_FAILS_IN_A_ROW.
     const exempt = !!(plain.noExportLabel || plain.unknownLang || plain.unsure || plain.captcha || plain.noCount);
     return {
-      status: plain.notOffered ? "no-export" : "failed",
+      status: plain.notOffered ? "no-export" : plain.bookCaptcha ? "captcha" : "failed",
+      ...(plain.bookCaptcha ? { bookCaptcha: true } : {}),
       ...(plain.notOffered ? { notOffered: true } : {}),
       triedExport: true,
       ...(plain.unsure ? { unsure: true } : {}),
@@ -228,7 +236,10 @@ function navigationOutcome(url) {
     navigated: true,
     needRecover: true,
     noCount: true,
-    error: url
+    ...(navKind === "book-captcha" ? { bookCaptcha: true } : {}),
+    error: navKind === "book-captcha"
+      ? `Google asks for a CAPTCHA before this book's file (${where})`
+      : url
       ? `Export opened a page (${where}) instead of starting a download`
       : `Export opened ${where} instead of starting a download`,
   };
@@ -333,6 +344,7 @@ function runTally(thisRun) {
   const parts = [`${thisRun.downloaded} saved this run`];
   if (thisRun.failed) parts.push(`${thisRun.failed} failed`);
   if (thisRun["no-export"]) parts.push(`${thisRun["no-export"]} with no Export`);
+  if (thisRun.captcha) parts.push(`${thisRun.captcha} behind a CAPTCHA`);
   return parts.join(", ");
 }
 
@@ -394,7 +406,7 @@ export async function runExport(deps, { authuser = "0" } = {}) {
   let state = (await deps.load()) || {};
   let handled = 0;
   let failsInARow = 0;
-  const thisRun = { downloaded: 0, failed: 0, "no-export": 0, skipped: 0, duplicates: 0 };
+  const thisRun = { downloaded: 0, failed: 0, "no-export": 0, captcha: 0, skipped: 0, duplicates: 0 };
   const listed = {};
   const notes = [];
   const seenThisRun = new Set();
@@ -403,6 +415,10 @@ export async function runExport(deps, { authuser = "0" } = {}) {
   let plainCut = false;
   let globalUiCut = "";
   let requireExportId = false;
+  // once one book's Export met Google's per-book CAPTCHA, the other scanned books would
+  // each open one too: they are recorded "captcha" without pressing (every other
+  // Export-button book is still pressed)
+  let sawBookCaptcha = false;
   let plainNoExportNoted = false;
   const redownloadExpired = Boolean(deps.redownloadExpired);
   const acsmPauseMs = Number.isFinite(deps.acsmPauseMs) && deps.acsmPauseMs >= 0
@@ -495,14 +511,15 @@ export async function runExport(deps, { authuser = "0" } = {}) {
           timeoutMs,
           (signal) => (kind === "upload"
             ? saveViaExport(deps, book, { setPhase, signal })
-            : saveAcsm(deps, book, authuser, { kind: entryKind, uiCut: kindUiCut, requireId: requireExportId, setPhase, signal })),
+            : saveAcsm(deps, book, authuser, { kind: entryKind, uiCut: kindUiCut, skipScanned: sawBookCaptcha, requireId: requireExportId,setPhase, signal })),
           () => bookPhase.label,
         );
       } catch (err) {
         out = { status: "failed", error: (err && err.message) || String(err) };
       }
-      const { unsure, missingId, navigated, signedOut, captcha, needRecover, unknownLang, lang, noExportLabel, notOffered, noCount, skippedUi, triedExport, ...result } = out;
+      const { unsure, missingId, navigated, signedOut, captcha, needRecover, unknownLang, lang, noExportLabel, notOffered, noCount, skippedUi, triedExport, bookCaptcha, ...result } = out;
       if (skippedUi) plainCut = true;
+      if (bookCaptcha) sawBookCaptcha = true;
       // A failed opted-in expired-ACSM re-download intentionally replaces the prior
       // downloaded record with status "failed" so the error lands in the manifest and
       // the next run retries it even without the checkbox; unreached expired books keep
@@ -684,6 +701,7 @@ export function summary({ ended, thisRun, listed = {}, notes = [], counts: c }) 
     `${plural(thisRun.downloaded, "book")} saved`,
     thisRun.failed ? `${thisRun.failed} failed` : "",
     noExport ? `${noExport} with no Export in Play Books` : "",
+    thisRun.captcha ? `${thisRun.captcha} behind a Google CAPTCHA` : "",
     thisRun.skipped ? `${thisRun.skipped} already done` : "",
   ].filter(Boolean).join(", ");
   const found = Object.entries(listed).map(([k, n]) => plural(n, KIND_ONE[k])).join(", ");
@@ -704,6 +722,7 @@ export function summary({ ended, thisRun, listed = {}, notes = [], counts: c }) 
     found ? `Listed ${found}${dupNote}.` : "",
     ...notes.map((n) => `${n}.`),
     noExport ? "Where Play Books' menu has no Export for a book, Leket can't save it; the manifest marks these “no-export”. If you do see Export on one of them, Play Books may have renamed it." : "",
+    thisRun.captcha ? "Google hands some books, mostly old public-domain ones, out only after a CAPTCHA, which Leket can't answer; the manifest marks these “captcha”. To save one, press Export on it in Play Books yourself, or look for a free copy elsewhere." : "",
     `In all: ${c.status.downloaded} of ${plural(c.total, "book")} saved.`,
   ].filter(Boolean).join(" ");
 }
