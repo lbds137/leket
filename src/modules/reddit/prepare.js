@@ -12,6 +12,7 @@ import { render, notFetched, postOf, images, imageFileName } from "./md.js";
 import {
   MEDIA_CAP_MB, MAX_MEDIA_BYTES,
   REDDIT_JSON_CAP_MB, REDDIT_MAX_MORE_FETCHES, REDDIT_MORE_PAUSE_MS, REDDIT_MORE_BUDGET_MS,
+  REDDIT_MORE_SORTS,
 } from "../../lib/limits.js";
 
 // the manifest's image host_permissions
@@ -132,6 +133,11 @@ function findCommentById(children, targetId) {
   return null;
 }
 
+// How many comments a "more" marker says it stands for; 0 when it doesn't say.
+function markerCount(d) {
+  return Number.isFinite(d.count) && d.count > 0 ? d.count : 0;
+}
+
 function moreChildIds(d) {
   const seen = new Set();
   const ids = [];
@@ -170,8 +176,7 @@ function siblingCoverage(list, expectedParent, excludeIdx = -1) {
 }
 
 function dedupePath1Mores(candidates, list, excludeIdx, expectedParent, attachedById) {
-  const { coveredIds, hasDepthCut: scanCut } = siblingCoverage(list, expectedParent, excludeIdx);
-  let hasDepthCut = scanCut;
+  let { coveredIds, hasDepthCut } = siblingCoverage(list, expectedParent, excludeIdx);
   const deduped = [];
   for (const m of candidates) {
     const md = (m && m.data && typeof m.data === "object") ? m.data : {};
@@ -180,7 +185,7 @@ function dedupePath1Mores(candidates, list, excludeIdx, expectedParent, attached
       const fresh = cids.filter((id) => !attachedById.has(id) && !coveredIds.has(id));
       if (fresh.length === 0) continue;
       for (const id of fresh) coveredIds.add(id);
-      const origCount = Number.isFinite(md.count) && md.count > 0 ? md.count : 0;
+      const origCount = markerCount(md);
       deduped.push(makeResidualMore(m, md, fresh, origCount, cids.length - fresh.length));
     } else if (t1ParentId(md) && (!expectedParent || md.parent_id === expectedParent)) {
       if (hasDepthCut) continue;
@@ -266,6 +271,9 @@ function branchBasePath(postId, permalink) {
 // and anything past the cap or budget stay in the tree as "more" nodes so notFetched()
 // and md.js's links stay accurate (note: Reddit's "more" count is an estimate, so adjusted
 // residual counts remain lower-bound estimates).
+// A thread that needs more branch fetches than the cap allows is first loaded again in
+// each of `sorts`: reddit fills its page differently per sort order, so each one can bring
+// hundreds of comments the others left out. They count toward maxFetches too.
 export async function followMore(data, {
   origin,
   postId,
@@ -278,6 +286,7 @@ export async function followMore(data, {
   sleep = defaultSleep,
   now = defaultNow,
   timeoutMs = 30_000,
+  sorts = [],
 } = {}) {
   const topChildren = data && data[1] && data[1].data && data[1].data.children;
   if (!Array.isArray(topChildren)) return { merged: false, fetches: 0, stopReason: "done" };
@@ -316,7 +325,7 @@ export async function followMore(data, {
     if (cids.length > 0) {
       const fresh = cids.filter((id) => !attachedById.has(id) && !existingMoreIds.has(id));
       if (fresh.length === 0) return false;
-      const origCount = Number.isFinite(md.count) && md.count > 0 ? md.count : 0;
+      const origCount = markerCount(md);
       const copy = makeResidualMore(incomingMore, md, fresh, origCount, cids.length - fresh.length);
       targetKids.push(copy);
       markMerged();
@@ -429,7 +438,9 @@ export async function followMore(data, {
     return copy;
   }
 
-  async function fetchBranch(commentId) {
+  // One paced, credentialed fetch of this post's json (a branch, or the page in another
+  // sort order): { kind: "ok", children }, or how it failed.
+  async function fetchComments(url) {
     const remainingBeforePause = deadline - now();
     if (remainingBeforePause <= 0) {
       stopWith("budget");
@@ -444,7 +455,6 @@ export async function followMore(data, {
     }
     fetches++;
     const reqTimeout = Math.min(timeoutMs, Math.max(1, deadline - now()));
-    const url = `${origin}${basePath}${commentId}.json?raw_json=1&limit=500`;
     let r;
     try {
       r = await doFetch(url, { credentials: "include", signal: AbortSignal.timeout(reqTimeout) });
@@ -512,6 +522,8 @@ export async function followMore(data, {
     return { kind: "ok", children };
   }
 
+  const fetchBranch = (commentId) => fetchComments(`${origin}${basePath}${commentId}.json?raw_json=1&limit=500`);
+
   const queue = [];
   let qHead = 0;
   function enqueueMores(children, expectedParent) {
@@ -547,7 +559,63 @@ export async function followMore(data, {
       }
     }
   }
-  enqueueMores(topChildren, `t3_${postId}`);
+
+  const postName = `t3_${postId}`;
+
+  // The branch fetches the waiting markers would take: one per named id at the top level,
+  // one per marker under a comment.
+  const branchFetchesNeeded = () => queue.reduce((n, { list, node }) => {
+    const ids = moreChildIds((node.data && typeof node.data === "object") ? node.data : {});
+    return n + (list === topChildren ? ids.length : 1);
+  }, 0);
+
+  function requeueAll() {
+    queue.length = 0;
+    enqueueMores(topChildren, postName);
+  }
+
+  // Merge the post's whole comment page, fetched in another sort order, into the tree.
+  function mergePage(children) {
+    for (const c of children) {
+      const d = c && c.data && typeof c.data === "object" ? c.data : null;
+      if (!d || (typeof d.parent_id === "string" && d.parent_id !== postName)) continue;
+      if (c.kind === "more") {
+        mergeMoreIntoList(topChildren, c, postName);
+      } else if (c.kind === "t1" && attachedById.has(d.id)) {
+        mergeIntoExisting(attachedById.get(d.id), c);
+      } else {
+        const attached = attachSubtree(c);
+        if (!attached) continue;
+        const firstMore = topChildren.findIndex((k) => k && k.kind === "more");
+        topChildren.splice(firstMore === -1 ? topChildren.length : firstMore, 0, attached);
+        markMerged();
+      }
+    }
+    // The markers that named what just arrived give those ids up.
+    requeueAll();
+    for (const { list, node } of queue) {
+      const d = (node.data && typeof node.data === "object") ? node.data : {};
+      const ids = moreChildIds(d);
+      const remaining = ids.filter((id) => !attachedById.has(id));
+      if (remaining.length === ids.length) continue;
+      let loaded = 0;
+      for (const id of ids) {
+        if (!attachedById.has(id)) continue;
+        const { t1Count, moreCount } = countSubtree(attachedById.get(id));
+        loaded += t1Count + moreCount;
+      }
+      const origCount = markerCount(d);
+      list.splice(list.indexOf(node), 1, ...(remaining.length ? [makeResidualMore(node, d, remaining, origCount, loaded)] : []));
+    }
+    requeueAll();
+  }
+
+  requeueAll();
+  for (const sort of sorts) {
+    if (stopped || fetches >= maxFetches || branchFetchesNeeded() <= maxFetches - fetches) break;
+    const page = await fetchComments(`${origin}/comments/${postId}.json?raw_json=1&limit=500&sort=${sort}`);
+    if (page.kind === "ok") mergePage(page.children);
+  }
 
   while (qHead < queue.length && !stopped && fetches < maxFetches) {
     if (deadline - now() <= 0) {
@@ -566,7 +634,7 @@ export async function followMore(data, {
 
     const d = (node.data && typeof node.data === "object") ? node.data : {};
     const t1Pid = t1ParentId(d);
-    const origCount = Number.isFinite(d.count) && d.count > 0 ? d.count : 0;
+    const origCount = markerCount(d);
     const childIds = moreChildIds(d);
     if (childIds.length === 0 && !t1Pid) continue;
     // Refuse to expand a marker whose parent_id disagrees with the list that holds it.
@@ -737,6 +805,7 @@ export async function preparePostJson(tabUrl, {
   sleep = defaultSleep,
   now = defaultNow,
   branchTimeoutMs = 30_000,
+  moreSorts = REDDIT_MORE_SORTS,
 } = {}) {
   const here = new URL(tabUrl);
   // the pathname pattern alone would accept any host/scheme/port: pin the two HTTPS
@@ -801,6 +870,7 @@ export async function preparePostJson(tabUrl, {
     sleep,
     now,
     timeoutMs: branchTimeoutMs,
+    sorts: moreSorts,
   });
   let mdText, nf, imgs;
   try {

@@ -1,12 +1,11 @@
 ---
 id: TASK-23
 title: Ruled out in the 11-09 hardening sweep (#122)
-status: Done
+status: Ruled Out
 assignee: []
 created_date: '2026-11-19T21:22:00Z'
-updated_date: '2026-11-20T02:17:00Z'
-labels:
-  - ruled-out
+updated_date: '2026-12-24T03:55:49Z'
+labels: []
 dependencies: []
 priority: low
 ordinal: 23000

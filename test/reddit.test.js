@@ -414,6 +414,7 @@ test("followMore fetches top-level t3 more children up to maxMoreFetches and kee
   const prep = await preparePostJson("https://www.reddit.com/r/x/comments/abc123/a_post/", {
     fetch,
     maxMoreFetches: 2,
+    moreSorts: [],
     morePauseMs: 0,
   });
   assert.equal(asked.length, 3, "main post + 2 capped branch fetches");
@@ -424,6 +425,105 @@ test("followMore fetches top-level t3 more children up to maxMoreFetches and kee
   ]);
   assert.equal(top[3].data.id, "t12");
   assert.equal(top[3].data.name, "t1_t12");
+});
+
+// A thread whose first page leaves more branches than the fetch cap covers, as the same
+// thread comes back in other sort orders.
+const bigThread = () => {
+  const topIds = Array.from({ length: 30 }, (_, i) => `n${i}`);
+  return {
+    topIds,
+    first: postPage({}, [
+      t1("c1", "first", [
+        t1("c1a", "reply a", [], "t1_c1"),
+        { kind: "more", data: { count: 5, parent_id: "t1_c1", children: ["c1b", "c1c"] } },
+      ], "t3_abc123"),
+      { kind: "more", data: { count: 40, parent_id: "t3_abc123", children: topIds } },
+    ]),
+    // newest first: 20 of the 30 the first page only named, one with a cut of its own, one
+    // of c1's named replies, and a marker for the ten this page left out
+    byNew: postPage({}, [
+      ...topIds.slice(0, 20).map((id, i) => t1(id, `new ${id}`, i === 0
+        ? [t1("n0a", "under n0", [], "t1_n0"), { kind: "more", data: { count: 3, parent_id: "t1_n0", children: ["n0b"] } }]
+        : [], "t3_abc123")),
+      t1("c1", "first", [t1("c1b", "reply b", [t1("c1b1", "under b", [], "t1_c1b")], "t1_c1")], "t3_abc123"),
+      t1("zz", "another post's comment", [], "t3_other"),
+      { kind: "more", data: { count: 19, parent_id: "t3_abc123", children: topIds.slice(20) } },
+    ]),
+  };
+};
+const treeIds = (children) => children.flatMap((c) => c.kind === "more"
+  ? [`more:${c.data.count}:${c.data.children.join(",")}`]
+  : [c.data.id, ...(c.data.replies ? treeIds(c.data.replies.data.children) : [])]);
+
+test("a thread with more branches than the cap is loaded in other sort orders first, merged once each", async () => {
+  const { topIds, first, byNew } = bigThread();
+  const asked = [];
+  const sleeps = [];
+  const prep = await preparePostJson("https://www.reddit.com/r/x/comments/abc123/a_post/", {
+    fetch: async (url, opts) => {
+      asked.push(url);
+      assert.equal(opts.credentials, "include");
+      if (url.includes("&sort=")) return okJson(url.endsWith("&sort=new") ? byNew : first);
+      if (url === "https://www.reddit.com/comments/abc123.json?raw_json=1&limit=500") return okJson(first);
+      return { ok: false, status: 404, text: async () => "" };
+    },
+    maxMoreFetches: 3,
+    morePauseMs: 50,
+    sleep: async (ms) => { sleeps.push(ms); },
+  });
+  assert.deepEqual(asked.slice(1), ["new", "old", "controversial"]
+    .map((s) => `https://www.reddit.com/comments/abc123.json?raw_json=1&limit=500&sort=${s}`),
+  "the sort pages count toward the cap");
+  assert.deepEqual(sleeps, [50, 50], "and are paced like the branch fetches");
+  assert.deepEqual(treeIds(prep.data[1].data.children), [
+    "c1", "c1a", "c1b", "c1b1", "more:3:c1c",
+    "n0", "n0a", "more:3:n0b", ...topIds.slice(1, 20),
+    // 40 less the 20 that came, n0a and the 3 still behind n0
+    `more:16:${topIds.slice(20).join(",")}`,
+  ]);
+  assert.deepEqual(prep.notFetched, { count: 22, atLeast: false });
+});
+
+test("sort pages stop once the branch fetches can finish the thread, and a small thread asks for none", async () => {
+  const { first, byNew } = bigThread();
+  const run = async (page, maxMoreFetches) => {
+    const asked = [];
+    await preparePostJson("https://www.reddit.com/r/x/comments/abc123/a_post/", {
+      fetch: async (url) => {
+        asked.push(url.split("abc123").pop());
+        if (url.endsWith("&sort=new")) return okJson(byNew);
+        if (url.includes("&sort=")) throw new Error(`not needed: ${url}`);
+        if (url.endsWith("/comments/abc123.json?raw_json=1&limit=500")) return okJson(page);
+        return { ok: false, status: 404, text: async () => "" };
+      },
+      maxMoreFetches,
+      morePauseMs: 0,
+    });
+    return asked.filter((u) => u.includes("&sort="));
+  };
+  assert.deepEqual(await run(first, 20), [".json?raw_json=1&limit=500&sort=new"], "31 needed, then 12 with 19 fetches left");
+  assert.deepEqual(await run(first, 31), [], "31 needed, 31 allowed");
+});
+
+test("a sort page that fails is passed over, and a 429 on one ends the following", async () => {
+  const { first, byNew } = bigThread();
+  const run = async (status) => {
+    const asked = [];
+    const prep = await preparePostJson("https://www.reddit.com/r/x/comments/abc123/a_post/", {
+      fetch: async (url) => {
+        asked.push(url);
+        if (url.endsWith("&sort=new")) return { ok: false, status, text: async () => "" };
+        if (url.endsWith("&sort=old")) return okJson(byNew);
+        return okJson(first);
+      },
+      maxMoreFetches: 2,
+      morePauseMs: 0,
+    });
+    return { asked: asked.length, count: prep.notFetched.count };
+  };
+  assert.deepEqual(await run(500), { asked: 3, count: 22 });
+  assert.deepEqual(await run(429), { asked: 2, count: 45 }, "the save keeps the first page as it came");
 });
 
 test("followMore falls back to individual child IDs when a mega-parent fetch does not expand them", async () => {
