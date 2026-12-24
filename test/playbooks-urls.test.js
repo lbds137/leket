@@ -1,7 +1,7 @@
 // src/modules/playbooks/urls.js: the library filters, the ACSM download URL, file names.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { libraryUrl, authuserOf, acsmUrl, saveName, isAcsm, isExplicitAcsm, formatOfFile, describeDownload, bookFormatOf, fromBookHost, urlVolumeId, describePageUrl, classifyNavigationUrl, isGoogleHost, isScannedId } from "../src/modules/playbooks/urls.js";
+import { libraryUrl, authuserOf, acsmUrl, saveName, isAcsm, isExplicitAcsm, formatOfFile, describeDownload, bookFormatOf, fromBookHost, urlVolumeId, describePageUrl, classifyNavigationUrl, isGoogleHost, isScannedId, isAudiobookId } from "../src/modules/playbooks/urls.js";
 
 test("libraryUrl names each kind's filter and carries the account index", () => {
   assert.equal(libraryUrl("purchase"), "https://play.google.com/books?source=purchases");
@@ -224,6 +224,12 @@ test("describePageUrl strips queries/hashes/data payloads, handles withheld URLs
   assert.equal(isScannedId("abcdBQAAQBAJ"), false, "a publisher's own edition");
   assert.equal(isScannedId("abcdefghEnIC"), false);
   assert.equal(isScannedId(undefined), false);
+
+  assert.equal(isAudiobookId("AQAAAEabcdefgM"), true);
+  assert.equal(isAudiobookId("AQAAAEa-_defgM"), true);
+  assert.equal(isAudiobookId("AQAAAEabcdef"), false, "a 12-character book id");
+  assert.equal(isAudiobookId("abcdBQAAQBAJ"), false);
+  assert.equal(isAudiobookId(undefined), false);
 
   assert.equal(isGoogleHost("lh3.googleusercontent.com"), true);
   assert.equal(isGoogleHost("storage.googleapis.com"), true);

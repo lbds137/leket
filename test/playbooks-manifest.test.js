@@ -66,7 +66,7 @@ test("a later record for the same id replaces the earlier one, and counts follow
   s = record(s, makeEntry({ id: "v3", title: "P", author: "", kind: "plain", status: "downloaded", format: "epub" }));
   const c = counts(s);
   assert.equal(c.total, 3);
-  assert.deepEqual(c.status, { downloaded: 3, failed: 0, "no-export": 0, captcha: 0 });
+  assert.deepEqual(c.status, { downloaded: 3, failed: 0, "no-export": 0, captcha: 0, audiobook: 0 });
   assert.deepEqual(c.kind, { purchase: 1, plain: 1, upload: 0, family: 1 });
   assert.equal(s.v1.error, undefined);
 });
