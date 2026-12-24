@@ -130,6 +130,8 @@ const WARM = [
   ["guild-hidden", [], { MUTATE_AFTER_SAVE_SHUT: "1" }],
   ["guild-hidden", [], { MUTATE_AFTER_SAVE_SHUT: "alone" }],
   ["guild-hidden", [], { MUTATE_AFTER_SAVE_SHUT: "told" }],
+  ["guild-hidden", [], { MUTATE_AFTER_SAVE_SHUT: "moved" }],
+  ["guild-hidden", [], { MUTATE_AFTER_SAVE_SHUT: "above" }],
   ["guild-hidden", [], { MUTATE_AFTER_SAVE_SWAP: "1" }],
   ["dm", [], { MUTATE_AFTER_SAVE: "1" }],
   ["dm", [], { MUTATE_AFTER_SAVE: "1", BRIDGE: "1" }],
@@ -1283,7 +1285,7 @@ test("a held Save result survives a plain arrival; a newly shut blocked group br
     `the fresh warning shows in the counts line: ${statusAfterShut}`);
 });
 
-test("a shut group opening while another newly shuts still releases the hold: the hold compares the shut KEYS, not the count (TASK-87)", async () => {
+test("a shut group opening while another newly shuts still releases the hold: the hold compares the shut groups, not the count (TASK-87)", async () => {
   const page = await runPage("guild-hidden", [], { MUTATE_AFTER_SAVE_SWAP: "1" });
   const { statusAfterSwap } = page.swapReport;
   // group A (shut at Save) opened and group B newly shut: the shut count is unchanged, but
@@ -1437,6 +1439,20 @@ test("a warning with no new message replaces a held Save result, unless the resu
   const told = await runPage("guild-hidden", [], { MUTATE_AFTER_SAVE_SHUT: "told" });
   assert.match(told.shutReport.statusAfterArrival, /^Saved to Downloads\/.*1 WOULD NOT OPEN/);
   assert.equal(told.shutReport.statusAfterShut, told.shutReport.statusAfterArrival);
+
+  // the same, for the bar at the top of the page once an older message loaded above it
+  const moved = await runPage("guild-hidden", [], { MUTATE_AFTER_SAVE_SHUT: "moved" });
+  assert.match(moved.shutReport.statusAfterArrival, /^Saved to Downloads\/.*2 WOULD NOT OPEN.*; \+1 new since this save$/);
+  assert.equal(moved.shutReport.statusAfterShut, moved.shutReport.statusAfterArrival);
+});
+
+test("a bar loaded above the one at the top of the page leaves that one its record", async () => {
+  const page = await runPage("guild-hidden", [], { MUTATE_AFTER_SAVE_SHUT: "above" });
+  const groups = page.shutReport.second.hidden_groups.groups.filter((g) => g.kind === "blocked");
+  const top = groups.find((g) => g.after_message_id === null);
+  assert.equal(top.opened, false, "the new top bar never opened");
+  const older = page.shutReport.second.messages.find((m) => m.text === "older");
+  assert.equal(groups.find((g) => g.after_message_id === older.id).opened, true, "the one it was loaded above had");
 });
 
 test("an author whose newest message has no picture gets none, though an older message had one", async () => {
