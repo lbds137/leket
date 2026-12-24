@@ -17,8 +17,9 @@ export const FORMATS = ["acsm-epub", "acsm-pdf", "epub", "pdf"];
 // retried on the next run (after the books no run has tried yet), and so is "no-export"
 // (a purchase or family book with no ACSM and no Export in its menu): Play Books may
 // offer Export later. "captcha" is retried too: a purchase or family book Google hands
-// out only after a CAPTCHA, which a person has to answer.
-export const STATUSES = ["downloaded", "failed", "no-export", "captcha"];
+// out only after a CAPTCHA, which a person has to answer. "audiobook" is asked for again
+// too, in case Play Books ever hands one out: it has no ACSM, PDF or EPUB to export.
+export const STATUSES = ["downloaded", "failed", "no-export", "captcha", "audiobook"];
 const FINAL = new Set(["downloaded"]);
 // Fallback lifetime for older acsm-* entries saved before expiresAt was parsed from XML
 // (Play Books ACSM fulfillment tokens expire 15 minutes after issue).
