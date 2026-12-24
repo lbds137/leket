@@ -4,7 +4,7 @@ title: Reddit live-session confirmations (from TASK-118)
 status: Deferred
 assignee: []
 created_date: '2026-12-18T19:48:49Z'
-updated_date: '2026-12-24T03:58:33Z'
+updated_date: '2026-12-24T04:20:41Z'
 labels:
   - reddit
   - needs-lila
@@ -34,4 +34,6 @@ Instead (0.26.5): the thread .json in other sort orders. On a 975-comment thread
 Still open: Lila's save of a big thread on 0.26.5; the worker through a 60 s first load (the 1,254-comment save itself went through).
 
 Live run of the 0.26.5 code on a public 980-comment thread: 484 comments became 960 in 17 s, 20 requests, no refusals. It first claimed 585 left; the leftover count is fixed (replayed on saved pages: 948 + 49 left of 982, 1,117 + 550 left of 1,658, sort pages only).
+
+12-23 23:10 (from that session's handoff): the slow-load check is done in real Chromium with the worker's debugger detached. A 55 s first load plus two 25 s branch answers: the save finished at 106 s with both files, and the idle worker went away 24-34 s after it, so the test harness wasn't what kept it alive. Left before closing: Lila's re-save of the 1,254-comment thread (572 before) on 0.26.5.
 <!-- SECTION:NOTES:END -->
