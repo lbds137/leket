@@ -17,3 +17,8 @@ export const REDDIT_IMAGES_CAP_MB = 1024;
 export const REDDIT_MAX_MORE_FETCHES = 20;
 export const REDDIT_MORE_PAUSE_MS = 250;
 export const REDDIT_MORE_BUDGET_MS = 60_000;
+// The sort orders a big thread is loaded in again before its branches are followed: on two
+// threads (975 and 1,654 comments) the default page held 483 and 496; these three, in this
+// order, brought that to at least 932 and 1,108. (/api/morechildren, 100 ids a call, is refused by
+// reddit's network security even signed in, 12-23.)
+export const REDDIT_MORE_SORTS = ["new", "old", "controversial"];

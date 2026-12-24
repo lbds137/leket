@@ -4,11 +4,9 @@ title: Discord held-result release contract (TASK-118 L009/L010)
 status: Done
 assignee: []
 created_date: '2026-12-18T19:48:55Z'
-updated_date: '2026-12-24T02:26:34Z'
+updated_date: '2026-12-24T03:55:51Z'
 labels:
   - discord
-  - needs-lila
-  - owner-decision
 dependencies: []
 priority: medium
 ordinal: 135000
