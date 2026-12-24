@@ -3,10 +3,10 @@ id: TASK-113
 title: >-
   Play Books: detect free public-domain purchases instead of pressing Export
   into a verification page
-status: Deferred
+status: Done
 assignee: []
 created_date: '2026-12-14T17:13:11Z'
-updated_date: '2026-12-23T03:05:32Z'
+updated_date: '2026-12-24T03:42:04Z'
 labels:
   - playbooks
 dependencies: []
@@ -24,9 +24,9 @@ Investigate whether Play Books exposes a reliable signal (card DOM metadata, Exp
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Determine and document how to distinguish free public-domain / no-DRM purchases from paid DRM-free publisher EPUBs without triggering a verification page
-- [ ] #2 Detected public-domain books are not pushed through Export and are recorded in the manifest/summary with a clear get-elsewhere / public-domain disposition
-- [ ] #3 Unit tests cover detection, skipping Export, manifest recording, and preserving Export fallback for paid DRM-free books
+- [x] #1 Determine and document how to distinguish free public-domain / no-DRM purchases from paid DRM-free publisher EPUBs without triggering a verification page
+- [x] #2 Detected public-domain books are not pushed through Export and are recorded in the manifest/summary with a clear get-elsewhere / public-domain disposition
+- [x] #3 Unit tests cover detection, skipping Export, manifest recording, and preserving Export fallback for paid DRM-free books
 <!-- AC:END -->
 
 ## Implementation Notes
@@ -39,4 +39,6 @@ Deferred 12-18 per Lila's standing order (via Deck): blocked on her live v0.21.8
 12-18 16:02 EST, Lila (via Deck relay) will read the real Export label off Nimona (purchase) and Animate Literacies (family) in her library; bullet added to the role file Needs Lila. Task itself stays deferred on her 0.21.9 rerun.
 
 12-22 (Leket): Lila read both menus: neither Nimona (purchase) nor Animate Literacies (family) has an Export item, so shape 2 (25 books) is not a label mismatch. 0.26.1 records such a purchase or family book as no-export (retried each run, menu labels kept in its record) instead of failed; uploads unchanged. Not checked for the other 23: the rerun's manifest will show their menus. The other shapes still wait on her rerun.
+
+12-23 (Leket, live rerun on 0.26.2, 90 of the 94 leftovers retried, 0 new files): 22 purchases opened books.google.com/books/download/NAME.epub|pdf; 35 more were skipped by the 20-in-a-row navigation cap; 25 no-export; 4 purchases and 5 uploads opened a page whose address Chrome withheld; 3 family books' dialog had no PDF/EPUB action. CAPTCHAs were on screen, none was recorded. Fetching one such address signed out answers 302 to the same path plus capid=, an HTML page with a CAPTCHA form: the wall is per book and sits at the file's own address, so classifyNavigationUrl called it other. AC1: that address identifies the page; before a press, a volume id ending AAJ is the only hint (19 of the 22; 1 such purchase had saved in an earlier run; the public volumes API was over its daily quota without a key, so it is no option). AC2 as shipped in 0.26.4: status captcha; the first such book of a run is still pressed, since Google may let it through, and after a CAPTCHA the other AAJ purchases and family books are recorded without pressing. The remaining shapes are in their own task.
 <!-- SECTION:NOTES:END -->
