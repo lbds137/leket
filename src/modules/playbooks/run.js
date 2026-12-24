@@ -45,7 +45,7 @@
 //   now()            an ISO time for the record
 //   say(text, cls)   the status line
 import { makeEntry, record, isDone, counts } from "./manifest.js";
-import { acsmUrl, saveName, isAcsm, isExplicitAcsm, describeDownload, bookFormatOf, describePageUrl, classifyNavigationUrl, isScannedId } from "./urls.js";
+import { acsmUrl, saveName, isAcsm, isExplicitAcsm, describeDownload, bookFormatOf, describePageUrl, classifyNavigationUrl, isScannedId, isAudiobookId } from "./urls.js";
 import { plural } from "../../lib/plural.js";
 
 // this many failures in a row, among books no earlier run failed, means something is
@@ -155,13 +155,10 @@ async function saveAcsm(deps, book, authuser, { kind = "purchase", uiCut = "", s
     break;
   }
   if (noAcsmFormats === 2) {
-    if (skipScanned && isScannedId(book.id)) {
-      return {
-        status: "captcha",
-        noCount: true,
-        error: `${errors.join("; ")}; Export not pressed: Google asked for a CAPTCHA before another book's file this run, and this looks like the same kind of book (scanned from print)`,
-      };
+    if (isAudiobookId(book.id)) {
+      return { status: "audiobook", noCount: true, error: `${errors.join("; ")}; Export not pressed: this is an audiobook, which has no PDF or EPUB` };
     }
+    // a cut comes before the scanned-book guess: it is why Export wasn't pressed
     if (uiCut) {
       const cutReason = uiCut === "lang"
         ? "an earlier unknown UI language"
@@ -175,6 +172,13 @@ async function saveAcsm(deps, book, authuser, { kind = "purchase", uiCut = "", s
         noCount: true,
         skippedUi: true,
         error: `${errors.join("; ")}; Export button skipped after ${cutReason}`,
+      };
+    }
+    if (skipScanned && isScannedId(book.id)) {
+      return {
+        status: "captcha",
+        noCount: true,
+        error: `${errors.join("; ")}; Export not pressed: Google asked for a CAPTCHA before another book's file this run, and this looks like the same kind of book (scanned from print)`,
       };
     }
     if (deadlineHit()) throw DEADLINE_ABORT;
@@ -345,6 +349,7 @@ function runTally(thisRun) {
   if (thisRun.failed) parts.push(`${thisRun.failed} failed`);
   if (thisRun["no-export"]) parts.push(`${thisRun["no-export"]} with no Export`);
   if (thisRun.captcha) parts.push(`${thisRun.captcha} behind a CAPTCHA`);
+  if (thisRun.audiobook) parts.push(plural(thisRun.audiobook, "audiobook"));
   return parts.join(", ");
 }
 
@@ -406,7 +411,7 @@ export async function runExport(deps, { authuser = "0" } = {}) {
   let state = (await deps.load()) || {};
   let handled = 0;
   let failsInARow = 0;
-  const thisRun = { downloaded: 0, failed: 0, "no-export": 0, captcha: 0, skipped: 0, duplicates: 0 };
+  const thisRun = { downloaded: 0, failed: 0, "no-export": 0, captcha: 0, audiobook: 0, skipped: 0, duplicates: 0 };
   const listed = {};
   const notes = [];
   const seenThisRun = new Set();
@@ -511,7 +516,7 @@ export async function runExport(deps, { authuser = "0" } = {}) {
           timeoutMs,
           (signal) => (kind === "upload"
             ? saveViaExport(deps, book, { setPhase, signal })
-            : saveAcsm(deps, book, authuser, { kind: entryKind, uiCut: kindUiCut, skipScanned: sawBookCaptcha, requireId: requireExportId,setPhase, signal })),
+            : saveAcsm(deps, book, authuser, { kind: entryKind, uiCut: kindUiCut, skipScanned: sawBookCaptcha, requireId: requireExportId, setPhase, signal })),
           () => bookPhase.label,
         );
       } catch (err) {
@@ -519,7 +524,7 @@ export async function runExport(deps, { authuser = "0" } = {}) {
       }
       const { unsure, missingId, navigated, signedOut, captcha, needRecover, unknownLang, lang, noExportLabel, notOffered, noCount, skippedUi, triedExport, bookCaptcha, ...result } = out;
       if (skippedUi) plainCut = true;
-      if (bookCaptcha) sawBookCaptcha = true;
+      if (bookCaptcha && kind !== "upload") sawBookCaptcha = true;
       // A failed opted-in expired-ACSM re-download intentionally replaces the prior
       // downloaded record with status "failed" so the error lands in the manifest and
       // the next run retries it even without the checkbox; unreached expired books keep
@@ -702,6 +707,7 @@ export function summary({ ended, thisRun, listed = {}, notes = [], counts: c }) 
     thisRun.failed ? `${thisRun.failed} failed` : "",
     noExport ? `${noExport} with no Export in Play Books` : "",
     thisRun.captcha ? `${thisRun.captcha} behind a Google CAPTCHA` : "",
+    thisRun.audiobook ? `${plural(thisRun.audiobook, "audiobook")} left out` : "",
     thisRun.skipped ? `${thisRun.skipped} already done` : "",
   ].filter(Boolean).join(", ");
   const found = Object.entries(listed).map(([k, n]) => plural(n, KIND_ONE[k])).join(", ");
@@ -723,6 +729,7 @@ export function summary({ ended, thisRun, listed = {}, notes = [], counts: c }) 
     ...notes.map((n) => `${n}.`),
     noExport ? "Where Play Books' menu has no Export for a book, Leket can't save it; the manifest marks these “no-export”. If you do see Export on one of them, Play Books may have renamed it." : "",
     thisRun.captcha ? "Google hands some books, mostly old public-domain ones, out only after a CAPTCHA, which Leket can't answer; the manifest marks these “captcha”. To save one, press Export on it in Play Books yourself, or look for a free copy elsewhere." : "",
+    thisRun.audiobook ? "Audiobooks have no PDF or EPUB to save; the manifest marks them “audiobook”." : "",
     `In all: ${c.status.downloaded} of ${plural(c.total, "book")} saved.`,
   ].filter(Boolean).join(" ");
 }

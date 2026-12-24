@@ -277,3 +277,10 @@ export function classifyNavigationUrl(url) {
 export function isScannedId(id) {
   return /^[A-Za-z0-9_-]{9}AAJ$/.test(String(id || ""));
 }
+
+// Audiobooks sit in the library beside the books, with 14-character ids starting "AQAAA"
+// (books have 12). Seen on the Play store, 12-23: all 20 audiobook links on a page had
+// one and none of its 20 book links did.
+export function isAudiobookId(id) {
+  return /^AQAAA[A-Za-z0-9_-]{9}$/.test(String(id || ""));
+}
