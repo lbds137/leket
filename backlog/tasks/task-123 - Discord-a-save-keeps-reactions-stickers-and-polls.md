@@ -1,10 +1,10 @@
 ---
 id: TASK-123
 title: 'Discord: a save keeps reactions, stickers and polls'
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-22T17:41:00Z'
-updated_date: '2026-12-24T02:26:43Z'
+updated_date: '2026-12-26T22:58:03Z'
 labels:
   - discord
 dependencies: []
@@ -32,7 +32,7 @@ Not included, each Lila's call: who reacted (the page object has no names; it wo
 - [x] #1 The JSON, index.html and convert discord show reactions, stickers and polls
 - [x] #2 Goldens for old saves are unchanged
 - [x] #3 README says what is and isn't kept
-- [ ] #4 Live check: a short save of a conversation with a reaction, a sticker and a poll
+- [x] #4 Live check: a short save of a conversation with a reaction, a sticker and a poll
 <!-- AC:END -->
 
 ## Implementation Notes
@@ -51,4 +51,6 @@ Live, 2026-12-22: a group DM save on 0.24.0 named every reaction, with matching 
 2026-12-22: a real save of a group chat (290 messages) checked from its files: all 69 attachment files present, custom emoji and profile pictures saved, 12 reactor lookups and none left unnamed. It held no stickers, and polls were not checked, so both are still unseen on a real save. Its leket_version says 0.24.0 although it has the emoji (0.25.0) and profile pictures (0.26.0): probably newer files on disk run by an extension not yet reloaded (inferred).
 
 Live, 2026-12-23: a DM save on 0.26.2 (3,890 messages) checked from its zip: all 865 files present, all 334 reactions named with matching counts, attachments_unread and embeds_unread 0, and six messages with PNG stickers, whose pictures are in the zip. 180 PNG/JPG attachments differ in size from the one Discord lists, some larger, some smaller; none is cut short, and saves back to 0.21.9 show the same (probably re-encoded by Discord, inferred). Still unseen live for AC 4: a poll and a GIF sticker.
+
+Live, 2026-12-26: a DM save on 0.26.6 (510 messages) checked from its zip. The closed poll shows both answers with their votes, whose vote was the saver's, and "Poll closed". The result message reads "No single winner (the most any answer got: 1 vote, 2 votes in all)": the poll was a tie, one vote each. A poll with one clear winner is covered by tests only. AC 4 is met across the live saves: reactions and PNG stickers (12-23), a poll (this one). The GIF sticker moved to TASK-134.
 <!-- SECTION:NOTES:END -->
