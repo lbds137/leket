@@ -25,6 +25,17 @@ test("every button label is named in the README or docs/", () => {
   assert.deepEqual(labels.filter((l) => !all.includes(l)), []);
 });
 
+// a save of a conversation is not only the saver's own data, and the first page says so
+test("the README's Good to know says a save holds other people's names, messages and pictures", () => {
+  const readme = read("README.md");
+  const start = readme.indexOf("## Good to know");
+  assert.ok(start >= 0, "the Good to know section");
+  const section = readme.slice(start, readme.indexOf("\n## ", start + 1));
+  const bullet = section.split("\n").find((l) => l.startsWith("- ") && /other people/i.test(l));
+  assert.ok(bullet, "a bullet about other people's data");
+  for (const word of ["names", "messages", "pictures"]) assert.ok(bullet.includes(word), `${word} in: ${bullet}`);
+});
+
 test("every `leket convert` format is in docs/command-line.md", () => {
   const cli = read("bin/leket.js");
   const start = cli.indexOf("async function convertMain");
