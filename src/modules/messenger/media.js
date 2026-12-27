@@ -123,15 +123,21 @@ export function settleMedia(exp, listed, saved, whyNot, notCaptured, fallback = 
 // Final status line for the Messenger export tab: names unfinished parts with the right
 // pronoun ("it" for 1, "them" for more), or confirms every part is downloaded. Both counts
 // arrive as numbers (the callers pass .length), so defaults cover omission and nothing coerces.
-export function exportStatus({ countsText, badParts = 0, notCaptured = 0 }) {
+// `notes` are whole sentences about what the save itself may lack (read.js's sweepNote: the
+// start not reached, a sweep that did not finish); an empty entry is no note. Each is added
+// in words and makes the line a warning, so a save that downloaded fine is still not
+// called fine when it may not be the whole conversation.
+export function exportStatus({ countsText, badParts = 0, notCaptured = 0, notes = [] }) {
+  const said = notes.filter(Boolean);
+  const tail = said.map((n) => ` ${n}`).join("");
   if (badParts > 0) {
     return {
-      text: `${countsText}. ${plural(badParts, "part")} didn't finish — click ${badParts === 1 ? "it" : "them"} above to try again.`,
+      text: `${countsText}. ${plural(badParts, "part")} didn't finish — click ${badParts === 1 ? "it" : "them"} above to try again.${tail}`,
       cls: "warn",
     };
   }
   return {
-    text: `Saved ${countsText}. Every part is downloaded.`,
-    cls: notCaptured > 0 ? "warn" : "ok",
+    text: `Saved ${countsText}. Every part is downloaded.${tail}`,
+    cls: notCaptured > 0 || said.length > 0 ? "warn" : "ok",
   };
 }

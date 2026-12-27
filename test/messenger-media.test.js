@@ -192,6 +192,29 @@ test("exportStatus uses 'it' for 1 unfinished part and 'them' for more", () => {
   });
 });
 
+test("exportStatus: a note about the save (the start not reached) is in the last line's words and makes it a warning, whatever the parts did", () => {
+  const countsText = "3 messages, 0 photos and 0 videos saved, 0 media items seen but not captured";
+  const note = "The collection stalled. The start of the conversation was not reached: older messages may be missing.";
+  assert.deepEqual(exportStatus({ countsText, notes: [note] }), {
+    text: `Saved ${countsText}. Every part is downloaded. ${note}`,
+    cls: "warn",
+  });
+  assert.deepEqual(exportStatus({ countsText, badParts: 1, notes: [note] }), {
+    text: `${countsText}. 1 part didn't finish — click it above to try again. ${note}`,
+    cls: "warn",
+  });
+  // no note (null from a whole save) changes nothing
+  assert.deepEqual(exportStatus({ countsText, notes: [null] }), { text: `Saved ${countsText}. Every part is downloaded.`, cls: "ok" });
+});
+
+test("the export tab hands the save's sweep note to its last line", () => {
+  // export.js is the page's own script (it runs on load, against chrome.*), so its wiring is
+  // pinned by its text here and exercised by the smoke run
+  const page = readFileSync(new URL("../src/modules/messenger/export.js", import.meta.url), "utf8");
+  assert.match(page, /exportStatus\(\{[^}]*\bnotes\b[^}]*\}\)/);
+  assert.match(page, /sweepNote\(exp\)/);
+});
+
 test("exportStatus defaults both counts to zero when they are omitted", () => {
   const countsText = "2 messages saved";
   assert.deepEqual(exportStatus({ countsText }), {

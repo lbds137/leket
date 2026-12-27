@@ -406,7 +406,7 @@ function matchesSelector(el, sel) {
 }
 
 const isE2ee = ["e2ee-cipher", "e2ee-cipher-weakref-cleared", "e2ee-cipher-noack", "e2ee-cipher-admin-timed", "e2ee-cipher-admin-hostless", "e2ee-cipher-admin-noid", "e2ee-cipher-group"].includes(scenario);
-const TOTAL_ROWS = scenario === "short" ? 5 : scenario === "one" ? 1 : scenario === "pin" ? 0 : 60;
+const TOTAL_ROWS = scenario === "short" || scenario === "short-no-header" ? 5 : scenario === "one" ? 1 : scenario === "pin" ? 0 : 60;
 const rowSpecs = [];
 
 for (let i = 0; i < TOTAL_ROWS; i++) {
@@ -1006,7 +1006,8 @@ function buildRowDom(spec) {
 }
 
 const mainEl = makeEl("div", { role: "main" });
-const isShort = scenario === "short";
+// short-no-header: the same five rows with no scroller, and no thread header above them
+const isShort = scenario === "short" || scenario === "short-no-header";
 const scrollerEl = makeEl("div", {
   clientHeight: 500,
   scrollHeight: isShort ? 250 : 3000,
@@ -1084,7 +1085,7 @@ function syncMountedRows() {
   }
 
   // Mount the 60x60 thread header img before the first row only when top rows are mounted (unless stalled)
-  if (firstIdx === 0 && scenario !== "stalled") {
+  if (firstIdx === 0 && scenario !== "stalled" && scenario !== "short-no-header") {
     const headerImg = makeEl("img", {
       width: 60,
       height: 60,
@@ -1678,6 +1679,20 @@ const settleTicks = async () => { for (let i = 0; i < 80; i++) await new Promise
     statusAfterStop = getStatusText();
     startBtn.click();
     await waitUntil(() => isSweepTerminal(getStatusText()));
+  } else if (scenario === "control-stop-down") {
+    // Stop on the way back down: this sweep has already seen the start of the conversation
+    await waitUntil(() => getStatusText().startsWith("Going down:"));
+    stopBtn.click();
+    await waitUntil(() => getStatusText().startsWith("Stopped:"));
+    statusAfterStop = getStatusText();
+  } else if (scenario === "control-done-start-stop") {
+    // a sweep that finished, then Start again and Stop on the way up
+    await waitUntil(() => isSweepTerminal(getStatusText()));
+    startBtn.click();
+    await waitUntil(() => getStatusText().startsWith("Going up:") && currentScrollTop < 2000 && currentScrollTop > 0);
+    stopBtn.click();
+    await waitUntil(() => getStatusText().startsWith("Stopped:"));
+    statusAfterStop = getStatusText();
   } else if (scenario === "control-start-while-sweeping") {
     await waitUntil(() => getStatusText().startsWith("Going up:") && currentScrollTop < 2000 && currentScrollTop > 0);
     startBtn.click();

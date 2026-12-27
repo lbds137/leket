@@ -227,6 +227,33 @@
     }
   }
 
+  // How the save's last sweep ended (sweep_ended), in words. "done" has none: it is the
+  // one ending that isn't a problem.
+  const SWEEP_ENDED = {
+    stalled: "The collection stalled.",
+    stopped: "The collection was stopped.",
+    error: "The collection ended in an error.",
+    "no-messages": "The last collection run found no messages showing.",
+  };
+  // What a save may lack because of how its collection went, as one line for the panel, the
+  // Markdown header and the export tab; null only when the save says both that the start of
+  // the conversation was seen (reached_start true) and that its last sweep finished
+  // (sweep_ended "done"). A save from before these fields has neither, so it can't be
+  // called whole: it gets the line that says so. A save from anywhere is untrusted: only a
+  // real true or false counts for reached_start, and only the words above for sweep_ended.
+  function sweepNote(exp) {
+    const save = exp && typeof exp === "object" ? exp : {};
+    const reached = save.reached_start;
+    if (reached !== true && reached !== false) {
+      return "This save does not say whether the start of the conversation was reached: older messages may be missing.";
+    }
+    const ended = typeof save.sweep_ended === "string" ? save.sweep_ended : null;
+    const how = ended !== null && Object.prototype.hasOwnProperty.call(SWEEP_ENDED, ended) ? SWEEP_ENDED[ended] : null;
+    if (!reached) return `${how ? `${how} ` : ""}The start of the conversation was not reached: older messages may be missing.`;
+    if (ended === "done") return null;
+    return `${how || "The collection did not finish."} The start of the conversation was reached, but some messages may be missing.`;
+  }
+
   function renderMarkdown(exp, { timeZone } = {}) {
     const fmt = makeFormatter(timeZone || (exp && exp.time_zone) || "UTC");
     const stampOf = (iso) => {
@@ -277,6 +304,10 @@
     ].filter(Boolean).map(oneLine).join(" · ");
 
     const out = [`# ${escapeInline(title).replace(/#/g, "\\#")}`, escapeLine(meta)];
+    // a save that stopped short of the start, or whose last sweep did not finish, says so
+    // before anything else (fixed words, so nothing in them needs escaping)
+    const sweep = sweepNote(exp);
+    if (sweep) out.push(sweep);
     // photos kept at preview size because a full-size decode stalled (counted among the
     // photos shown, so an unsent message's are not): a later save may get them at full size
     const stalledPhotos = messages
@@ -393,7 +424,7 @@
     return phrase ? `, ${phrase} still encrypted (marked "could not be read")` : "";
   }
 
-  const api = { i64, toIso, contentKinds, isCipherText, isSenderlessAdmin, unreadParts, plural, unreadPhrase, unreadCountText, normalize, renderMarkdown, safePart, mediaName, validMediaName, validSaveName };
+  const api = { i64, toIso, contentKinds, isCipherText, isSenderlessAdmin, unreadParts, plural, unreadPhrase, unreadCountText, normalize, sweepNote, renderMarkdown, safePart, mediaName, validMediaName, validSaveName };
   globalThis.LeketMessengerRead = api;
   if (typeof module === "object" && module) module.exports = api;
 })();

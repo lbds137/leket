@@ -1351,3 +1351,64 @@ test("50. TASK-78: raw_fields unions in both partial->whole and whole->partial o
   assert.equal(page.fiberReads["msg-019"], 1, "completes in one read without waiting for time or sender");
   assert.equal(page.export.group_warning, false, "senderless admin notice does not trigger group warning");
 });
+
+test("51. the save records whether the start was seen and how the last sweep ended, for every way a sweep can end; Save's status says what may be missing", async () => {
+  const NOT_REACHED = "The start of the conversation was not reached: older messages may be missing.";
+  const REACHED_BUT = "The start of the conversation was reached, but some messages may be missing.";
+  const ended = async (scenario) => {
+    const page = await runPage(scenario);
+    return { reached_start: page.export.reached_start, sweep_ended: page.export.sweep_ended, status: page.statusAfterSave, page };
+  };
+  const same = (got, reached, how, why) => assert.deepEqual([got.reached_start, got.sweep_ended], [reached, how], why);
+
+  // finished at the start: up to the thread's header, then back down
+  const full = await ended("full");
+  same(full, true, "done", "a finished sweep");
+  assert.doesNotMatch(full.status, /may be missing/, "a whole save's status adds nothing");
+  // the branch with nothing to scroll: the header is showing, or it is not
+  same(await ended("short"), true, "done", "no scroller, header showing");
+  const shortNoHeader = await ended("short-no-header");
+  assert.match(shortNoHeader.page.statusAfterSweep, /^STALLED, not at the start: 5 messages collected\./);
+  same(shortNoHeader, false, "stalled", "no scroller, no header");
+
+  // stalled below the start
+  const stalled = await ended("stalled");
+  same(stalled, false, "stalled", "the header never mounted");
+  assert.ok(stalled.status.startsWith("Handed to the export tab"), stalled.status);
+  assert.ok(stalled.status.endsWith(` The collection stalled. ${NOT_REACHED}`), stalled.status);
+
+  // the sweep threw
+  const threw = await ended("sweep-throw");
+  same(threw, false, "error", "an error ended the sweep");
+  assert.ok(threw.status.endsWith(` The collection ended in an error. ${NOT_REACHED}`), threw.status);
+
+  // Stop on the way up, then Save
+  const stopped = await ended("control-stop-save");
+  same(stopped, false, "stopped", "Stop on the way up");
+  assert.ok(stopped.status.endsWith(` The collection was stopped. ${NOT_REACHED}`), stopped.status);
+  // Stop, then Start again and let it finish: the second sweep saw the start
+  same(await ended("control-stop-start"), true, "done", "resumed after a stop");
+  // Save pressed while the sweep runs stops it first
+  const saveMid = await runPage("control-save-mid-sweep");
+  assert.deepEqual([saveMid.export.reached_start, saveMid.export.sweep_ended], [false, "stopped"], "Save during a sweep");
+  assert.ok(saveMid.statusAfterSave.endsWith(` The collection was stopped. ${NOT_REACHED}`), saveMid.statusAfterSave);
+  // the tab left the conversation mid-sweep, came back, and Save was pressed with no new Start
+  const movedBack = await runPage("move-thread");
+  assert.deepEqual([movedBack.export.reached_start, movedBack.export.sweep_ended], [false, "stopped"], "a sweep the tab's move ended");
+  assert.ok(movedBack.statusAfterReturnSave.endsWith(` The collection was stopped. ${NOT_REACHED}`), movedBack.statusAfterReturnSave);
+
+  // the start once seen stays seen (collected messages are never dropped), and the save
+  // still says its last sweep did not finish
+  const stopDown = await ended("control-stop-down");
+  same(stopDown, true, "stopped", "Stop on the way back down");
+  assert.ok(stopDown.status.endsWith(` The collection was stopped. ${REACHED_BUT}`), stopDown.status);
+  assert.doesNotMatch(stopDown.status, /older messages/);
+  same(await ended("control-done-start-stop"), true, "stopped", "a finished sweep, then a second one stopped");
+
+  // the JSON downloaded without the extension carries the same two fields
+  const noBridge = await ended("handoff-no-bridge");
+  same(noBridge, true, "done", "the fallback download");
+  // Save with nothing collected (no sweep, or one that found no rows) writes no file at all
+  const pin = await runPage("pin");
+  assert.deepEqual([pin.posted, pin.downloaded], [false, false]);
+});
