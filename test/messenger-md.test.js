@@ -263,6 +263,28 @@ test("the header says when the start was not reached or the last sweep did not f
   for (const exp of [null, undefined, "x", 5]) assert.equal(R.sweepNote(exp), UNKNOWN);
 });
 
+test("a save marked as a group says so in the header, in the panel's own words; any other value says nothing", () => {
+  const GROUP = "This looks like a group conversation; groups aren't checked yet.";
+  const save = (fields) => ({ title: "T", host: "www.messenger.com", thread_id: "1", time_zone: "UTC",
+    reached_start: true, sweep_ended: "done", ...fields,
+    messages: [{ id: "m1", time: "2026-11-15T10:00:00.000Z", sender: "S", outgoing: false,
+      text: "hello", reply_to: null, unsent: false, kinds: ["text"], link: null, media: [] }] });
+  assert.equal(R.groupNote(save({ group_warning: true })), GROUP);
+  const md = R.renderMarkdown(save({ group_warning: true }));
+  const header = md.slice(0, md.indexOf("\n## ")).split("\n");
+  assert.ok(header.includes(GROUP), md);
+  const para = children(new cm.Parser().parse(md)).find((n) => literal([n]) === GROUP);
+  assert.equal(para && para.type, "paragraph", "plain text to a Markdown reader");
+  // after the line about the start, when both apply
+  const both = R.renderMarkdown(save({ group_warning: true, reached_start: false, sweep_ended: "stalled" })).split("\n");
+  assert.ok(both.indexOf(GROUP) > both.findIndex((l) => l.includes("older messages may be missing")), both.slice(0, 8).join("|"));
+  for (const group_warning of [false, undefined, null, "true", 1]) {
+    assert.equal(R.groupNote(save({ group_warning })), null, JSON.stringify(group_warning));
+    assert.doesNotMatch(R.renderMarkdown(save({ group_warning })), /group/, JSON.stringify(group_warning));
+  }
+  for (const exp of [null, undefined, "x"]) assert.equal(R.groupNote(exp), null);
+});
+
 test("mediaName ignores Object.prototype keys as MIME types", () => {
   for (const mime of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
     assert.equal(R.mediaName("2026-11-15", "m1", 1, mime), "2026-11-15_m1_1.bin");

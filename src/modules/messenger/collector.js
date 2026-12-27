@@ -60,7 +60,7 @@
     return;
   }
 
-  const { normalize, isCipherText, isSenderlessAdmin, mediaName, validMediaName, unreadParts, unreadPhrase, plural, sweepNote } = globalThis.LeketMessengerRead;
+  const { normalize, isCipherText, isSenderlessAdmin, mediaName, validMediaName, unreadParts, unreadPhrase, plural, sweepNote, groupNote } = globalThis.LeketMessengerRead;
 
   const cleanTitle = (raw) => {
     let t = String(raw ?? "").replace(/^\(\d+\)\s*/, "");
@@ -186,7 +186,8 @@
     return others.size === 1 ? ([...others.values()][0] ?? "") : "";
   };
 
-  const GROUP_WARN_TEXT = "This looks like a group conversation; groups aren't checked yet.";
+  // read.js's sentence, so the panel and the saved files (group_warning) say the same thing
+  const GROUP_WARN_TEXT = groupNote({ group_warning: true });
 
   const setStatus = (text, { withGroup = true, announce = false } = {}) => {
     const warn = withGroup && isGroup() && !text.includes(GROUP_WARN_TEXT) ? ` ${GROUP_WARN_TEXT}` : "";

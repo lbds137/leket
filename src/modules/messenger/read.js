@@ -254,6 +254,15 @@
     return `${how || "The collection did not finish."} The start of the conversation was reached, but some messages may be missing.`;
   }
 
+  // The group warning in words, for a save the collector marked group_warning: true (more
+  // than two people wrote in it); null for any other value. The panel, the Markdown header
+  // and the export tab all use this one sentence.
+  function groupNote(exp) {
+    return exp && typeof exp === "object" && exp.group_warning === true
+      ? "This looks like a group conversation; groups aren't checked yet."
+      : null;
+  }
+
   function renderMarkdown(exp, { timeZone } = {}) {
     const fmt = makeFormatter(timeZone || (exp && exp.time_zone) || "UTC");
     const stampOf = (iso) => {
@@ -308,6 +317,9 @@
     // before anything else (fixed words, so nothing in them needs escaping)
     const sweep = sweepNote(exp);
     if (sweep) out.push(sweep);
+    // a group is saved, but unchecked: the reader of the file is told, not only the panel
+    const group = groupNote(exp);
+    if (group) out.push(group);
     // photos kept at preview size because a full-size decode stalled (counted among the
     // photos shown, so an unsent message's are not): a later save may get them at full size
     const stalledPhotos = messages
@@ -424,7 +436,7 @@
     return phrase ? `, ${phrase} still encrypted (marked "could not be read")` : "";
   }
 
-  const api = { i64, toIso, contentKinds, isCipherText, isSenderlessAdmin, unreadParts, plural, unreadPhrase, unreadCountText, normalize, sweepNote, renderMarkdown, safePart, mediaName, validMediaName, validSaveName };
+  const api = { i64, toIso, contentKinds, isCipherText, isSenderlessAdmin, unreadParts, plural, unreadPhrase, unreadCountText, normalize, sweepNote, groupNote, renderMarkdown, safePart, mediaName, validMediaName, validSaveName };
   globalThis.LeketMessengerRead = api;
   if (typeof module === "object" && module) module.exports = api;
 })();
