@@ -11,7 +11,8 @@ name: Release
 # bump, and that releases. A commit from any other PR above the bump (after a failed run,
 # or a burst of merges that let concurrency replace the waiting run) fails here and says
 # so, rather than shipping later code under the version: bump again (tools/release-plan.js).
-# The zip published is the one CI's smoke loaded in this same run (ci.yml's artifact).
+# The zip published is the one CI's package job built and its smoke loaded in this same
+# run (ci.yml's artifact), and only if it still has the sha256 that job recorded.
 on:
   workflow_dispatch:
   push:
@@ -116,22 +117,26 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: tested-release-zip
+          name: release-zip
           path: ${{ runner.temp }}/release
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
+          SHA256: ${{ needs.ci.outputs.sha256 }} # of the zip CI's package job built (a job output, not the artifact's word)
         run: |
           zip="$RUNNER_TEMP/release/leket-$V.zip"
-          test -f "$zip" || { echo "::error::The tested artifact holds no leket-$V.zip:"; ls -la "$RUNNER_TEMP/release"; exit 1; }
+          test -f "$zip" || { echo "::error::The release-zip artifact holds no leket-$V.zip:"; ls -la "$RUNNER_TEMP/release"; exit 1; }
+          # the bytes published are the bytes CI built and its smoke loaded, or nothing ships
+          [[ "$SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::CI gave no sha256 for the zip ($SHA256)"; exit 1; }
+          echo "$SHA256  $zip" | sha256sum -c - || { echo "::error::leket-$V.zip is not the zip CI built (want sha256 $SHA256)"; exit 1; }
           # the notes: the title of the PR that set this version, else that commit's subject
           bump="$BUMP"
           if ! title=$(gh api "repos/$REPO/commits/$bump/pulls" --jq '.[0].title // empty' 2>&1); then
             echo "::warning::Could not look up the PR of $bump ($title); the notes use its commit subject."; title=""
           fi
           [ -n "$title" ] || title=$(git log -1 --format=%s "$bump")
-          printf '%s\n\nInstall or update: download leket-%s.zip below, then follow the steps in the README: https://github.com/%s#install-once\n' \
-            "$title" "$V" "$REPO" > "$RUNNER_TEMP/notes.md"
+          printf '%s\n\nInstall or update: download leket-%s.zip below, then follow the steps in the README: https://github.com/%s#install-once\n\nsha256 of leket-%s.zip: %s\n' \
+            "$title" "$V" "$REPO" "$V" "$SHA256" > "$RUNNER_TEMP/notes.md"
           if out=$(gh api "repos/$REPO/releases/tags/v$V" --jq .id 2>&1); then
             # a release a failed run left without its zip (plan checked its tag names this
             # commit). No --clobber: a zip that appeared meanwhile fails this, loudly

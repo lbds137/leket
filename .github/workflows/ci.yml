@@ -4,8 +4,13 @@ on:
   pull_request:
   push:
     branches: [main]
-  # the release workflow runs these same checks on the commit it is about to publish
+  # the release workflow runs these same checks on the commit it is about to publish, and
+  # publishes the zip the package job built only if it still has this sha256
   workflow_call:
+    outputs:
+      sha256:
+        description: sha256 of the release zip the package job built and the smoke loaded
+        value: ${{ jobs.package.outputs.sha256 }}
 
 permissions:
   contents: read
@@ -22,6 +27,41 @@ jobs:
       - run: node tools/backlog-check.js
       - run: npm test
 
+  # The release zip (tools/release.js), built once, in a job where nothing from outside the
+  # repository has run: the checkout and Node, then the build. The smoke job installs a
+  # browser (npm, apt and a download, with sudo at hand) and so must not be where the zip
+  # a person installs is made. The zip's sha256 leaves here as a job output, which no later
+  # job can rewrite; the smoke checks it before loading the zip, and the release workflow
+  # checks it before publishing. test/release.test.js holds this job to that.
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      sha256: ${{ steps.zip.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Build the release zip
+        id: zip
+        run: |
+          z=$(node tools/release.js "$RUNNER_TEMP/release")
+          sum=$(sha256sum "$z")
+          sha=${sum%% *}
+          [[ "$sha" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::No sha256 for $z ($sum)"; exit 1; }
+          echo "zip=$z" >> "$GITHUB_OUTPUT"
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+          echo "sha256 of ${z##*/}: $sha"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-zip
+          path: ${{ steps.zip.outputs.zip }}
+          if-no-files-found: error
+          retention-days: 3
+
   # The extension smoke (test/smoke/smoke.mjs) in a Playwright Chromium: branded Chrome no
   # longer loads unpacked extensions. Playwright is pinned and run through npx, so the repo
   # keeps no dependencies; 1.64.1 ships Chromium revision 1248, the one the smoke was
@@ -34,6 +74,7 @@ jobs:
   # on 24.04 itself (its checkout carried this pin). On a red apt phase, rerun the
   # failed jobs before changing anything.
   smoke:
+    needs: package
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -55,20 +96,24 @@ jobs:
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # The smoke loads the unzipped release zip, not the checkout: the release holds only
       # what tools/release.js finds the extension loading, so a file it leaves out fails
-      # here (the checkout holds every file and would pass)
-      - name: Build the release zip and unzip it
-        id: package
+      # here (the checkout holds every file and would pass). The zip is the package job's,
+      # never a rebuild here, where the browser install has already run: these are the
+      # bytes the release workflow publishes
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-zip
+          path: ${{ runner.temp }}/release
+      - name: The zip is the one the package job built; unzip it
+        env:
+          SHA256: ${{ needs.package.outputs.sha256 }}
         run: |
-          z=$(node tools/release.js "$RUNNER_TEMP/release")
-          echo "zip=$z" >> "$GITHUB_OUTPUT"
-          unzip -q "$z" -d "$RUNNER_TEMP/unzipped"
+          set -- "$RUNNER_TEMP"/release/leket-*.zip
+          if [ "$#" != 1 ] || [ ! -f "$1" ]; then
+            echo "::error::The release-zip artifact should hold one leket-X.Y.Z.zip:"; ls -la "$RUNNER_TEMP/release"; exit 1
+          fi
+          [[ "$SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::The package job gave no sha256 ($SHA256)"; exit 1; }
+          echo "$SHA256  $1" | sha256sum -c -
+          unzip -q "$1" -d "$RUNNER_TEMP/unzipped"
       - run: npm run smoke
         env:
           LEKET_EXTENSION: ${{ runner.temp }}/unzipped/leket
-      # the zip the smoke just loaded: the release workflow publishes these bytes, not a rebuild
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: tested-release-zip
-          path: ${{ steps.package.outputs.zip }}
-          if-no-files-found: error
-          retention-days: 3
