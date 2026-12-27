@@ -115,6 +115,8 @@ Units A, B and C all use this one shape. The export JSON:
 ```
 { leket: "messenger", version: 1, host, thread_id, url, title, saved_at (ISO), time_zone,
   count, senders: { "<sender_id>": "<name>" }, group_warning: bool,
+  reached_start: bool,   // true once a sweep saw the thread's header; false = older messages may be missing
+  sweep_ended: "done"|"stalled"|"stopped"|"error"|"no-messages"|null,   // how the last sweep ended
   media_not_captured: [{ message_id, kind: "photo"|"video", reason }],   // one per item
   text_not_read: [{ message_id, part: "text"|"reply", reason }],   // still ciphertext at Save
   messages: [Message] }            // sorted by time, then id
@@ -333,6 +335,21 @@ of its three triggers and omits the key otherwise.
   - No scroller (a conversation that fits on one screen, so no element passes the scroller
     rule): Start harvests the mounted rows once, then ends as Done if the header img is
     mounted, else as STALLED.
+- What the save records of the sweep (added after v1; a save from before has neither field):
+  `reached_start` is true once a sweep has seen the start (at the top under the header img
+  with the id count still for 3 steps, or the header img on a page with no scroller) and
+  stays true for the panel's life, since collected messages are never dropped. `sweep_ended`
+  is how the last sweep ended: `"stopped"` from the moment a sweep starts (so Stop, Save
+  pressed mid-sweep and a move to another conversation all read as a stop), then `"done"`,
+  `"stalled"`, `"error"` or `"no-messages"` where the sweep ends so. `sweepNote` (read.js)
+  turns the two into one line, null only for `reached_start: true` with `sweep_ended:
+  "done"`: `The collection stalled. The start of the conversation was not reached: older
+  messages may be missing.` (or `was stopped.` / `ended in an error.`), `… The start of the
+  conversation was reached, but some messages may be missing.` when a later sweep did not
+  finish, and `This save does not say whether the start of the conversation was reached:
+  older messages may be missing.` for a save without the fields. Save's status, the
+  Markdown header (after the meta line) and the export tab's last line (which is then a
+  warning) all carry that line.
 - Thread pin: the panel keeps the `location.pathname` it launched on (trailing `/` removed)
   and the `document.title` it launched with. At the top of each harvest (and per row), at
   Start and at the start of Save, a different pathname stops the sweep, collects nothing

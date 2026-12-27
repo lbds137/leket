@@ -15,8 +15,9 @@ const R = vm.runInContext("globalThis.LeketMessengerRead", sandbox);
 const cm = loadCommonmark();
 const NBSP = String.fromCharCode(0xa0);
 
+// a whole save (the start reached, the sweep done), so the header is the title and the meta line
 const one = (fields) => R.renderMarkdown({
-  title: "T", host: "www.messenger.com", thread_id: "1", time_zone: "UTC",
+  title: "T", host: "www.messenger.com", thread_id: "1", time_zone: "UTC", reached_start: true, sweep_ended: "done",
   messages: [{ id: "m1", time: "2026-11-15T10:00:00.000Z", sender: "S", outgoing: false,
     text: null, reply_to: null, unsent: false, kinds: [], link: null, media: [], ...fields }],
 });
@@ -216,6 +217,50 @@ test("TASK-69: the header counts photos kept at preview size after a slow decode
   for (const messages of [[{ media: [photo("a.jpg", false)] }], [{ unsent: true, media: [photo("a.jpg", true)] }], [{ media: [] }]]) {
     assert.equal(stalledLine(save(messages)), null);
   }
+});
+
+test("the header says when the start was not reached or the last sweep did not finish; an older save without the fields still opens, and says it can't tell", () => {
+  const NOT_REACHED = "The start of the conversation was not reached: older messages may be missing.";
+  const REACHED_BUT = "The start of the conversation was reached, but some messages may be missing.";
+  const UNKNOWN = "This save does not say whether the start of the conversation was reached: older messages may be missing.";
+  const cases = [
+    [{ reached_start: true, sweep_ended: "done" }, null],
+    [{ reached_start: false, sweep_ended: "stalled" }, `The collection stalled. ${NOT_REACHED}`],
+    [{ reached_start: false, sweep_ended: "stopped" }, `The collection was stopped. ${NOT_REACHED}`],
+    [{ reached_start: false, sweep_ended: "error" }, `The collection ended in an error. ${NOT_REACHED}`],
+    [{ reached_start: false, sweep_ended: "no-messages" }, `The last collection run found no messages showing. ${NOT_REACHED}`],
+    // the start once seen stays seen, but a later sweep that did not finish is still said
+    [{ reached_start: true, sweep_ended: "stopped" }, `The collection was stopped. ${REACHED_BUT}`],
+    [{ reached_start: true, sweep_ended: "stalled" }, `The collection stalled. ${REACHED_BUT}`],
+    // an ending this version doesn't know, or none: never read as finished
+    [{ reached_start: false, sweep_ended: "later-word" }, NOT_REACHED],
+    [{ reached_start: false }, NOT_REACHED],
+    [{ reached_start: true }, `The collection did not finish. ${REACHED_BUT}`],
+    [{ reached_start: true, sweep_ended: 7 }, `The collection did not finish. ${REACHED_BUT}`],
+    // a save from before the fields, or one where reached_start is not a yes or no
+    [{}, UNKNOWN],
+    [{ sweep_ended: "done" }, UNKNOWN],
+    [{ reached_start: "true", sweep_ended: "done" }, UNKNOWN],
+    [{ reached_start: null }, UNKNOWN],
+  ];
+  const message = { id: "m1", time: "2026-11-15T10:00:00.000Z", sender: "S", outgoing: false,
+    text: "hello", reply_to: null, unsent: false, kinds: ["text"], link: null, media: [] };
+  for (const [fields, note] of cases) {
+    const exp = { title: "T", host: "www.messenger.com", thread_id: "1", time_zone: "UTC", messages: [message], ...fields };
+    assert.equal(R.sweepNote(exp), note, JSON.stringify(fields));
+    const md = R.renderMarkdown(exp);
+    const header = md.slice(0, md.indexOf("\n## "));
+    assert.ok(md.includes("**S** 10:00\n\nhello"), `the save still renders: ${JSON.stringify(fields)}`);
+    if (note === null) assert.doesNotMatch(md, /may be missing|did not finish|not reached/, JSON.stringify(fields));
+    // its own paragraph in the header, before the first day, and plain text to a Markdown reader
+    else {
+      assert.ok(header.split("\n").includes(note), `${JSON.stringify(fields)}: ${header}`);
+      const para = children(new cm.Parser().parse(md)).find((n) => literal([n]) === note);
+      assert.equal(para && para.type, "paragraph", JSON.stringify(fields));
+    }
+  }
+  // not a save at all
+  for (const exp of [null, undefined, "x", 5]) assert.equal(R.sweepNote(exp), UNKNOWN);
 });
 
 test("mediaName ignores Object.prototype keys as MIME types", () => {

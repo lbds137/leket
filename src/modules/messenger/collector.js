@@ -60,7 +60,7 @@
     return;
   }
 
-  const { normalize, isCipherText, isSenderlessAdmin, mediaName, validMediaName, unreadParts, unreadPhrase, plural } = globalThis.LeketMessengerRead;
+  const { normalize, isCipherText, isSenderlessAdmin, mediaName, validMediaName, unreadParts, unreadPhrase, plural, sweepNote } = globalThis.LeketMessengerRead;
 
   const cleanTitle = (raw) => {
     let t = String(raw ?? "").replace(/^\(\d+\)\s*/, "");
@@ -861,6 +861,18 @@
 
   let sweeping = false;
   let stopRequested = false;
+  // What the save records about the collection (reached_start, sweep_ended), so a save that
+  // stopped short never reads as the whole conversation.
+  // reachedStart: a sweep saw the start of the conversation (the thread's header, at the top
+  // of the scroller or on a page with nothing to scroll). It stays true for the panel's
+  // life: collected messages are never dropped, so a later sweep that stops short takes
+  // nothing back. Set only where the code saw the header, never from a status line.
+  let reachedStart = false;
+  // sweepEnded: how the last sweep ended. null before any sweep; "stopped" from the moment
+  // one starts, so every way out that names no ending of its own (Stop, Save pressed
+  // mid-sweep, the tab moving to another conversation) is a stop; then "done", "stalled",
+  // "error" or "no-messages" where the sweep says so.
+  let sweepEnded = null;
   let closed = false;
   let sweepPromise = null;
   let cancelSleep = null;
@@ -1269,6 +1281,7 @@
 
   const finishStopped = () => {
     sweeping = false;
+    sweepEnded = "stopped";
     if (!closed && !checkMoved()) {
       setStatus(`Stopped: press Save to keep what was collected, or Start to go on.${skipNote()}`, { announce: true });
     }
@@ -1279,6 +1292,9 @@
 
   const runSweep = async () => {
     try {
+      // until this sweep names its own ending, it was stopped: the returns below that set
+      // nothing (the tab moved away, the panel closed) leave it so
+      sweepEnded = "stopped";
       if (checkMoved()) return;
       await pauseIfHidden();
       if (stopRequested) return finishStopped();
@@ -1293,6 +1309,7 @@
       }
       if (stopRequested) return finishStopped();
       if (getRows().length === 0) {
+        sweepEnded = "no-messages";
         setStatus("No messages are showing. If Messenger is asking for your PIN to restore chats, enter it there, then press Start again.", { withGroup: false, announce: true });
         return;
       }
@@ -1308,8 +1325,12 @@
         if (closed || checkMoved()) return;
         const root = document.querySelector('[role="main"]') || document.body;
         if (hasHeaderImg(root)) {
+          // nothing to scroll, and the thread's header is showing: this is the start
+          reachedStart = true;
+          sweepEnded = "done";
           setStatus(`Done: ${plural(seen.size, "message")} from the start of the conversation. Press Save.${skipNote()}`, { announce: true });
         } else {
+          sweepEnded = "stalled";
           setStatus(`STALLED, not at the start: ${plural(seen.size, "message")} collected. Press Save to keep them, or Start to try again.${skipNote()}`, { announce: true });
         }
         return;
@@ -1356,7 +1377,12 @@
           stillSteps = seen.size === before ? stillSteps + 1 : 0;
           if (hasHeaderImg(sc)) {
             noHeaderSteps = 0;
-            if (stillSteps >= STILL_STEPS) break;
+            if (stillSteps >= STILL_STEPS) {
+              // at the top, under the thread's header, with nothing new for STILL_STEPS
+              // steps: the start, seen here whatever happens on the way back down
+              reachedStart = true;
+              break;
+            }
           } else {
             noHeaderSteps++;
             if (noHeaderSteps >= STALL_STEPS) {
@@ -1422,11 +1448,14 @@
       if (closed || checkMoved()) return;
 
       if (stalled) {
+        sweepEnded = "stalled";
         setStatus(`STALLED, not at the start: ${plural(seen.size, "message")} collected. Press Save to keep them, or Start to try again.${skipNote()}`, { announce: true });
       } else {
+        sweepEnded = "done";
         setStatus(`Done: ${plural(seen.size, "message")} from the start of the conversation. Press Save.${skipNote()}`, { announce: true });
       }
     } catch (err) {
+      sweepEnded = "error";
       if (!closed) {
         const msg = (err && err.message) || String(err);
         setStatus(`ERROR: ${msg}. Press Save to keep what was collected.`, { announce: true });
@@ -1595,12 +1624,22 @@
         saved_at: new Date().toISOString(),
         time_zone: tz,
         count: messages.length,
+        // false: no sweep saw the start of the conversation (the thread's header), so older
+        // messages may be missing. sweep_ended is how the last sweep ended: "done" (at the
+        // start, and back down), "stalled", "stopped" (Stop, Save pressed mid-sweep, or the
+        // tab moved to another conversation), "error" or "no-messages"
+        reached_start: reachedStart,
+        sweep_ended: sweepEnded,
         senders: sendersObj,
         group_warning: isGroup(),
         media_not_captured: mediaNotCaptured,
         text_not_read: textNotRead,
         messages,
       };
+      // Save's own line replaces the sweep's (STALLED, Stopped, ERROR), so it repeats what
+      // the save may lack; the same words go into the Markdown and the export tab
+      const note = sweepNote(exp);
+      const lacks = note ? ` ${note}` : "";
 
       const hasBridge = Boolean(document.documentElement && document.documentElement.dataset?.leketMessengerBridge === "1");
       if (hasBridge) {
@@ -1614,7 +1653,7 @@
           const big = totalBytes > LARGE_BYTES
             ? ` This is a large save (${(totalBytes / 1073741824).toFixed(1)} GB): keep this tab and the export tab open until the export tab finishes.`
             : "";
-          setStatus(`Handed to the export tab (it opens next to this one): ${plural(messages.length, "message")}, ${plural(totalPhotos, "photo")}, ${plural(totalVideos, "video")}.${unreadNote(unreadParts(textNotRead))}${big}`, { announce: true });
+          setStatus(`Handed to the export tab (it opens next to this one): ${plural(messages.length, "message")}, ${plural(totalPhotos, "photo")}, ${plural(totalVideos, "video")}.${unreadNote(unreadParts(textNotRead))}${big}${lacks}`, { announce: true });
           return;
         }
         // Guard (handoff not-a-thread): the worker refused because this tab left the conversation's page; do not download
@@ -1654,9 +1693,9 @@
       savedCount = messages.length;
 
       if (hasBridge) {
-        setStatus(`The extension didn't answer (reload this tab and click Leket's button again for photos and videos); saved ${plural(messages.length, "message")} to Downloads/${file}.${unreadNote(unreadParts(textNotRead))}`, { announce: true });
+        setStatus(`The extension didn't answer (reload this tab and click Leket's button again for photos and videos); saved ${plural(messages.length, "message")} to Downloads/${file}.${unreadNote(unreadParts(textNotRead))}${lacks}`, { announce: true });
       } else {
-        setStatus(`Saved ${plural(messages.length, "message")} to Downloads/${file}.${unreadNote(unreadParts(textNotRead))}`, { announce: true });
+        setStatus(`Saved ${plural(messages.length, "message")} to Downloads/${file}.${unreadNote(unreadParts(textNotRead))}${lacks}`, { announce: true });
       }
     } finally {
       saving = false;
