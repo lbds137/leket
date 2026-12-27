@@ -1,5 +1,7 @@
 # Leket design note
 
+> Design history, not user documentation.
+
 Leket (לקט, "gleaning") turns this repo from a Discord-only extension into one generic
 browser-tools extension: the toolbar popup detects what the current tab supports and offers
 that site's commands. The Discord collector that is the whole extension today becomes one
@@ -86,9 +88,7 @@ evidence.
   consecutive pages bring nothing new (offset pages overlap), keeps the script's flat
   400 ms pause between pages, and downloads one `etsy-conversations-<date>-<time>Z.json`.
   Conversation ids come from a popup input, else the open `/messages/<id>` address.
-  No redaction: the file holds the messages as Etsy returned them, and hiding a name is
-  the reader's job (Lila 2026-11-09: it belongs on the consumer, not the producer; the
-  redact hook landed with the Etsy module, 8d275bd, and was removed in 0.3.38).
+  The file holds the messages as Etsy returned them.
   Script received from Jackalope 11-04 with its personal-data literals flagged out;
   changes to the Etsy logic go back to the mirror repo as a diff.
 - **Replika** (any my.replika.com / my.replika.ai page) — one command, *Save everything*:
@@ -130,7 +130,7 @@ one converter at a time as TASK-32 moves the one-off scripts in.
 | `reddit-<post id>.json` | `leket reddit --from-json` (the same .md, plus the images saved to disk; TASK-32.2) |
 | `reddit-<post id>.md` | opens directly |
 | `claude-chat-outputs-<date>-<time>Z.json` | read directly (no tool wired yet; UTC to the second so same-day runs don't overwrite each other) |
-| `etsy-conversations-<date>-<time>Z.json` | external archive tooling (UTC to the second since 0.20.32 so same-day saves don't overwrite each other; unredacted, so the reader's guard hides any name) |
+| `etsy-conversations-<date>-<time>Z.json` | external archive tooling (UTC to the second since 0.20.32 so same-day saves don't overwrite each other) |
 
 `chrome.downloads.download` with `saveAs: false` lands in ~/Downloads under the given
 filename — the same place the scripts' Blob-plus-click put it. (Chrome's own
@@ -167,12 +167,11 @@ the bare JSON and the full `window.X = {...};` line and parse the payload out.
   **Done:** Deck's half landed first (the repo is lbds137/leket, the folder ~/Projects/leket);
   the in-repo half shipped in 0.3.17 (names, message types, panel id, docs).
 - **Etsy script text** — received from Jackalope 11-04 (its repo is personal-data; never
-  read from this session). Its deadname guard stays out of Leket entirely since 0.3.38:
-  the reader redacts (see the module paragraph).
+  read from this session).
 - **Out of scope by spec**: youtube-extractor-guide.md stays a guide, not a module — noted
   here so it isn't lost; promoting it is Lila's call. **Superseded 11-26:** the YouTube
   module and `leket youtube` now save what the guide walked through, so the guide retires
-  (TASK-32, docs/tools-inventory.md row J, Lila's ruling).
+  (TASK-32, docs/design/tools-inventory.md row J, Lila's ruling).
 - **Release note at the rename (PR7)**: this fold-in adds `www`/`old.reddit.com` host
   permissions and the `offscreen` permission — on update, Chrome disables the extension
   for installed users until they re-approve. Say so in the notes so the disable doesn't

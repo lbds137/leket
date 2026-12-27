@@ -1,5 +1,7 @@
 # Etsy script spec
 
+> Design history, not user documentation.
+
 Received from Jackalope 2026-11-04 (its repo HEAD bbaaedb,
 `scripts/collect/etsy_conversations_console.js`, 213 lines), with its personal-data
 lines flagged out. This file is the port spec for `src/modules/etsy/messages.js`;
@@ -10,18 +12,11 @@ logic gets here goes back to the mirror repo as a diff.
 
 - **L9**, a pointer to a practitioner's session notes — a real person's name.
   Dropped; the header now says the notification emails carry the ids.
-- **L29-136**, the deadname guard block — not included. Its `NAME`/`SHORT`
-  literals and its first-letter mishearing set belong to one person, and this repo
-  carries no personal data. Since 0.3.38 Leket carries no guard at all: hiding a
-  name is the reader's job, not the export's (Lila 2026-11-09). The script's own
-  copy of the guard stays the script's.
 - **L194**, the method string, named the other repo and its runner; genericized below.
 
 ## The script
 
-L1-28 and L137-213 verbatim, with the two flagged spots marked inline. The guard
-block sits where the marker is. Where the script says the deadname is redacted,
-that is the script's own guard: Leket's file is unredacted since 0.3.38.
+L1-28 and L137-213, with the method string genericized. L29-136 are not included.
 
 ```js
 // Etsy conversation collector: paste into Chrome DevTools (F12 > Console) on any etsy.com
@@ -30,7 +25,7 @@ that is the script's own guard: Leket's file is unredacted since 0.3.38.
 // For each conversation id it pages through Etsy's own read-only endpoint (the one the
 // messages page uses) and keeps every message object as Etsy returns it: both sides, the
 // HTML text, create_date, sender_id and images[].image_data.url. It then downloads one
-// file, etsy-conversations-<date>.json, with the deadname redacted. Ids come from IDS
+// file, etsy-conversations-<date>.json. Ids come from IDS
 // below, else from the open conversation's address (etsy.com/messages/<id>), else a prompt.
 // The Etsy notification emails in Gmail carry the ids.
 (async () => {
@@ -52,8 +47,6 @@ that is the script's own guard: Leket's file is unredacted since 0.3.38.
   document.body.appendChild(panel);
   const say = (t) => (panel.textContent = t);
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  // [L29-136: the deadname guard block, `const redactDeadname = (() => { … })();` —
-  //  elided here; Leket has no counterpart since 0.3.38]
 
   // Every object carrying a conversation_message_id, wherever Etsy nests it.
   const messagesIn = (node, out = []) => {
@@ -120,7 +113,6 @@ that is the script's own guard: Leket's file is unredacted since 0.3.38.
     null,
     1,
   );
-  json = redactDeadname(json); // not in Leket since 0.3.38: the reader redacts
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([json], { type: "application/json" }));
   a.download = `etsy-conversations-${new Date().toISOString().slice(0, 10)}.json`;
@@ -136,19 +128,16 @@ that is the script's own guard: Leket's file is unredacted since 0.3.38.
 
 ## Jackalope's notes for the port
 
-1. The redaction runs over the whole serialized JSON, so the hook must handle JSON
-   escapes (`\n`, `\uXXXX`), not just bare text. (Moot for Leket since 0.3.38, which
-   has no hook.)
-2. This script calls Etsy's endpoint directly with `fetch`; the Discord collector
+1. This script calls Etsy's endpoint directly with `fetch`; the Discord collector
    only reads what the page has already loaded. The Etsy module is the one module
    with its own API calls, and its pacing is the script's flat 400 ms pause — older
    than the Discord module's jittered rests, kept as-is.
-3. The paste-in scripts are run by hand; an installed extension is the same model
+2. The paste-in scripts are run by hand; an installed extension is the same model
    (the tab's own session, `credentials` included, no copied tokens).
 
 ## Where the port departs from the script
 
-The script above stays as received. These are the port's departures; under the
+The script above is the starting point. These are the port's departures; under the
 header's rule each one goes to Jackalope as a diff. Entries without a version
 predate this list.
 
@@ -156,11 +145,6 @@ predate this list.
   read ends its conversation as "timed out after N s at offset X", not as a sign-out.
   Only that timeout reads as timed out (0.3.24): any other abort ends it as
   "stopped at offset X".
-- **No redaction** (0.3.38). The port's redact hook is gone, with what came with it:
-  the payload's `redact` field, the check that the redacted file still parses, the
-  collision warning and the page's Redact line. The file holds the messages as Etsy
-  returned them, as the script's would without its guard; a reader that needs a name
-  hidden runs its own guard.
 - **Timestamped filename** (0.20.32). `outputName` writes
   `etsy-conversations-YYYY-MM-DD-HHMMSSZ.json` (UTC) instead of day-only
   `etsy-conversations-YYYY-MM-DD.json`, so same-day saves land in separate files

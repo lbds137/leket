@@ -1,5 +1,7 @@
 # Tools inventory: what moves into Leket (TASK-32)
 
+> Design history, not user documentation.
+
 Lila 11-25: stop keeping one-off scrapers and converters scattered across repos; anything that
 belongs in a "pull it and make it readable" tool moves into Leket, on purpose, not as a
 kitchen sink. This doc lists every candidate found on 2026-11-26 and recommends IN, OUT,

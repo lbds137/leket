@@ -1,4 +1,4 @@
-// The Etsy module's pure half, ported from the console script in docs/etsy-script-spec.md
+// The Etsy module's pure half, ported from the console script in docs/design/etsy-script-spec.md
 // — the script is the spec. No chrome, no document, no Blob: the page (page.js) is the
 // seam, everything here runs under node; fetch and sleep are injectable opts.
 // Leket saves the conversations as Etsy returned them: hiding a name is the job of
