@@ -2,7 +2,9 @@
 // the CLI and the extension. Every name and text here is invented.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
+import * as extract from "../src/modules/youtube/extract.js";
 import {
   SCHEMA, parseLikes, formatTimestamp, json3ToTranscript, pickCaptionTrack, threadsFromYtDlp,
   buildExtract, renderMarkdown, baseName,
@@ -179,4 +181,22 @@ test("baseName slugs the title like the console script, trims outer dashes, and 
   assert.equal(baseName(""), "youtube");
   assert.equal(baseName("!!!", "id1"), "youtube-id1");
   assert.equal(baseName("x".repeat(80)).length, 60);
+});
+
+test("the extension's save name carries the UTC time of the save, so a second save of one video never replaces the first", () => {
+  const first = extract.saveBase("A Video", "abc_-123", new Date("2026-11-25T14:30:05.123Z"));
+  assert.equal(first, "a-video-abc_-123-2026-11-25-143005Z");
+  // a poorer second save (comments since deleted, the 15-minute limit) lands beside it
+  const second = extract.saveBase("A Video", "abc_-123", new Date("2026-11-25T14:30:06.000Z"));
+  assert.notEqual(second, first);
+  assert.equal(extract.saveBase("", "../x", new Date("2026-01-02T03:04:05Z")), "youtube-2026-01-02-030405Z");
+  assert.match(extract.saveBase("T", "id1"), /^t-id1-\d{4}-\d\d-\d\d-\d{6}Z$/, "now, when no date is given");
+  // the page is its own script (it runs on load, against chrome.*): its use of the name
+  // is pinned by its text here and exercised by the smoke run
+  const page = readFileSync(new URL("../src/modules/youtube/page.js", import.meta.url), "utf8");
+  assert.match(page, /const base = saveBase\(metadata\.title, metadata\.video_id\);/);
+  assert.doesNotMatch(page, /\bbaseName\b/);
+  // and should a name ever be taken all the same, the new file lands beside the old one
+  assert.match(page, /filename: name, conflictAction: "uniquify"/);
+  assert.doesNotMatch(page, /conflictAction: "overwrite"/);
 });

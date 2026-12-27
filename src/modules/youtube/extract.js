@@ -217,3 +217,13 @@ export function baseName(title, videoId) {
   const slug = String(title || "").replace(/[^a-z0-9]+/gi, "-").slice(0, 60).toLowerCase().replace(/^-+|-+$/g, "") || "youtube";
   return /^[A-Za-z0-9_-]+$/.test(videoId || "") ? `${slug}-${videoId}` : slug;
 }
+
+// The extension's file name, without its ending: baseName, then the UTC date and time of
+// the save to the second (YYYY-MM-DD-HHMMSSZ, as the Etsy and chat-outputs saves are
+// named). A second save of one video lands beside the first instead of replacing it: the
+// later one can be the poorer (comments since deleted, the 15-minute limit, a transcript
+// that would not open), and the earlier one may be the only copy of what is gone.
+export function saveBase(title, videoId, date = new Date()) {
+  const iso = date.toISOString();
+  return `${baseName(title, videoId)}-${iso.slice(0, 10)}-${iso.slice(11, 19).replaceAll(":", "")}Z`;
+}
