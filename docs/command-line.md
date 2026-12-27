@@ -94,7 +94,7 @@ A log is an AIM chat session saved as HTML (a page headed "Chatlog between A and
 node bin/leket.js convert google-voice <calls>... [--out DIR] [--me LABEL] [--owner NAME]... [--name NAME=LABEL]... [--contact NAME] [--tz ZONE] [--title TEXT] [--base NAME]
 ```
 
-The input is the `Voice/Calls` folder of a Google Voice Takeout (one `.html` per stretch of texts, per call and per voicemail), or single files from it. It writes one `google-voice-Name.md` per contact, with texts, calls and voicemails together, in the same day-by-day shape as `convert discord`. `--me` labels your side (default Me), `--owner` names a sender to treat as you (default "Me" and its Hebrew form "אני"), `--contact` converts one conversation, and `--tz` sets the zone (default UTC). `node bin/leket.js convert --help` lists every option.
+The input is the `Voice/Calls` folder of a Google Voice Takeout (one `.html` per stretch of texts, per call and per voicemail), or single files from it. It writes one `google-voice-Name.md` per contact, with texts, calls and voicemails together, in the same day-by-day shape as `convert discord`. `--me` labels your side (default Me), `--owner` names a sender to treat as you (default "Me" and its Hebrew form "אני"), `--contact` converts one conversation (`--title` and `--base` work only with it), and `--tz` sets the zone (default UTC). `node bin/leket.js convert --help` lists every option.
 
 ## Google Chat to Markdown
 

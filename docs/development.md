@@ -35,7 +35,7 @@ Layout:
 - `src/modules/replika/`: the Replika module. `page.html`, `page.js`: its page; `api.js`: the protocol — the sign-in probe injected into the tab, the REST walkers, the history pager and the signed media links (no extension APIs); `save.js`: the allowlisted record builders, the unknown-field tally, the readable page and the zip (no extension APIs).
 - `src/modules/youtube/`: the YouTube module. `page.html`, `page.js`: its page; `driver.js`: runs in the video tab, opening the transcript and loading the comments; `extract.js`: the `youtube-extract/v1` JSON and its Markdown (pure), shared with the CLI.
 - `src/modules/playbooks/`: the Google Play Books module. `page.html`, `page.js`: its page; `run.js`: the export run; `driver.js`: what it does in the library tab; `urls.js`, `downloads.js`: the download addresses and saves; `manifest.js`: the history and the manifest file.
-- `bin/leket.js`: the command-line saves (see above).
+- `bin/leket.js`: the [command-line](command-line.md) saves.
 - `tools/release.js`: the release zip (see Releases above).
 - `tools/release-plan.js`: which commit on main may release the current version (see Releases above).
 - `src/convert/`: converters from other services' exports to Markdown (pure), for the CLI. `chatgpt.js`: `leket convert chatgpt`; `gemini.js`: `leket convert gemini`; `character-chat.js`: `leket convert character-chat`; `claude-code.js`: `leket convert claude-code`; `sms.js`: `leket convert sms`; `signal.js`: `leket convert signal`; `whatsapp.js`: `leket convert whatsapp`; `aim.js`: `leket convert aim`; `google-voice.js`: `leket convert google-voice`; `google-chat.js`: `leket convert google-chat`; `common.js`: their times, file names, folder checks and Markdown escapes.
