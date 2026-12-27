@@ -9,9 +9,8 @@
 // which is why openYouTubePage opened this page inactive.
 import { match } from "../registry.js";
 import { driveYouTube } from "./driver.js";
-import { buildExtract, renderMarkdown, saveBase } from "./extract.js";
+import { buildExtract, renderMarkdown, saveBase, savedStatus } from "./extract.js";
 import { trackDownload } from "../../lib/download.js";
-import { plural } from "../../lib/plural.js";
 
 const line = document.getElementById("status");
 const say = (text, cls = "") => { line.textContent = text; line.className = cls; line.hidden = false; };
@@ -111,7 +110,6 @@ const run = async ({ focus = true } = {}) => {
       return;
     }
     const { metadata, transcript = [], comments = [] } = result;
-    const replies = comments.reduce((n, c) => n + (c.replies || []).length, 0);
     const extract = buildExtract({ metadata: { ...metadata, source: "leket-extension" }, transcript, comments });
     // the time of this save is in the name, so an earlier save of the video is kept
     const base = saveBase(metadata.title, metadata.video_id);
@@ -159,9 +157,9 @@ const run = async ({ focus = true } = {}) => {
       say("No word from Chrome in 15 minutes — the save may still be running; keep this tab open.", "warn");
       return;
     }
-    const notes = [metadata.transcript_note, metadata.comments_note].filter(Boolean);
-    say(`Saved ${base}.json and ${base}.md: ${plural(comments.length, "comment")}, ${plural(replies, "reply", "replies")}, ${plural(transcript.length, "transcript line")}.`
-      + (notes.length ? ` ${notes.join(" ")}` : ""), "ok");
+    // a warning, not a check mark, when the notes say comments or the transcript may be missing
+    const done = savedStatus({ base, metadata, transcript, comments });
+    say(done.text, done.cls);
   } catch (err) {
     say(`The save failed: ${(err && err.message) || err} — keep the YouTube tab in front and press Save again.`, "warn");
   } finally {

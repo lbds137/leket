@@ -200,3 +200,41 @@ test("the extension's save name carries the UTC time of the save, so a second sa
   assert.match(page, /filename: name, conflictAction: "uniquify"/);
   assert.doesNotMatch(page, /conflictAction: "overwrite"/);
 });
+
+test("the page's last line after a save is a warning when comments or the transcript may be missing, and only then", () => {
+  const comments = [{ author: "@a", text: "one", replies: [{ author: "@b", text: "r" }] }, { author: "@c", text: "two", replies: [] }];
+  const transcript = [{ time: "0:00", text: "a" }, { time: "0:02", text: "b" }, { time: "0:04", text: "c" }];
+  // the note every read transcript carries says where it came from, not that anything is missing
+  const READ_NOTE = "As YouTube's transcript panel showed it; the language is YouTube's choice for this viewer (interface language: en).";
+  const status = (metadata, t = transcript, c = comments) => extract.savedStatus({ base: "a-video-id1", metadata, transcript: t, comments: c });
+  assert.deepEqual(status({ transcript_note: READ_NOTE, comments_note: "" }), {
+    text: `Saved a-video-id1.json and a-video-id1.md: 2 comments, 1 reply, 3 transcript lines. ${READ_NOTE}`,
+    cls: "ok",
+  });
+  assert.deepEqual(status({}), { text: "Saved a-video-id1.json and a-video-id1.md: 2 comments, 1 reply, 3 transcript lines.", cls: "ok" });
+  // comments that stopped loading, or the 15-minute limit: the note was there, in green
+  for (const note of [
+    "YouTube stopped loading more comments after 2 threads.",
+    "Leket stopped at its 15-minute limit after 2 threads, with more comments still to load.",
+  ]) {
+    const s = status({ transcript_note: READ_NOTE, comments_note: note });
+    assert.equal(s.cls, "warn", note);
+    assert.ok(s.text.startsWith("Saved a-video-id1.json and a-video-id1.md: ") && s.text.endsWith(` ${READ_NOTE} ${note}`), s.text);
+  }
+  // no comments at all, which the driver can't tell from a section that never loaded
+  assert.equal(status({ transcript_note: READ_NOTE, comments_note: "No comments were collected: the section showed none before the driver moved on." }, transcript, []).cls, "warn");
+  // no transcript: not offered, never shown, or not read before a stop
+  for (const note of [
+    "YouTube shows no transcript for this video.",
+    "The transcript panel never showed its segments within 20s.",
+    "Not read: the save stopped before the transcript loaded.",
+  ]) {
+    const s = status({ transcript_note: note }, []);
+    assert.equal(s.cls, "warn", note);
+    assert.ok(s.text.includes("0 transcript lines") && s.text.endsWith(` ${note}`), s.text);
+  }
+  // the page writes that line as it is given
+  const page = readFileSync(new URL("../src/modules/youtube/page.js", import.meta.url), "utf8");
+  assert.match(page, /const done = savedStatus\(\{ base, metadata, transcript, comments \}\);\n\s*say\(done\.text, done\.cls\);/);
+  assert.doesNotMatch(page, /say\(`Saved /);
+});

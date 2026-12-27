@@ -7,6 +7,7 @@
 // - metadata: source, video_id, transcript_language, transcript_kind, transcript_note
 //   (why the transcript is empty, when it is), comments_note.
 // - each reply: likes_numeric and time, which the console script reads but drops.
+import { plural } from "../../lib/plural.js";
 
 export const SCHEMA = "youtube-extract/v1";
 
@@ -226,4 +227,20 @@ export function baseName(title, videoId) {
 export function saveBase(title, videoId, date = new Date()) {
   const iso = date.toISOString();
   return `${baseName(title, videoId)}-${iso.slice(0, 10)}-${iso.slice(11, 19).replaceAll(":", "")}Z`;
+}
+
+// The extension page's last line after both files are saved: the counts, then the notes.
+// It is a warning (cls "warn"; the line's own check mark only on "ok") whenever something
+// may be missing from the save: a comments note (the driver writes one only when comments
+// stopped loading, the time limit cut the run, or none were collected) or no transcript
+// line at all. A transcript that was read carries a note too, on whose words these are;
+// that one alone is no warning.
+export function savedStatus({ base, metadata = {}, transcript = [], comments = [] }) {
+  const replies = comments.reduce((n, c) => n + (c.replies || []).length, 0);
+  const notes = [metadata.transcript_note, metadata.comments_note].filter(Boolean);
+  return {
+    text: `Saved ${base}.json and ${base}.md: ${plural(comments.length, "comment")}, ${plural(replies, "reply", "replies")}, ${plural(transcript.length, "transcript line")}.`
+      + (notes.length ? ` ${notes.join(" ")}` : ""),
+    cls: metadata.comments_note || transcript.length === 0 ? "warn" : "ok",
+  };
 }
