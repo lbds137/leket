@@ -1207,6 +1207,13 @@ async function scenarios(cdp, downloads) {
     return popup;
   };
   const landed = () => readdirSync(downloads).filter((f) => !f.endsWith(".crdownload")).sort();
+  // a youtube save's pair: <base>-<UTC date>-<time>Z.json and the .md of the same name
+  // (saveBase in the module's extract.js), and nothing else. `base` is a slug and a video
+  // id, so it needs no escaping in the pattern.
+  const youtubePair = (base, files) => {
+    const stamped = files.length === 2 && new RegExp(`^(${base}-\\d{4}-\\d\\d-\\d\\d-\\d{6}Z)\\.json$`).exec(files[0]);
+    return Boolean(stamped) && files[1] === `${stamped[1]}.md`;
+  };
   // a module page's script ran, its whole import graph with it: its run button has a
   // click listener. The HTML is static, so any element shows up even when page.js fails
   // to load. A readyState "complete" wait once let a click land with no listener yet —
@@ -2567,13 +2574,15 @@ async function scenarios(cdp, downloads) {
     check(gone === true, "youtube: the overlay fades out after the run");
     const base = baseName("Smoke test video", "SmokeVid001");
     const mine = landed().filter((f) => f.startsWith(base));
-    check(JSON.stringify(mine) === JSON.stringify([`${base}.json`, `${base}.md`]),
-      `youtube: ${base}.json and .md on disk, no renamed copy (found: ${mine.join(", ")})`);
-    if (!existsSync(join(downloads, `${base}.json`))) {
+    check(youtubePair(base, mine),
+      `youtube: ${base}-<date>-<time>Z.json and .md on disk, no renamed copy (found: ${mine.join(", ")})`);
+    const firstJson = mine.find((f) => f.endsWith(".json"));
+    if (!firstJson) {
       check(false, "youtube: the json is on disk (missing)");
       return;
     }
-    const saved = JSON.parse(readFileSync(join(downloads, `${base}.json`), "utf8"));
+    const firstJsonText = readFileSync(join(downloads, firstJson), "utf8");
+    const saved = JSON.parse(firstJsonText);
     check(saved.transcript.length === 3
       && saved.transcript.every((r) => !r.text.includes("0 seconds") && !r.text.includes("Chapter")),
       `youtube: 3 transcript rows, the chapter heading and the a11y label left out (${saved.transcript.length} rows: ${saved.transcript.map((r) => r.text).join(" / ")})`);
@@ -2588,7 +2597,10 @@ async function scenarios(cdp, downloads) {
     check(!!bidi && bidi.replies.length === 2 && bidi.replies[0].text === "the first reply" && bidi.replies[1].text === "the second reply",
       `youtube: the bidi-likes thread parses 1200 likes and keeps its 2 replies (${bidi ? `${bidi.likes_numeric} likes, ${bidi.replies.length} replies` : "thread not found"})`);
     // Save again from the module page brings the video tab back to the front
-    const firstJsonAt = statSync(join(downloads, `${base}.json`)).mtimeMs;
+    const firstJsonAt = statSync(join(downloads, firstJson)).mtimeMs;
+    // the save's name holds its time to the second: let the clock leave the first
+    // save's second, so the second pair's name is its own whatever the run's speed
+    await sleep(1100);
     await evalIn(yp, `chrome.tabs.getCurrent().then((t) => chrome.tabs.update(t.id, { active: true })).then(() => true)`);
     await evalIn(yp, `(() => { document.getElementById("status").textContent = ""; document.getElementById("run").click(); return true; })()`);
     const refocused = await waitFor(() => evalIn(yp,
@@ -2599,20 +2611,19 @@ async function scenarios(cdp, downloads) {
       return !p.hidden && (p.textContent.startsWith("Saved ") || p.className === "warn") && p.textContent; })()`),
     "the youtube Save again end line", 30000).catch(soft((e) => e.message));
     check(endAgain.startsWith("Saved "), `youtube: Save again completes cleanly (it said: ${endAgain})`);
-    // the second save rewrites the same video: the page's downloads carry
-    // conflictAction: "overwrite" (page.js), so the same pair is rewritten in place —
-    // no " (1)" dedupe copies pile up, and no renamed copy appears. The files leave
-    // with the work dir at run end; only their names are pinned here.
+    // the second save of the same video lands beside the first: each pair is named for
+    // the time of its save (saveBase), so the earlier one, which may hold comments that
+    // are gone by now, is kept. The names sort by time, so the first pair comes first;
+    // no " (1)" copy appears. The files leave with the work dir at run end.
     const mineAgain = landed().filter((f) => f.startsWith(base));
-    check(JSON.stringify(mineAgain) === JSON.stringify([`${base}.json`, `${base}.md`]),
-      `youtube: Save again overwrites the same pair in place, no dedupe copies (found: ${mineAgain.join(", ")})`);
-    // #381 r1: the name pin alone would pass if the second save wrote nothing — the
-    // end line only says the downloads completed, so pin the rewrite itself. Strictly
-    // greater is safe here: a whole save round-trip (refocus included) sits between the
-    // two writes, so the stamps cannot land in the same clock tick.
-    const againJsonAt = statSync(join(downloads, `${base}.json`)).mtimeMs;
-    check(againJsonAt > firstJsonAt,
-      `youtube: Save again rewrote the json in place, not just re-reported it (mtime ${firstJsonAt} -> ${againJsonAt})`);
+    check(mineAgain.length === 4 && JSON.stringify(mineAgain.slice(0, 2)) === JSON.stringify(mine)
+      && youtubePair(base, mineAgain.slice(2)),
+    `youtube: Save again adds a second pair beside the first, no dedupe copies (found: ${mineAgain.join(", ")})`);
+    // the name pins alone would pass if the second save had also rewritten the first
+    // pair: the first json is byte for byte what it was, and was not written again
+    const againJsonAt = statSync(join(downloads, firstJson)).mtimeMs;
+    check(againJsonAt === firstJsonAt && readFileSync(join(downloads, firstJson), "utf8") === firstJsonText,
+      `youtube: Save again left the first json untouched (mtime ${firstJsonAt} -> ${againJsonAt})`);
   });
 
   // ---- youtube, the older A/B: ytd-transcript-segment-renderer segments, and replies
@@ -2641,9 +2652,10 @@ async function scenarios(cdp, downloads) {
       "the overlay to go", 15000).catch(soft(() => false));
     const faded = await evalIn(video.sessionId, "window.smokeFaded");
     check(gone === true && faded === false, `youtube-old: under reduced motion the overlay goes without a fade (gone: ${gone}, faded: ${faded})`);
-    const file = join(downloads, `${baseName("Smoke test video", "SmokeVid002")}.json`);
-    if (!existsSync(file)) {
-      check(false, "youtube-old: the json is on disk (missing)");
+    const oldPair = landed().filter((f) => f.startsWith(baseName("Smoke test video", "SmokeVid002")));
+    const file = youtubePair(baseName("Smoke test video", "SmokeVid002"), oldPair) ? join(downloads, oldPair[0]) : null;
+    if (!file) {
+      check(false, `youtube-old: the json is on disk (found: ${oldPair.join(", ")})`);
       return;
     }
     const saved = JSON.parse(readFileSync(file, "utf8"));
@@ -3044,10 +3056,10 @@ async function scenarios(cdp, downloads) {
       `youtube-superseded: run 2's overlay ends cleanly with no leaked run-1 lines (${JSON.stringify(lines2)})`);
     const run2Downloads = await extEval(`chrome.downloads.search({ filenameRegex: ${JSON.stringify(base)} }).then((d) => d.length)`);
     const mine = landed().filter((f) => f.startsWith(base));
-    check(run2Downloads === 2 && JSON.stringify(mine) === JSON.stringify([`${base}.json`, `${base}.md`]),
-      `youtube-superseded: run 2 landed ${base}.json and .md cleanly (${run2Downloads} downloads; found: ${mine.join(", ")})`);
-    if (existsSync(join(downloads, `${base}.json`))) {
-      const saved = JSON.parse(readFileSync(join(downloads, `${base}.json`), "utf8"));
+    check(run2Downloads === 2 && youtubePair(base, mine),
+      `youtube-superseded: run 2 landed ${base}-<date>-<time>Z.json and .md cleanly (${run2Downloads} downloads; found: ${mine.join(", ")})`);
+    if (youtubePair(base, mine)) {
+      const saved = JSON.parse(readFileSync(join(downloads, mine[0]), "utf8"));
       check(saved.transcript.length === 3 && saved.comments.length === 5,
         `youtube-superseded: run 2's json holds 3 transcript rows and 5 comments (${saved.transcript.length} / ${saved.comments.length})`);
     }

@@ -9,7 +9,7 @@
 // which is why openYouTubePage opened this page inactive.
 import { match } from "../registry.js";
 import { driveYouTube } from "./driver.js";
-import { buildExtract, renderMarkdown, baseName } from "./extract.js";
+import { buildExtract, renderMarkdown, saveBase } from "./extract.js";
 import { trackDownload } from "../../lib/download.js";
 import { plural } from "../../lib/plural.js";
 
@@ -113,7 +113,8 @@ const run = async ({ focus = true } = {}) => {
     const { metadata, transcript = [], comments = [] } = result;
     const replies = comments.reduce((n, c) => n + (c.replies || []).length, 0);
     const extract = buildExtract({ metadata: { ...metadata, source: "leket-extension" }, transcript, comments });
-    const base = baseName(metadata.title, metadata.video_id);
+    // the time of this save is in the name, so an earlier save of the video is kept
+    const base = saveBase(metadata.title, metadata.video_id);
     const parts = [
       [`${base}.json`, new Blob([`${JSON.stringify(extract, null, 2)}\n`], { type: "application/json" })],
       [`${base}.md`, new Blob([renderMarkdown(extract)], { type: "text/markdown" })],
@@ -125,8 +126,11 @@ const run = async ({ focus = true } = {}) => {
       const url = URL.createObjectURL(blob);
       let saved;
       try {
-        // overwrite: a re-save replaces the file instead of landing beside it as "(1)"
-        saved = await trackDownload(chrome.downloads, { url, filename: name, conflictAction: "overwrite" }, {
+        // the name carries the save's time to the second (saveBase), so an earlier save
+        // keeps its own files. Only a rerun within the same second could meet a taken
+        // name (one run takes longer than that); uniquify, as the Replika save pins it,
+        // then lands it beside as "(1)": nothing saved earlier is ever replaced
+        saved = await trackDownload(chrome.downloads, { url, filename: name, conflictAction: "uniquify" }, {
           // a save with no word in 15 minutes may still be reading the blob URL: free
           // it only once the download truly ends, and say how it ended if no newer run
           // has taken over the status line
