@@ -233,3 +233,70 @@ test("the release zip is built in a job of its own with nothing installed first,
   assert.ok(check >= 0 && check < ships.run.search(/gh release (?:create|upload)/), "checked before anything is released");
   assert.match(ships.run, /sha256 of leket-%s\.zip: %s[^\n]*\n[^\n]*"\$SHA256" > "\$RUNNER_TEMP\/notes\.md"/, "the release notes carry the sha256");
 });
+
+// The part of GitHub's expression language a job's `if` here uses: ==, &&, ||, brackets,
+// 'strings', a.b.c lookups, contains() and fromJSON(). As on GitHub, strings compare
+// without regard to case, a missing property is "", and contains() looks for a part of a
+// string or a whole item of a list.
+function evalIf(src, context) {
+  const tokens = src.match(/'(?:[^']|'')*'|&&|\|\||==|[(),]|[A-Za-z_][\w.-]*/g);
+  assert.equal(tokens.join("").replace(/\s+/g, ""), src.replace(/\s+/g, ""), "an `if` this test can read");
+  let at = 0;
+  const same = (a, b) => (typeof a === "string" && typeof b === "string" ? a.toLowerCase() === b.toLowerCase() : a === b);
+  const take = (want) => { assert.equal(tokens[at], want); at++; };
+  const lookup = (path) => path.split(".").reduce((o, k) => (o == null ? undefined : o[k]), context) ?? "";
+  const primary = () => {
+    const t = tokens[at++];
+    if (t === "(") { const v = or(); take(")"); return v; }
+    if (t.startsWith("'")) return t.slice(1, -1).replaceAll("''", "'");
+    if (tokens[at] !== "(") return lookup(t);
+    at++;
+    const args = [];
+    while (tokens[at] !== ")") { args.push(or()); if (tokens[at] === ",") at++; }
+    at++;
+    if (t === "fromJSON") return JSON.parse(args[0]);
+    assert.equal(t, "contains", "a function this test knows");
+    return Array.isArray(args[0]) ? args[0].some((item) => same(item, args[1]))
+      : String(args[0]).toLowerCase().includes(String(args[1]).toLowerCase());
+  };
+  const equal = () => { const left = primary(); if (tokens[at] !== "==") return left; at++; return same(left, primary()); };
+  const and = () => { let v = equal(); while (tokens[at] === "&&") { at++; const r = equal(); v = v && r; } return v; };
+  function or() { let v = and(); while (tokens[at] === "||") { at++; const r = and(); v = v || r; } return v; }
+  const out = or();
+  assert.equal(at, tokens.length, "the whole `if` was read");
+  return Boolean(out);
+}
+
+// claude.yml runs an agent on what a person wrote: only the repository's owner, its
+// members and its collaborators may start it, whichever event carries the mention
+test("the Claude workflow starts only for the owner, members and collaborators", (t) => {
+  if (!pyYaml(t)) return;
+  const wf = workflow("claude.yml");
+  const jobs = Object.values(wf.jobs);
+  assert.equal(jobs.length, 1);
+  const runs = (event_name, event) => evalIf(jobs[0].if, { github: { event_name, event } });
+  // each event the workflow listens to, with the mention where that event carries it
+  const events = {
+    issue_comment: (who) => ({ comment: { body: "@claude look", author_association: who } }),
+    pull_request_review_comment: (who) => ({ comment: { body: "@claude look", author_association: who } }),
+    pull_request_review: (who) => ({ review: { body: "@claude look", author_association: who } }),
+    issues: (who) => ({ issue: { title: "a title", body: "@claude look", author_association: who } }),
+  };
+  assert.deepEqual(Object.keys(wf.on).sort(), Object.keys(events).sort(), "every trigger has a case here");
+  // every value GitHub gives author_association
+  const allowed = ["OWNER", "MEMBER", "COLLABORATOR"];
+  const others = ["CONTRIBUTOR", "FIRST_TIMER", "FIRST_TIME_CONTRIBUTOR", "MANNEQUIN", "NONE", ""];
+  for (const [name, event] of Object.entries(events)) {
+    for (const who of allowed) assert.equal(runs(name, event(who)), true, `${name} from ${who} starts it`);
+    for (const who of others) assert.equal(runs(name, event(who)), false, `${name} from ${who || "nobody"} starts nothing`);
+    // someone allowed, on another person's thread, without the mention: nothing
+    const quiet = event("OWNER");
+    for (const part of Object.values(quiet)) { part.body = "no mention"; }
+    assert.equal(runs(name, quiet), false, `${name} without the mention starts nothing`);
+  }
+  // an issue whose title carries the mention, by its author's standing
+  assert.equal(runs("issues", { issue: { title: "@claude", body: "", author_association: "MEMBER" } }), true);
+  assert.equal(runs("issues", { issue: { title: "@claude", body: "", author_association: "NONE" } }), false);
+  // a comment's standing is the commenter's, not the issue author's
+  assert.equal(runs("issue_comment", { issue: { author_association: "OWNER" }, comment: { body: "@claude", author_association: "NONE" } }), false);
+});
