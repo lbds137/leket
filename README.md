@@ -47,7 +47,7 @@ Long conversations take a while, because Leket goes at a reader's pace. The page
 ## Good to know
 
 - Saved files go to your Downloads folder. Leket does not encrypt them.
-- Leket works through the sites' own pages and your signed-in session. It doesn't ask for your password or use a bot. A site can change and break a save.
+- Leket acts as your signed-in browser: on some sites it reads the page, on others it asks the site directly. It doesn't ask for your password or use a bot. A site can change and break a save.
 - **What goes over the network.** The extension has no server of its own and no analytics, and it doesn't upload your saves. It talks to the site you're saving from and that site's file hosts, with two exceptions: a Reddit post whose picture is hosted elsewhere makes Leket fetch it from that host (without cookies), and a Replika voice clip is fetched from whatever web address Replika gives for it.
 - **What Leket stores.** In Chrome's extension storage: the history of your Play Books exports (book IDs, titles, authors and results) and where you moved its panels. Removing Leket from Chrome erases both, so the next Play Books export starts over. Your saved files stay. Loading it from a different folder makes a second extension without them. See [Install and update](docs/install-and-update.md#what-leket-stores).
 
