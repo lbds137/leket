@@ -69,6 +69,7 @@ const WARM = [
   ["dm"],
   ["dm", [], { BRIDGE: "1" }],
   ["dm", [], { BRIDGE: "1", BRIDGE_ACK: "0" }],
+  ["dm", [], { BRIDGE: "1", BRIDGE_ACK: "too-soon", CLOSE: "saved" }],
   ["dm", [], { CLOSE: "empty" }],
   ["dm", [], { CLOSE: "ask" }],
   ["dm", [], { CLOSE: "saved" }],
@@ -633,6 +634,19 @@ test("with the bridge's mark but no answer, Save downloads the JSON and says why
   assert.equal(page.posted.type, "leket:export");
   assert.equal(page.export.messages.length, 7);
   assert.match(page.status, /^The extension didn't answer .* messages saved to Downloads\/discord-someone-600\.json/);
+});
+
+test("a Save the bridge refuses as too soon downloads nothing, counts nothing as saved, and says to wait and press Save again", async () => {
+  const page = await runPage("dm", [], { BRIDGE: "1", BRIDGE_ACK: "too-soon", CLOSE: "saved" });
+  assert.equal(page.posted.type, "leket:export");
+  assert.equal(page.downloaded, false, "no JSON-only download in place of the save");
+  const WAIT = "saved less than 10 seconds ago, so this Save did nothing: wait a moment and press Save again";
+  assert.match(page.status, /^7 messages, oldest \d{4}-\d\d-\d\d/);
+  assert.ok(page.status.endsWith(` — ${WAIT}`), page.status);
+  assert.ok(page.statusAnnouncements.at(-1).endsWith(` — ${WAIT}`), JSON.stringify(page.statusAnnouncements));
+  assert.doesNotMatch(page.status, /Handed to the export tab|didn't answer|Downloads/);
+  // the messages are still unsaved: Close asks before discarding them
+  assert.equal(page.closedAtOnceAfterSave, false);
 });
 
 test("with the bridge's mark, Save posts the export instead of downloading it", async () => {

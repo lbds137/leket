@@ -9,13 +9,18 @@ const SRC = readFileSync(new URL("../src/modules/discord/bridge.js", import.meta
 function page({ sendFails = false, orphaned = false, manifest, seedDataset } = {}) {
   const listeners = [], acks = [];
   let onMessage, ready = [];
+  // the bridge's clock, and what the worker answers leket:ready with ("throw": the
+  // extension is gone); a test moves either between posts
+  const clock = { t: 1_000_000 };
+  const answer = { now: sendFails ? "throw" : { ok: true } };
   const runtime = { get id() { return orphaned ? undefined : "ext"; }, onMessage: { addListener: (f) => { onMessage = f; } },
-    sendMessage: async (m) => { if (sendFails) throw new Error("Extension context invalidated"); ready.push(m); return { ok: true }; } };
+    sendMessage: async (m) => { if (answer.now === "throw") throw new Error("Extension context invalidated"); ready.push(m); return answer.now; } };
   // manifest "throw" makes getManifest itself throw (a context too stale to read it);
   // any other value is the version the stub returns
   if (manifest === "throw") runtime.getManifest = () => { throw new Error("Extension context invalidated"); };
   else if (manifest !== undefined) runtime.getManifest = () => ({ version: manifest });
   const sandbox = {
+    Date: { now: () => clock.t },
     location: { origin: "https://discord.com" },
     document: { documentElement: { dataset: seedDataset ? { ...seedDataset } : {} } },
     crypto: { randomUUID: (() => { let n = 0; return () => `k${++n}`; })() },
@@ -27,7 +32,7 @@ function page({ sendFails = false, orphaned = false, manifest, seedDataset } = {
   vm.runInNewContext(SRC, sandbox);
   const win = vm.runInContext("window", sandbox);
   return {
-    sandbox, acks, ready: () => ready,
+    sandbox, acks, clock, answer, ready: () => ready,
     post: async (data) => { for (const f of listeners) await f({ source: win, origin: "https://discord.com", data }); },
     ask: (msg) => new Promise((r) => onMessage(msg, { id: "ext" }, r)),
   };
@@ -53,12 +58,55 @@ test("the save comes back whole in pieces, never splitting an emoji", async () =
 test("a second save leaves the first readable; a released one is gone", async () => {
   const p = page();
   await p.post({ type: "leket:export", id: "a", file: "discord-a-1.json", json: "{}" });
+  p.clock.t += 10_000; // a second save is taken once 10 s have passed since the first
   await p.post({ type: "leket:export", id: "b", file: "discord-b-1.json", json: "[]" });
   const [k1, k2] = p.ready().map((m) => m.key);
   assert.equal((await p.ask({ type: "leket:chunk", key: k1, index: 0 })).chunk, "{}");
   await p.ask({ type: "leket:release", key: k1 });
   assert.match((await p.ask({ type: "leket:chunk", key: k1, index: 0 })).error, /gone/);
   assert.equal((await p.ask({ type: "leket:chunk", key: k2, index: 0 })).chunk, "[]");
+});
+
+// every accepted post opens a tab, and any script on the page can post
+const post = (id) => ({ type: "leket:export", id, file: `discord-${id}-1.json`, json: JSON.stringify({ id }) });
+const plain = (x) => JSON.parse(JSON.stringify(x));
+
+test("a second post within 10 s is refused as too soon and opens nothing; after 10 s a second save is accepted", async () => {
+  const p = page();
+  await p.post(post("a"));
+  p.clock.t += 1_000;
+  await p.post(post("b"));
+  assert.equal(p.ready().length, 1, "no second leket:ready, so no second tab");
+  assert.deepEqual(plain(p.acks)[1], { type: "leket:ack", id: "b", ok: false, reason: "too-soon" });
+  p.clock.t += 8_999;
+  await p.post(post("c"));
+  assert.deepEqual(plain(p.acks)[2], { type: "leket:ack", id: "c", ok: false, reason: "too-soon" });
+  // a person pressing Save again a little later: taken, and the first save is still readable
+  p.clock.t += 1;
+  await p.post(post("d"));
+  assert.equal(p.ready().length, 2);
+  assert.deepEqual(plain(p.acks)[3], { type: "leket:ack", id: "d", ok: true });
+  const [k1, k2] = p.ready().map((m) => m.key);
+  assert.equal((await p.ask({ type: "leket:chunk", key: k1, index: 0 })).chunk, JSON.stringify({ id: "a" }));
+  assert.equal((await p.ask({ type: "leket:chunk", key: k2, index: 0 })).chunk, JSON.stringify({ id: "d" }));
+  // a flood, one post a second for a minute, opens a tab once per 10 s and no more
+  const before = p.ready().length;
+  for (let i = 0; i < 60; i++) { p.clock.t += 1_000; await p.post(post(`f${i}`)); }
+  assert.equal(p.ready().length - before, 6);
+});
+
+test("a handoff the extension refused or never got does not use up the 10 s: Save pressed again 1 s later is taken", async () => {
+  for (const refusal of [{ ok: false }, "throw"]) {
+    const p = page();
+    p.answer.now = refusal;
+    await p.post(post("a"));
+    p.clock.t += 1_000;
+    p.answer.now = { ok: true };
+    await p.post(post("b"));
+    assert.deepEqual(plain(p.acks), [{ type: "leket:ack", id: "a", ok: false }, { type: "leket:ack", id: "b", ok: true }], JSON.stringify(refusal));
+    // and a refused save is not kept: no tab was opened to read it
+    if (refusal !== "throw") assert.match((await p.ask({ type: "leket:chunk", key: p.ready()[0].key, index: 0 })).error, /gone/);
+  }
 });
 
 test("when the extension can't be reached, the collector is told so", async () => {
