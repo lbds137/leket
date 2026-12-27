@@ -69,12 +69,16 @@ export function headers(auth, post = false) {
 
 // One REST call with its retries: 2xx resolves parsed JSON; 401/403 throws SignedOut at
 // once (retrying cannot sign in); 429, 5xx and network errors back off 2 s, 4 s, 8 s and
-// then throw a fixed message; any other status throws at once. The backoff sleeps and
+// then throw a fixed message (a redirect is one of those errors: it is never followed);
+// any other status throws at once. The backoff sleeps and
 // the fetch itself are the injected seams.
 export async function call(url, { method = "GET", body, auth, fetchFn = fetch, sleep = defaultSleep, tries = 4 } = {}) {
   const init = {
     method,
     credentials: "omit",
+    // a redirect fails the call (it reads as a network error): followed, it would carry
+    // the sign-in headers to whatever host the redirect names
+    redirect: "error",
     headers: headers(auth, method === "POST"),
   };
   if (body !== undefined) init.body = JSON.stringify(body);
