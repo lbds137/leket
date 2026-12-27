@@ -1,5 +1,7 @@
 # Messenger module: build spec (v1)
 
+> Design history, not user documentation.
+
 Approved 2026-11-15 by the owner. Scope: save one Messenger one-to-one thread, opened on
 www.facebook.com/messages or www.messenger.com, as a zip holding its messages (JSON and Markdown)
 and its photos and videos (owner 11-15: videos too). Every platform fact below comes from read-only probes of live threads on

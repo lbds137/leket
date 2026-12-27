@@ -5,8 +5,10 @@ Discord, Messenger, Reddit, Claude sessions, Claude chat, Replika, Etsy, YouTube
 Google Play Books. The Discord module
 saves a DM, channel or thread — attachments included — as one zip that opens offline: the
 collector reads the conversation from the open Discord tab; the export tab fetches the
-attachments and builds the zip. `bin/leket.js` is the command-line side (YouTube via yt-dlp
-so far); it shares its output builders with the extension (`src/modules/youtube/extract.js`).
+attachments and builds the zip. `bin/leket.js` is the command-line side: `youtube` (via
+yt-dlp), `reddit`, and `convert` for other services' exports (`src/convert/`).
+It shares output builders with the extension (`src/modules/youtube/extract.js`,
+`src/modules/reddit/md.js`).
 
 - Tests: `npm test` (node --test; the zip and build tests shell out to python3 for the zip check,
   and the guarded-fetch test to openssl for a throwaway certificate).
@@ -24,6 +26,6 @@ so far); it shares its output builders with the extension (`src/modules/youtube/
   text inside `--append-notes`) and fails open if `jq` is missing. "Merged" means folded into
   another task (named in `merged_into:`), not a merged PR. Run `node tools/backlog-check.js`
   before pushing a backlog change (CI does too); a new label goes into `backlog/config.yml` first.
-- The Etsy logic (`src/modules/etsy/`, per the header of `docs/etsy-script-spec.md`) is
+- The Etsy logic (`src/modules/etsy/`, per the header of `docs/design/etsy-script-spec.md`) is
   mirrored in another repo: a change to it goes, as its diff verbatim, into the mirror
   session's inbox file (the role file's Charter names it) so its copy stays in step.

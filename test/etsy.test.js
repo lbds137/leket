@@ -1,4 +1,4 @@
-// The Etsy module's pure half, ported from the console script in docs/etsy-script-spec.md
+// The Etsy module's pure half, ported from the console script in docs/design/etsy-script-spec.md
 // — the script is the spec. Everything runs against an injected fetch stand-in: no test
 // may open a socket, and the invariants the unit spec names (the stale >= 2 stop rule,
 // the cumulative offset paging, the payload's shape, the timestamped filename) are pinned here
