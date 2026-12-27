@@ -377,7 +377,15 @@ test("CLI: a save entry named with a backslash is refused unless --base names th
   const dir = tmp(), out = join(dir, "o");
   const path = join(dir, "sneaky.zip");
   const evil = "..\\..\\x.json";
-  writeFileSync(path, await zipOf(evil, new TextEncoder().encode(JSON.stringify(dmSaves()[0]))));
+  // Leket's own writer refuses such a name, so the zip is made with a harmless name of the
+  // same length and the name is then written over, in the entry's header (at 30) and in
+  // its central record (at 46)
+  const stand = "aa_bb_x.json";
+  assert.equal(stand.length, evil.length);
+  writeFileSync(path, await zipOf(stand, new TextEncoder().encode(JSON.stringify(dmSaves()[0])), (b, cd) => {
+    b.write(evil, 30, "latin1");
+    b.write(evil, cd + 46, "latin1");
+  }));
   let r = leket(["convert", "discord", path, "--out", out, "--tz", "UTC"]);
   assert.equal(r.status, 1, r.stdout);
   assert.match(r.stderr, /the save in .*sneaky\.zip is named "\.\.\\\\\.\.\\\\x", which isn't a file name; give --base NAME; nothing written/);

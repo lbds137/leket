@@ -38,6 +38,15 @@ const UTF8_NAMES = 0x0800;
 // decision in files.js)
 export const PART_LIMIT = 2 * 1024 ** 3;
 
+// A name an entry may have: a relative path of real segments. An unpacker joins the name to
+// the folder it unpacks into, so a ".." or "." segment, an empty one (a leading or doubled
+// "/"), a backslash (a separator to Windows tools) or a control character could put a file
+// outside that folder, or hide where it goes. Callers build names from validated parts;
+// this is the last check, for the one that doesn't. Dots inside a segment are fine.
+const safeName = (name) => typeof name === "string"
+  && !/[\\\u0000-\u001f\u007f]/.test(name)
+  && name.split("/").every((seg) => seg !== "" && seg !== "." && seg !== "..");
+
 export class ZipWriter {
   constructor({ partLimit = PART_LIMIT, now = new Date(), onPart } = {}) {
     if (partLimit >= MAX) throw new Error("a part must stay under 4 GiB (no zip64)");
@@ -69,6 +78,7 @@ export class ZipWriter {
   // data: the file's content, a Uint8Array, or a Blob with its crc32 given (so a large file
   // is never copied); returns the number of the part it went in (1-based)
   add(name, data, crc) {
+    if (!safeName(name)) throw new Error(`${JSON.stringify(name)} is not a name a zip entry may have`);
     const isBlob = typeof Blob !== "undefined" && data instanceof Blob;
     const size = isBlob ? data.size : data.length;
     if (isBlob && typeof crc !== "number") throw new Error(`${name}: a Blob needs its crc32`);
