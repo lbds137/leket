@@ -7,6 +7,7 @@
 // - metadata: source, video_id, transcript_language, transcript_kind, transcript_note
 //   (why the transcript is empty, when it is), comments_note.
 // - each reply: likes_numeric and time, which the console script reads but drops.
+import { escapeInline, escapeLineStart } from "../../lib/html-md.js";
 import { plural } from "../../lib/plural.js";
 
 export const SCHEMA = "youtube-extract/v1";
@@ -171,10 +172,14 @@ export function buildExtract({ metadata = {}, transcript = [], comments = [], ex
   };
 }
 
-// One line, so a multi-line comment stays inside its list item and blockquote, with
-// every `<` escaped so a title or comment can't open raw HTML (the reddit module's
-// plain() does the same). Links and emphasis stay: the text is read, not executed.
-const oneLine = (s) => String(s ?? "").replace(/\s+/g, " ").trim().replace(/</g, "&lt;");
+// One line, so a multi-line comment stays inside its list item and blockquote, shown as
+// written: every `<` escaped so a title or comment can't open raw HTML, and a backslash
+// before what would make a link, an image, emphasis or a code span (escapeInline, the set
+// the reddit module uses for flair). A stranger's comment must not put a picture into
+// the file that is fetched when the file is opened, nor a link with a target of its own.
+const oneLine = (s) => escapeInline(String(s ?? "").replace(/\s+/g, " ").trim()).replace(/</g, "&lt;");
+// The same at the start of a line: also what would start a heading, a list or a rule there.
+const firstOnLine = (s) => escapeLineStart(oneLine(s));
 
 // The console script's save() layout, from a v1 object.
 export function renderMarkdown(x) {
@@ -185,7 +190,7 @@ export function renderMarkdown(x) {
   md += `- **URL:** ${oneLine(m.url)}\n- **Total comments (reported):** ${oneLine(m.total_comments_reported)}\n`;
   md += `- **Comments captured:** ${m.comments_captured} top-level + ${replies} replies (sorted by likes)\n`;
   md += `- **Transcript segments:** ${m.transcript_segment_count}\n`;
-  if (m.transcript_kind) md += `- **Transcript:** ${m.transcript_language} (${m.transcript_kind})\n`;
+  if (m.transcript_kind) md += `- **Transcript:** ${oneLine(m.transcript_language)} (${oneLine(m.transcript_kind)})\n`;
   if (m.transcript_note) md += `- **Transcript note:** ${oneLine(m.transcript_note)}\n`;
   if (m.comments_note) md += `- **Comments note:** ${oneLine(m.comments_note)}\n`;
   md += "\n## Full Transcript\n\nFormat: [timestamp]\\ttext\n\n";
@@ -205,7 +210,7 @@ export function renderMarkdown(x) {
     if (c.time) md += ` · ${oneLine(c.time)}`;
     if (c.pinned) md += " · PINNED";
     if (c.reply_count_label) md += ` · ${oneLine(c.reply_count_label)}`;
-    md += `\n${pad}> ${oneLine(c.text)}\n`;
+    md += `\n${pad}> ${firstOnLine(c.text)}\n`;
     for (const r of c.replies) md += `${pad}- ↳ **${oneLine(r.author)}** (${oneLine(r.likes)}): ${oneLine(r.text)}\n`;
     md += "\n";
   });

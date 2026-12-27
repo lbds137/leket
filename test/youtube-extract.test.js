@@ -174,6 +174,39 @@ test("renderMarkdown escapes < outside the transcript fence and indents past a t
   assert.doesNotMatch(md, /<img|<script|<b>@r/);
 });
 
+test("renderMarkdown shows a stranger's text as written: no live image, link, emphasis or heading from a comment, name or title", () => {
+  const IMG = "![x](https://tracker.example/p.png)";
+  const LINK = "[free prize](javascript:alert(1))";
+  const md = renderMarkdown(buildExtract({
+    metadata: { title: `T ${IMG}`, channel: `C ${LINK}`, url: `https://www.youtube.com/watch?v=x${LINK}`, comments_note: `n ${IMG}` },
+    transcript: [{ time: "0:00", text: `said ${IMG}` }],
+    comments: [
+      { author: `@a ${IMG}`, likes: "2", time: "now", text: `look ${IMG} and ${LINK}`, replies: [{ author: `@b** ${LINK}`, likes: "0", text: `re ${IMG} [ref][1] *bold* _it_ \`code\` ~~gone~~ \\[kept]` }] },
+      { author: "@c", likes: "1", time: "", text: "# not a heading", replies: [] },
+      { author: "@d", likes: "1", time: "", text: "- not a list", replies: [] },
+      { author: "@e", likes: "1", time: "", text: "1. not a list either", replies: [] },
+      { author: "@f", likes: "1", time: "", text: "snake_case stays (so do parens), #tags, 50% and a-b_c! > too", replies: [] },
+    ],
+  }));
+  const outsideFence = md.replace(/\n````?\n[\s\S]*?\n````?\n/, "\n");
+  // an image would be fetched on opening the file, and a link carries the stranger's target
+  assert.doesNotMatch(outsideFence, /!\[x\]\(|\[free prize\]\(|\[ref\]\[/);
+  assert.ok(md.includes("- **Title:** T !\\[x\\](https://tracker.example/p.png)\n"), md);
+  assert.ok(md.includes("- **Channel:** C \\[free prize\\](javascript:alert(1))\n"), md);
+  assert.ok(md.includes("- **URL:** https://www.youtube.com/watch?v=x\\[free prize\\](javascript:alert(1))\n"), md);
+  assert.ok(md.includes("- **Comments note:** n !\\[x\\](https://tracker.example/p.png)\n"), md);
+  assert.ok(md.includes("1. **@a !\\[x\\](https://tracker.example/p.png)** — 2 likes · now\n   > look !\\[x\\](https://tracker.example/p.png) and \\[free prize\\](javascript:alert(1))\n"), md);
+  assert.ok(md.includes("   - ↳ **@b\\*\\* \\[free prize\\](javascript:alert(1))** (0): re !\\[x\\](https://tracker.example/p.png) \\[ref\\]\\[1\\] \\*bold\\* \\_it\\_ \\`code\\` \\~\\~gone\\~\\~ \\\\\\[kept\\]\n"), md);
+  // what would start a block inside the quote
+  assert.ok(md.includes("\n   > \\# not a heading\n"), md);
+  assert.ok(md.includes("\n   > \\- not a list\n"), md);
+  assert.ok(md.includes("\n   > 1\\. not a list either\n"), md);
+  // ordinary text stays as typed
+  assert.ok(md.includes("\n   > snake_case stays (so do parens), #tags, 50% and a-b_c! > too\n"), md);
+  // inside the transcript's fence nothing is markup, so nothing is escaped
+  assert.ok(md.includes("\n0:00\tsaid ![x](https://tracker.example/p.png)\n"), md);
+});
+
 test("baseName slugs the title like the console script, trims outer dashes, and adds a well-formed video id", () => {
   assert.equal(baseName("A Synthetic Test Video!"), "a-synthetic-test-video");
   assert.equal(baseName("A Video", "abc_-123"), "a-video-abc_-123");

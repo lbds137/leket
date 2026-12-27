@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { decode, escapeHeading, htmlToMarkdown, oneLineText, parse } from "../src/lib/html-md.js";
+import { decode, escapeHeading, escapeInline, htmlToMarkdown, oneLineText, parse } from "../src/lib/html-md.js";
 
 const md = (h) => htmlToMarkdown(h).md;
 
@@ -45,6 +45,16 @@ test("other control characters go from a non-web address as shown too", () => {
   assert.equal(md(`<p><a href="tel:1${c(1)}2${c(0x1b)}[31m3${c(0x7f)}">call</a></p>`), "call (tel:12\\[31m3)");
   // C1 too: NEL, CSI (an escape sequence's one-character start) and the range's ends
   assert.equal(md(`<p><a href="tel:4${c(0x80)}5${c(0x85)}6${c(0x9b)}31m7${c(0x9f)}">call</a></p>`), "call (tel:45631m7)");
+});
+
+test("escapeInline: links, images, emphasis and code spans are dead, and ordinary text stays as typed", () => {
+  assert.equal(escapeInline("![](https://tracker.example/x.png)"), "!\\[\\](https://tracker.example/x.png)");
+  assert.equal(escapeInline("[x](javascript:alert(1)) [r][1]"), "\\[x\\](javascript:alert(1)) \\[r\\]\\[1\\]");
+  assert.equal(escapeInline("*a* _b_ `c` ~~d~~ \\e"), "\\*a\\* \\_b\\_ \\`c\\` \\~\\~d\\~\\~ \\\\e");
+  assert.equal(escapeInline("snake_case :snoo_joy: (parens) #tag! $5 a|b > q"), "snake_case :snoo_joy: (parens) #tag! $5 a|b > q");
+  // an _ at a word's edge could open or close emphasis; a < is the caller's
+  assert.equal(escapeInline("_a b_ <i>"), "\\_a b\\_ <i>");
+  assert.equal(escapeInline(42), "42");
 });
 
 test("oneLineText: line breaks become spaces, a trailing # run is kept from CommonMark's closing sequence", () => {
