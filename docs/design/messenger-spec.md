@@ -467,7 +467,9 @@ of its three triggers and omits the key otherwise.
   4. Link-preview rows record the first `a[href^="http"]` href as `link`. Their
      thumbnails are not saved.
 - More than 2 distinct non-null `sender_id`s: `group_warning: true` and the status shows
-  "This looks like a group conversation; groups aren't checked yet." The save is allowed.
+  "This looks like a group conversation; groups aren't checked yet." The save is allowed,
+  and the same sentence (`groupNote`, read.js) goes into the Markdown header and the export
+  tab's last line, which is then a warning.
 - Save: build `{ leket: "messenger", version: 1, host, thread_id, url, title, saved_at,
   time_zone, count, senders: {id: name}, group_warning, media_not_captured: [...],
   messages: [...] (sorted by time, nulls last, then id) }`. Name the file

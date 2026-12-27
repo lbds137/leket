@@ -2,7 +2,7 @@
 
 Leket reads what the open conversation shows as it scrolls. It doesn't log in as you or use a bot, so it saves only what your account can see.
 
-1. Open the conversation on [messenger.com](https://www.messenger.com) or [facebook.com/messages](https://www.facebook.com/messages) in Chrome. One-to-one conversations only for now: a group can be saved, but the panel warns that groups haven't been checked yet.
+1. Open the conversation on [messenger.com](https://www.messenger.com) or [facebook.com/messages](https://www.facebook.com/messages) in Chrome. One-to-one conversations only for now: a group can be saved, but the panel, the save's tab and the Markdown file all warn that groups haven't been checked yet.
 2. Click the **Leket** button in the toolbar, then **Save this conversation**. A small panel appears at the top right of the page. Drag it by its title, or click **Move**, to put it in another corner.
 3. Click **Start**. It jumps to the newest message, scrolls up to the start of the conversation, then back down, reading messages, photos and videos as they appear. Leave the tab visible while it runs (switching to another tab pauses the sweep and says so on the panel, and switching back continues; a separate, uncovered window also keeps it running). **Stop** ends it early; what was read so far is kept.
 4. When the panel says **Done**, click **Save**. A new tab opens and saves the zip to your Downloads folder. Keep that tab open until it says it's done.

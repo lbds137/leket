@@ -5,7 +5,7 @@ import { createPartDownload } from "../../lib/part.js";
 import { esc } from "../../lib/render.js";
 import { exportStatus, foldName, kindOf, listMedia, messagesOf, readMediaFile, settleMedia } from "./media.js";
 
-const { plural, renderMarkdown, sweepNote, unreadCountText, validMediaName, validSaveName } = globalThis.LeketMessengerRead;
+const { groupNote, plural, renderMarkdown, sweepNote, unreadCountText, validMediaName, validSaveName } = globalThis.LeketMessengerRead;
 
 const $ = (id) => document.getElementById(id);
 const say = (text, cls = "") => { $("status").textContent = text; $("status").className = cls; };
@@ -206,8 +206,9 @@ function partLink(blob, name) {
         ul.innerHTML = readErrors.slice(0, 200).map((r) => `<li>${esc(r)}</li>`).join("");
         lostBox.append(p, ul);
       }
-      // the same line the Markdown's header carries: the start not reached, a sweep cut short
-      const status = exportStatus({ countsText, badParts: badParts.length, notCaptured: notCaptured.length, notes: [sweepNote(exp)] });
+      // the same lines the Markdown's header carries: the start not reached or a sweep cut
+      // short, and the group warning
+      const status = exportStatus({ countsText, badParts: badParts.length, notCaptured: notCaptured.length, notes: [sweepNote(exp), groupNote(exp)] });
       say(status.text, status.cls);
     };
     render();
