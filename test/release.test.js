@@ -128,22 +128,38 @@ test("the zip holds leket/<each release file>, deflated, named for the manifest'
   assert.deepEqual(readdirSync(dir), [`leket-${version()}.zip`], "the staging folder is gone");
 });
 
-// the workflows' shell has no CI check that catches a broken block (a review round of
-// #229 left a stray `fi` behind an edit, and the workflow only fails live), so parse them
-test("every run block in every workflow file parses as bash", (t) => {
+// The workflow tests below read the YAML through PyYAML. True when it is there; without
+// it the test is skipped, except in CI, where it throws.
+const pyYaml = (t) => {
   try { execFileSync("python3", ["-I", "-c", "import yaml"], { stdio: ["ignore", "ignore", "pipe"] }); }
   catch (err) {
     // in CI the guard must not silently vanish: GitHub's runners ship PyYAML, so a
-    // missing module there means the workflow parse check is quietly not running
+    // missing module there means the workflow checks are quietly not running
     const detail = err.stderr?.toString().trim() || err.message || "no diagnostic output";
     // any CI value counts as CI except explicit opt-outs (false/0): a silent skip here
     // hides a broken guard, while a loud throw names the fix
     const { CI, GITHUB_ACTIONS } = process.env;
     if (GITHUB_ACTIONS === "true" || (Boolean(CI) && !/^(?:0|false)$/i.test(CI))) {
-      throw new Error(`PyYAML probe failed in CI, so the workflow parse guard can't run: ${detail}`, { cause: err });
+      throw new Error(`PyYAML probe failed in CI, so the workflow guards can't run: ${detail}`, { cause: err });
     }
-    t.skip(`PyYAML probe failed: ${detail}`); return;
+    t.skip(`PyYAML probe failed: ${detail}`); return false;
   }
+  return true;
+};
+// One workflow file, parsed. PyYAML reads the key `on` as the boolean true (YAML 1.1),
+// which json.dumps writes as "true": `on` is put back under its own name.
+const workflow = (name) => {
+  const wf = JSON.parse(execFileSync("python3", ["-I", "-c",
+    "import json, sys, yaml; print(json.dumps(yaml.safe_load(open(sys.argv[1]))))", join(ROOT, ".github", "workflows", name)],
+  { encoding: "utf8" }));
+  if (wf.true !== undefined && wf.on === undefined) { wf.on = wf.true; delete wf.true; }
+  return wf;
+};
+
+// the workflows' shell has no CI check that catches a broken block (a review round of
+// #229 left a stray `fi` behind an edit, and the workflow only fails live), so parse them
+test("every run block in every workflow file parses as bash", (t) => {
+  if (!pyYaml(t)) return;
   const files = readdirSync(join(ROOT, ".github", "workflows")).filter((f) => f.endsWith(".yml") || f.endsWith(".yaml"));
   execFileSync("python3", ["-I", "-c", [
     "import subprocess, sys, yaml",
@@ -157,4 +173,63 @@ test("every run block in every workflow file parses as bash", (t) => {
     "    checked += len(blocks)",
     "assert checked, 'no run blocks found in any workflow'",
   ].join("\n"), ...files.map((f) => join(ROOT, ".github", "workflows", f))], { stdio: "inherit" });
+});
+
+// The zip a person installs is built before anything from outside the repository has run
+// in its job (the smoke's browser install is npm, apt and a download, with sudo at hand).
+// Its sha256 leaves that job as a job output, which no later job can rewrite, and the two
+// places that use the bytes check them against it: the smoke that loads the zip, and the
+// publish that ships it. So the bytes tested are the bytes built, and the bytes published.
+test("the release zip is built in a job of its own with nothing installed first, and the smoke and the publish check its sha256", (t) => {
+  if (!pyYaml(t)) return;
+  const ci = workflow("ci.yml");
+  const release = workflow("release.yml");
+  const steps = (job) => job.steps || [];
+  const builds = (s) => typeof s.run === "string" && s.run.includes("tools/release.js");
+  const action = (s) => String(s.uses || "").replace(/@[0-9a-f]{40}$/, "@<sha>");
+  const at = (job, step, what) => { const i = steps(job).indexOf(step); assert.ok(i >= 0, `${what} is missing`); return i; };
+
+  // one job builds the zip, and no other job in CI or the release does
+  const builders = [["ci.yml", ci], ["release.yml", release]].flatMap(([file, wf]) =>
+    Object.entries(wf.jobs).filter(([, job]) => steps(job).some(builds)).map(([name]) => `${file}:${name}`));
+  assert.deepEqual(builders, ["ci.yml:package"]);
+  const pkg = ci.jobs.package;
+  assert.equal(pkg.needs, undefined, "the package job waits for no other job");
+  const build = steps(pkg).find(builds);
+  // before the build: the checkout and Node, each pinned to a commit, and no shell at all
+  assert.deepEqual(steps(pkg).slice(0, at(pkg, build, "the build step")).map((s) => [action(s), s.run]),
+    [["actions/checkout@<sha>", undefined], ["actions/setup-node@<sha>", undefined]]);
+  // and the job's own shell installs and fetches nothing
+  for (const s of steps(pkg)) {
+    if (s.run) assert.doesNotMatch(s.run, /\b(?:npx|npm|pnpm|yarn|apt|apt-get|pip|pip3|curl|wget|sudo)\b/);
+  }
+  // the zip's sha256 is the job's output, and the reusable workflow's
+  assert.match(build.run, /sha256sum/);
+  assert.equal(pkg.outputs.sha256, `\${{ steps.${build.id}.outputs.sha256 }}`);
+  assert.equal(ci.on.workflow_call.outputs.sha256.value, "${{ jobs.package.outputs.sha256 }}");
+  const upload = steps(pkg).find((s) => action(s) === "actions/upload-artifact@<sha>");
+  assert.ok(at(pkg, upload, "the upload step") > at(pkg, build, "the build step"));
+  const artifact = upload.with.name;
+
+  // the smoke loads that artifact, and only once its sha256 matches
+  const smoke = ci.jobs.smoke;
+  assert.deepEqual([smoke.needs].flat(), ["package"]);
+  const fetched = steps(smoke).find((s) => action(s) === "actions/download-artifact@<sha>" && s.with.name === artifact);
+  const checked = steps(smoke).find((s) => /sha256sum -c/.test(s.run || ""));
+  const ran = steps(smoke).find((s) => /npm run smoke/.test(s.run || ""));
+  assert.ok(at(smoke, fetched, "the smoke's download") < at(smoke, checked, "the smoke's sha256 check"));
+  assert.ok(at(smoke, checked, "the smoke's sha256 check") < at(smoke, ran, "the smoke run"));
+  assert.equal(checked.env.SHA256, "${{ needs.package.outputs.sha256 }}");
+  assert.ok(checked.run.indexOf("sha256sum -c") < checked.run.indexOf("unzip "), "checked before it is unzipped");
+
+  // the publish ships that artifact, and only once its sha256 matches; the notes name it
+  const publish = release.jobs.publish;
+  assert.ok([publish.needs].flat().includes("ci"));
+  const got = steps(publish).find((s) => action(s) === "actions/download-artifact@<sha>" && s.with.name === artifact);
+  const ships = steps(publish).find((s) => /gh release (?:create|upload)/.test(s.run || ""));
+  assert.ok(at(publish, got, "the publish's download") < at(publish, ships, "the publish step"));
+  assert.equal(ships.env.SHA256, "${{ needs.ci.outputs.sha256 }}");
+  const check = ships.run.indexOf("sha256sum -c");
+  assert.ok(check >= 0 && check < ships.run.search(/gh release (?:create|upload)/), "checked before anything is released");
+  assert.match(ships.run, /sha256 of leket-%s\.zip: %s[^\n]*\n[^\n]*"\$SHA256" > "\$RUNNER_TEMP\/notes\.md"/, "the release notes carry the sha256");
 });
