@@ -180,15 +180,21 @@ function avatarList(exp) {
 // kind without one)
 export function attachmentList(exp) {
   const out = [...stickerList(exp), ...emojiList(exp), ...avatarList(exp)];
-  for (const m of exp.messages || []) {
-    const day = String(m.datetime || "").slice(0, 10);
+  (exp.messages || []).forEach((m, at) => {
+    // The date and the message id become part of a file name, and a save can be posted by
+    // the page it came from: only a date and digits go in, as for the sticker, emoji and
+    // avatar ids above. Anything else ("../") is replaced: the date by "no-date", the id by
+    // the message's place in the save, so two such messages still never share a name.
+    const date = String(m.datetime || "").slice(0, 10);
+    const day = /^\d{4}-\d\d-\d\d$/.test(date) ? date : "no-date";
+    const id = /^\d+$/.test(String(m.id ?? "")) ? String(m.id) : `x${at}`;
     const add = (list, mid, extra) => (list || []).forEach((a, n) => {
       out.push({ message_id: m.id, filename: a.filename, url: a.url,
-        file: fileName(`${day}_${m.id}_${mid}${n}_`, a.filename),
+        file: fileName(`${day}_${id}_${mid}${n}_`, a.filename),
         ...(a.size != null ? { size: Number(a.size) } : {}), ...extra });
     });
     add(m.attachments, "", {});
     (m.forwarded || []).forEach((f, k) => add(f.attachments, `f${k}_`, { forwarded: k }));
-  }
+  });
   return out;
 }

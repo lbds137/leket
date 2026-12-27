@@ -67,6 +67,25 @@ test("file names follow the Python fetcher's layout and stay under 240 bytes", (
   assert.ok(!fetchable("https://evil.example/x.png") && !fetchable("http://cdn.discordapp.com/x") && !fetchable("nonsense"));
 });
 
+test("a message's id and date go into a file name only as digits and a date: a save posted with anything else can't name a path", () => {
+  const att = (filename) => [{ filename, url: `${CDN}/${filename}` }];
+  const list = attachmentList({ messages: [
+    { id: "../../x", datetime: "../../y/", attachments: att("a.png") },
+    { id: "7/..", datetime: "2021-01-01T10:00:00.000Z", attachments: att("b.png"),
+      forwarded: [{ attachments: att("c.png") }] },
+    { id: "8", datetime: "..\\..\\z", attachments: att("d.png") },
+    { id: "9\n", attachments: att("e.png") },
+    { id: 10, datetime: "2021-01-02T10:00:00.000Z", attachments: att("f.png") },
+  ] });
+  for (const r of list) assert.doesNotMatch(r.file, /[/\\]|\.\.|[\u0000-\u001f]/, r.file);
+  // a bad id becomes the message's place in the save (so two such messages never share a
+  // name), a bad date "no-date"; good ones are kept, a number included
+  assert.deepEqual(list.map((r) => r.file), ["no-date_x0_0_a.png", "2021-01-01_x1_0_b.png", "2021-01-01_x1_f0_0_c.png",
+    "no-date_8_0_d.png", "no-date_x3_0_e.png", "2021-01-02_10_0_f.png"]);
+  // the record still names its message as the save did: only the file name is made safe
+  assert.equal(list[0].message_id, "../../x");
+});
+
 test("a save streams when the attachments are big, or their sizes unknown", () => {
   const rec = (size) => ({ url: `${CDN}/x`, size });
   assert.equal(needsParts([]), false);

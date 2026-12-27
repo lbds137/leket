@@ -121,3 +121,16 @@ test("a refused entry leaves the writer as it was: no part sealed early, its nam
   const [files] = await read(wSealed);
   assert.deepEqual(Object.keys(files), ["small.txt", "big.bin"]);
 });
+
+test("a name that would leave the folder a zip is unpacked into is refused, whoever made it", async () => {
+  const z = new ZipWriter();
+  const bad = ["../x.png", "a/../../x.png", "a/..", "..", "/etc/x", "a//b", "a/", "a/./b", ".", "",
+    "a\\..\\x.png", "C:\\x", "a\nb", "a\u0000b", "a\u007fb", "a\u001fb"];
+  for (const name of bad) assert.throws(() => z.add(name, enc.encode("x")), /not a name a zip entry may have/, JSON.stringify(name));
+  // dots inside a name are no climb, and folders are fine
+  for (const name of ["a..b.png", "folder/..hidden", "folder/a...png", "שלום/x.png", "a b/c.d"]) z.add(name, enc.encode("x"));
+  // a refused name is not taken, and seals nothing
+  assert.equal(z.central.length, 5);
+  const [files] = await read(z.parts());
+  assert.deepEqual(Object.keys(files), ["a..b.png", "folder/..hidden", "folder/a...png", "שלום/x.png", "a b/c.d"]);
+});
