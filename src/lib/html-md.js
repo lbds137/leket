@@ -114,6 +114,19 @@ export function escapeText(s) {
   return out;
 }
 
+// Someone's free text written into a line that stays readable raw (a Reddit flair, a
+// YouTube comment): a small set that keeps links, images, emphasis and code spans dead,
+// where escapeText escapes everything. A backslash before \ ` * [ ] ~ always, and before _
+// unless both neighbours are letters, digits or combining marks (neither whitespace nor
+// punctuation, so CommonMark never opens or closes emphasis there and `:snoo_joy:` reads as
+// written). The /u flag compares whole code points, so a letter outside the BMP counts too;
+// an emoji is Unicode punctuation (S*) to CommonMark, so an _ beside one stays escaped.
+// ( ) ! # stay raw: inert once [ ] are escaped. A "<" is the caller's to escape, and so is
+// what would start a block at the start of a line (escapeLineStart). Known, harmless
+// limit: a bare URL can still autolink in a renderer (no image loads).
+const INLINE_MARKUP = /[\\`*[\]~]|(?<![\p{L}\p{N}\p{M}])_|_(?![\p{L}\p{N}\p{M}])/gu;
+export const escapeInline = (s) => String(s).replace(INLINE_MARKUP, (ch) => "\\" + ch);
+
 // What a Markdown renderer would read as HTML in plain text, escaped with "\" so the text
 // shows as typed: a "<" starting a tag or an autolink ("<Media omitted>", "<Sam>", "<b>"),
 // which would vanish, and an "&" starting a character reference ("&lt;", "&amp;"), which

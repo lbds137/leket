@@ -42,7 +42,7 @@
 //   code line's content keeps its tabs, except on a closer-shaped code line), and it keeps
 //   trailing spaces, where python's rstrip drops a hard line break.
 
-import { escapeHeading } from "../../lib/html-md.js";
+import { escapeHeading, escapeInline } from "../../lib/html-md.js";
 import { plural } from "../../lib/plural.js";
 
 const MIME_EXT = { "image/png": ".png", "image/jpg": ".jpg", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp" };
@@ -210,16 +210,11 @@ function plain(v) {
 
 // A flair as one escaped line, or "" when there is none. Richtext wins when it yields text
 // (text parts verbatim, emoji parts as their `:alias:`); else the plain *_flair_text.
-// Flair is free text, so inline markdown is backslash-escaped too, with a small set that
-// keeps links, images and emphasis dead: \ ` * [ ] ~ always, and _ unless both neighbours are
-// letters, digits or combining marks (neither whitespace nor punctuation, so CommonMark never
-// opens or closes emphasis there and `:snoo_joy:` reads as written). The /u flag compares
-// whole code points, so a letter outside the BMP counts too; an emoji is Unicode punctuation
-// (S*) to CommonMark, so an _ beside one stays escaped. ( ) ! # stay raw: inert once [ ] are
-// escaped. Known, harmless limit: a bare URL can still autolink in a renderer (no image loads).
-const FLAIR_ESCAPE = /[\\`*[\]~]|(?<![\p{L}\p{N}\p{M}])_|_(?![\p{L}\p{N}\p{M}])/gu;
+// Flair is free text, so inline markdown is backslash-escaped too, with the small set that
+// keeps links, images and emphasis dead (escapeInline, shared with the YouTube save's
+// comments: the set and its limits are described there).
 function flairLine(v) {
-  return plain(String(v).replace(FLAIR_ESCAPE, (ch) => "\\" + ch)).trim();
+  return plain(escapeInline(v)).trim();
 }
 
 function flairText(text, richtext) {
