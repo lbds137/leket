@@ -3,8 +3,9 @@
 // id>), a server channel or a thread (discord.com/channels/<server id>/<channel id>). Pasted into
 // DevTools (F12 > Console) instead, it works alone and Save downloads the JSON only.
 //
-// Reads only what the Discord page has already loaded while you scroll up; it makes no
-// API calls of its own. A small panel shows the count, the oldest date and roughly how big
+// Reads what the Discord page has already loaded while you scroll up. The one thing it
+// asks Discord for itself is who reacted to each message, at a Save, through the page's
+// own client (nameReactors). A small panel shows the count, the oldest date and roughly how big
 // the attachments are. "Auto-scroll" scrolls up gently, 2-4 s a page with a longer rest
 // every 20 pages, until the start of the conversation, or until the "stop at" date when
 // one is typed in; "start at" names a chunk's newest edge
