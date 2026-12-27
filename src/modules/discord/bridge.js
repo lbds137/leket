@@ -16,6 +16,11 @@
   // a few saves are kept until their export tab is done with them (it may be reloaded)
   const KEEP = 3;
   const held = new Map();
+  // One accepted post per 10 s, as on the Messenger bridge: every post opens a tab, and
+  // any script in the page's world can post, not only the collector. A person's second
+  // Save is taken once the 10 s are over; sooner, the collector tells them to wait.
+  const MIN_GAP_MS = 10 * 1000;
+  let lastPost = -Infinity;
 
   // piece boundaries, never between the two halves of a surrogate pair (an emoji), which
   // the messaging's UTF-8 would turn into two replacement characters
@@ -36,17 +41,33 @@
     if (typeof d.json !== "string" || typeof d.file !== "string") return;
     // left behind by a reload: the new bridge beside it answers, this one stays silent
     if (!window.__leketBridgeAlive()) return;
-    const ack = (ok) => window.postMessage({ type: "leket:ack", id: d.id, ok }, location.origin);
+    const ack = (ok, reason) => window.postMessage({ type: "leket:ack", id: d.id, ok, ...(reason ? { reason } : {}) }, location.origin);
+    // refused before anything is kept or asked of the extension: the collector says to
+    // wait and press Save again, and a save already held is not pushed out
+    const now = Date.now();
+    if (now - lastPost < MIN_GAP_MS) return ack(false, "too-soon");
+    const priorPost = lastPost;
+    lastPost = now;
     const key = crypto.randomUUID();
     held.set(key, { file: d.file, json: d.json, attachments: !!d.attachments, bounds: bounds(d.json) });
-    while (held.size > KEEP) held.delete(held.keys().next().value);
+    let ok = false;
     try {
       const r = await chrome.runtime.sendMessage({ type: "leket:ready", key });
-      ack(!!(r && r.ok));
+      ok = !!(r && r.ok);
     } catch {
-      held.delete(key);
-      ack(false);
+      ok = false;
     }
+    if (ok) {
+      // the oldest saves make room only for one whose export tab is opening
+      while (held.size > KEEP) held.delete(held.keys().next().value);
+    } else {
+      // no tab was opened to read it
+      held.delete(key);
+      // only a handoff that opened a tab counts toward the 10 s (unless a newer post took
+      // the slot since), so Save pressed again after a refusal is taken at once
+      if (lastPost === now) lastPost = priorPost;
+    }
+    ack(ok);
   });
 
   chrome.runtime.onMessage.addListener((msg, sender, reply) => {

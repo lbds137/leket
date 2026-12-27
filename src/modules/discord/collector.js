@@ -1409,7 +1409,9 @@
   }
 
   // true once the bridge says the export tab is opening; false after 5 s without a word, or
-  // at once when Close is confirmed while it waits (cancelHandOver)
+  // at once when Close is confirmed while it waits (cancelHandOver); "too-soon" when the
+  // bridge refuses the post because it took one less than 10 s ago (it takes one per 10 s:
+  // each opens a tab, and any script on the page can post)
   let cancelHandOver = null;
   const handOver = (json) => new Promise((resolve) => {
     if (document.documentElement.dataset.leketBridge !== "1") return resolve(false);
@@ -1422,7 +1424,7 @@
     };
     const onAck = (e) => {
       const d = e.data;
-      if (e.source === window && d && d.type === "leket:ack" && d.id === id) done(!!d.ok);
+      if (e.source === window && d && d.type === "leket:ack" && d.id === id) done(d.ok ? true : d.reason === "too-soon" ? "too-soon" : false);
     };
     const timeout = setTimeout(() => done(false), 5000);
     cancelHandOver = () => done(false);
@@ -1768,6 +1770,17 @@
     // closed while the export tab was being asked: a tab that answered is already opening,
     // but with no answer nothing is downloaded either, as the discard asked
     if (closed) return;
+    if (handedOver === "too-soon") {
+      // The extension is there and working, so nothing is downloaded in the save's place
+      // (a JSON alone would pass for it), and nothing counts as saved: the messages stay
+      // unsaved, and Save pressed again once the 10 s are over takes them.
+      const tooSoon = " — saved less than 10 seconds ago, so this Save did nothing: wait a moment and press Save again";
+      statusHold = { kind: "suffix", text: tooSoon };
+      render();
+      // spoken from the counts, not the line: a pause or rest note may hold the line's end
+      announce(countsText() + tooSoon);
+      return;
+    }
     let where;
     if (handedOver) {
       where = "Handed to the export tab (it opens next to this one)";

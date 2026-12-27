@@ -758,7 +758,9 @@ const sandbox = {
           "__reactFiber$x": { memoizedProps: { message: midMsg }, return: null } }));
         observed.forEach((cb) => cb([{ target: document.body }]));
       }
-      setTimeout(() => listeners.forEach((f) => f({ source: vm.runInContext("window", sandbox), data: { type: "leket:ack", id: data.id, ok: true } })), ackMs);
+      // BRIDGE_ACK=too-soon: the bridge's refusal of a post within 10 s of the last one it took
+      const answer = process.env.BRIDGE_ACK === "too-soon" ? { ok: false, reason: "too-soon" } : { ok: true };
+      setTimeout(() => listeners.forEach((f) => f({ source: vm.runInContext("window", sandbox), data: { type: "leket:ack", id: data.id, ...answer } })), ackMs);
     }
   },
   addEventListener: (type, f) => { if (type === "message") listeners.push(f); },
