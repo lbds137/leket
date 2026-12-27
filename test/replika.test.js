@@ -246,6 +246,30 @@ test("call retries a network error and then throws exactly 'network error', not 
   );
 });
 
+test("call never follows a redirect: the sign-in headers go to the host asked and no other", async () => {
+  // a stand-in that does what fetch does with a 30x: follows it, resending the custom
+  // headers to the new host, unless the call said redirect "error" (then it rejects)
+  const sentTo = [];
+  const redirecting = async (url, init = {}) => {
+    sentTo.push([new URL(url).host, init.headers["x-auth-token"]]);
+    if (init.redirect === "error") throw new TypeError("Failed to fetch");
+    sentTo.push(["elsewhere.example", init.headers["x-auth-token"]]);
+    return reply({ from: "elsewhere" });
+  };
+  for (const [method, body] of [["GET", undefined], ["POST", { ids: ["d1"] }]]) {
+    sentTo.length = 0;
+    await assert.rejects(
+      () => call(REST_URL, { method, body, auth: AUTH, fetchFn: redirecting, sleep: instant }),
+      (e) => e.message === "network error",
+    );
+    assert.deepEqual([...new Set(sentTo.map(([host]) => host))], [new URL(REST_URL).host], method);
+  }
+  // and an ordinary answer is read as before
+  const fn = fakeFetch(() => reply({ hello: "world" }));
+  assert.deepEqual(await call(REST_URL, { auth: AUTH, fetchFn: fn, sleep: instant }), { hello: "world" });
+  assert.equal(fn.calls[0].init.redirect, "error");
+});
+
 test("call sends a POST body as JSON with the content-type, and throws at once on other statuses", async () => {
   const fn = fakeFetch(() => reply([{ id: "d1" }]));
   const out = await call(DAY_URL("2026-02-01"), { method: "POST", body: { ids: ["d1"] }, auth: AUTH, fetchFn: fn, sleep: instant });
