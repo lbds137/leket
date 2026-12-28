@@ -5,7 +5,7 @@ import { createPartDownload } from "../../lib/part.js";
 import { esc } from "../../lib/render.js";
 import { exportStatus, foldName, kindOf, listMedia, messagesOf, readMediaFile, settleMedia } from "./media.js";
 
-const { groupNote, plural, renderMarkdown, sweepNote, unreadCountText, validMediaName, validSaveName } = globalThis.LeketMessengerRead;
+const { plural, renderMarkdown, saveNotes, unreadCountText, validMediaName, validSaveName } = globalThis.LeketMessengerRead;
 
 const $ = (id) => document.getElementById(id);
 const say = (text, cls = "") => { $("status").textContent = text; $("status").className = cls; };
@@ -208,7 +208,7 @@ function partLink(blob, name) {
       }
       // the same lines the Markdown's header carries: the start not reached or a sweep cut
       // short, and the group warning
-      const status = exportStatus({ countsText, badParts: badParts.length, notCaptured: notCaptured.length, notes: [sweepNote(exp), groupNote(exp)] });
+      const status = exportStatus({ countsText, badParts: badParts.length, notCaptured: notCaptured.length, notes: saveNotes(exp) });
       say(status.text, status.cls);
     };
     render();

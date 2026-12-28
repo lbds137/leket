@@ -40,7 +40,7 @@ import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
 
 import {
-  buildExtract, renderMarkdown, baseName, json3ToTranscript, pickCaptionTrack, threadsFromYtDlp,
+  buildExtract, renderMarkdown, saveBase, json3ToTranscript, pickCaptionTrack, threadsFromYtDlp,
 } from "../src/modules/youtube/extract.js";
 import { mergeSaves, render as renderDiscord } from "../src/modules/discord/convert.js";
 import { collect as collectChatgpt, plan as planChatgpt } from "../src/convert/chatgpt.js";
@@ -68,8 +68,8 @@ const SAVED_IMAGE = /^(\d+)\.(jpe?g|png|gif|webp)$/;
 
 const USAGE = `usage: leket youtube <video-url> [--out DIR] [--lang CODE] [--max-comments N]
 
-  Saves <title>-<video id>-transcript-comments.json (youtube-extract/v1) and .md
-  into DIR (default: the current directory), replacing an earlier save of the video.
+  Saves <title>-<video id>-<UTC time>-transcript-comments.json (youtube-extract/v1) and
+  .md into DIR (default: the current directory), beside any earlier save of the video.
   --lang CODE        caption language (default en): a manual track (en, else a regional
                      one such as en-US), then auto
   --max-comments N   fetch up to N comments, replies included, in YouTube's top order
@@ -647,12 +647,12 @@ async function saveInto(dir, url, { lang, maxComments }) {
     // both files are rendered before either is written, so a render error saves nothing
     const json = `${JSON.stringify(extract, null, 2)}\n`;
     const md = renderMarkdown(extract);
-    const base = join(dir, `${baseName(extract.metadata.title, extract.metadata.video_id)}-transcript-comments`);
+    const base = join(dir, `${saveBase(extract.metadata.title, extract.metadata.video_id)}-transcript-comments`);
     const { saved, error } = await writePair(base, json, md);
     if (saved !== "both") {
       process.stderr.write(saved === "json"
-        ? `leket: saved ${base}.json, but the .md couldn't be written (${error}); any .md there is from an earlier save.\n`
-        : `leket: couldn't write the files (${error}); nothing saved, an earlier save is untouched.\n`);
+        ? `leket: saved ${base}.json, but the .md couldn't be written (${error}).\n`
+        : `leket: couldn't write the files (${error}); nothing saved.\n`);
       if (saved === "none") return 1;
     }
     const m = extract.metadata;

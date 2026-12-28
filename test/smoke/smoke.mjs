@@ -152,6 +152,18 @@ const redditGalleryBody = JSON.stringify(postPage({
     f: { status: "valid", m: "image/png", s: { u: SMOKE_IMG_F } },
   },
 }, []));
+// a post whose one image never arrives: the save is cut off while it waits for it
+const REDDIT_CUT = "https://www.reddit.com/r/x/comments/ghi789/a_cut_off_save/";
+const REDDIT_CUT_JSON = "https://www.reddit.com/comments/ghi789.json?raw_json=1&limit=500";
+const SMOKE_IMG_HANG = "https://i.redd.it/smokehang.png";
+const redditCutBody = JSON.stringify(postPage({
+  id: "ghi789",
+  permalink: "/r/x/comments/ghi789/a_cut_off_save/",
+  is_self: false,
+  selftext: "",
+  post_hint: "image",
+  url_overridden_by_dest: SMOKE_IMG_HANG,
+}, []));
 const DISCORD_DM = "https://discord.com/channels/@me/111";
 const ATTACHMENT = "https://cdn.discordapp.com/attachments/1/2/note.txt";
 const ATTACHMENT_BODY = "hello";
@@ -667,6 +679,9 @@ const WEB = new Map([
   [REDDIT_BRANCH_C9, { type: "text/plain", body: "rate limited", status: 429 }],
   [REDDIT_GALLERY, { type: "text/html", body: html("a reddit gallery") }],
   [REDDIT_GALLERY_JSON, { type: "application/json", body: redditGalleryBody }],
+  [REDDIT_CUT, { type: "text/html", body: html("a reddit image post") }],
+  [REDDIT_CUT_JSON, { type: "application/json", body: redditCutBody }],
+  [SMOKE_IMG_HANG, { type: "image/png", body: SMOKE_PNG }],
   [SMOKE_IMG_A, { type: "image/png", body: SMOKE_PNG }],
   [SMOKE_IMG_B, { type: "text/html", body: html("removed") }],
   [SMOKE_IMG_C, { type: "image/png", body: SMOKE_PNG }],
@@ -1262,14 +1277,15 @@ async function scenarios(cdp, downloads) {
       "the popup's result line", 30000);
       check(!line.warn, `reddit save ${round}: the popup reports success (it said: ${line.t})`);
       check(line.t.includes("2 more comments weren't fetched"), `reddit save ${round}: the popup notes unfetched comments (it said: ${line.t})`);
-      // Chrome's own count of finished reddit saves: two per round. The files on disk can't
+      // Chrome's own count of finished reddit saves: three per round (the .md is written twice, first
+      // with the note that the save isn't finished, then without). The files on disk can't
       // show a second round happened — the first left the very same bytes
       const done = await waitFor(() => extEval(`chrome.downloads.search({ filenameRegex: "reddit-abc123", state: "complete" }).then((d) => d.length)`)
-        .then((n) => n >= 2 * round && n), `round ${round}'s two finished downloads`).catch(soft((e) => e.message));
-      check(done === 2 * round, `reddit save ${round}: Chrome finished ${2 * round} reddit downloads so far (${done})`);
+        .then((n) => n >= 3 * round && n), `round ${round}'s three finished downloads`).catch(soft((e) => e.message));
+      check(done === 3 * round, `reddit save ${round}: Chrome finished ${3 * round} reddit downloads so far (${done})`);
       await sleep(200); // a duplicate save would have a moment to land: Chrome's count, read again, still matches
       const settled = await extEval(`chrome.downloads.search({ filenameRegex: "reddit-abc123" }).then((d) => d.length)`);
-      check(settled === 2 * round, `reddit save ${round}: no further reddit download started (${settled} in Chrome's list)`);
+      check(settled === 3 * round, `reddit save ${round}: no further reddit download started (${settled} in Chrome's list)`);
       // its own files only: no scenario's position in the run depends on another's downloads
       const mine = landed().filter((f) => f.startsWith("reddit-abc123"));
       check(JSON.stringify(mine) === JSON.stringify(["reddit-abc123.json", "reddit-abc123.md"]),
@@ -1287,6 +1303,7 @@ async function scenarios(cdp, downloads) {
       }
       if (existsSync(join(downloads, "reddit-abc123.md"))) {
         const md = readFileSync(join(downloads, "reddit-abc123.md"), "utf8");
+        check(md.startsWith("# ") && !md.includes("not finished"), `reddit save ${round}: the md on disk is the finished one, without the note`);
         check(md.includes("followed reply one") && md.includes("followed reply two"),
           `reddit save ${round}: the md includes the followed branch replies`);
         check(md.includes("2 more comments were not fetched"),
@@ -1335,6 +1352,39 @@ async function scenarios(cdp, downloads) {
       check(false, "reddit images: reddit-def456.md exists on disk (missing)");
     }
   });
+
+  // ---- reddit cut off: the worker stopped between the save's files, as Chrome may stop it;
+  // the .md left in Downloads must say so, and saving again must take the note away ----
+  await scenario("reddit cut off", async () => {
+    console.log("smoke: reddit save cut off between its files");
+    const mdPath = join(downloads, "reddit-ghi789.md");
+    HANGS.add(SMOKE_IMG_HANG);
+    await open(REDDIT_CUT);
+    const popup = await clickPopup("Save this post as Markdown");
+    await waitFor(() => requested.includes(SMOKE_IMG_HANG), "the save to wait for the image", 30000);
+    await evalIn(popup.sessionId, "window.close()").catch(() => {});
+    const worker = await target((s) => s.type === "service_worker" && s.url.endsWith("/src/background.js"), "the running worker");
+    await cdp.send("Target.closeTarget", { targetId: worker.targetId });
+    await waitFor(async () => !(await cdp.send("Target.getTargets")).targetInfos.some((t) => t.targetId === worker.targetId), "the worker to stop");
+    // what the save had still to do would now run, if anything were left to run it
+    await releaseHungRequests(cdp);
+    await sleep(500);
+    const mine = landed().filter((f) => f.startsWith("reddit-ghi789"));
+    check(JSON.stringify(mine) === JSON.stringify(["reddit-ghi789.json", "reddit-ghi789.md"]),
+      `reddit cut off: the json and the md are on disk, no image (found: ${mine.join(", ")})`);
+    const cut = existsSync(mdPath) ? readFileSync(mdPath, "utf8") : "";
+    check(cut.startsWith("> **This save is not finished.**") && cut.includes("\n# A post\n"),
+      `reddit cut off: the md opens on the not-finished note, above the post (it starts: ${JSON.stringify(cut.slice(0, 60))})`);
+
+    const again = await clickPopup("Save this post as Markdown");
+    const line = await waitFor(() => evalIn(again.sessionId,
+      `(() => { const p = document.getElementById("card").lastElementChild; const t = p && !p.hidden ? p.textContent : ""; return t && t !== "Working…" ? { t, warn: p.classList.contains("warn") } : false; })()`),
+    "the popup's result line", 30000);
+    check(!line.warn && line.t.includes("The post's image is in reddit-ghi789-images"), `reddit cut off: saving again works, on a new worker (it said: ${line.t})`);
+    const whole = existsSync(mdPath) ? readFileSync(mdPath, "utf8") : "";
+    check(whole.startsWith("# A post\n") && !whole.includes("not finished") && whole.includes("](<reddit-ghi789-images/01.png>)"),
+      `reddit cut off: the finished md has no note and links the image (it starts: ${JSON.stringify(whole.slice(0, 60))})`);
+  }, () => releaseHungRequests(cdp));
 
   // ---- discord: popup -> worker injects -> bridge -> export tab; the zip's first try is
   // cancelled, so the part's link must take a click to save it (the export tab's listener) ----
@@ -2564,6 +2614,7 @@ async function scenarios(cdp, downloads) {
       return !p.hidden && (p.textContent.startsWith("Saved ") || p.className === "warn") && p.textContent; })()`),
     "the youtube page's end line", 30000).catch(soft((e) => e.message));
     check(end.startsWith("Saved "), `youtube: the page saves both files (it said: ${end})`);
+    check(end.includes(": 5 comments, 2 replies, 3 transcript lines."), `youtube: the end line counts what was saved (it said: ${end})`);
     // the overlay's transcript line ends on the result, and the panel fades out once the
     // run is done
     const lines = await overlay;
@@ -3285,6 +3336,8 @@ async function scenarios(cdp, downloads) {
       30000,
     ).catch(soft((e) => e.message));
     check(typeof end === "string" && end.includes("2 messages, 1 photo and 0 videos saved, 2 media items seen but not captured"), `messenger: the export tab reports the saved counts (${end})`);
+    // the harness's export says nothing of its start: the last line must
+    check(typeof end === "string" && end.includes("This save does not say whether the start of the conversation was reached"), `messenger: the export tab's last line ends on the save's own notes (${end})`);
 
     const done = await waitFor(
       () => extEval(`chrome.downloads.search({ filenameRegex: "messenger-smoke-123\\\\.zip$", state: "complete" }).then((d) => d.length)`).then((n) => n >= 1 && n),

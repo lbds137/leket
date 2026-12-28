@@ -123,8 +123,8 @@ export function settleMedia(exp, listed, saved, whyNot, notCaptured, fallback = 
 // Final status line for the Messenger export tab: names unfinished parts with the right
 // pronoun ("it" for 1, "them" for more), or confirms every part is downloaded. Both counts
 // arrive as numbers (the callers pass .length), so defaults cover omission and nothing coerces.
-// `notes` are whole sentences about what the save itself may lack (read.js's sweepNote: the
-// start not reached, a sweep that did not finish); an empty entry is no note. Each is added
+// `notes` are whole sentences about what the save itself may lack (read.js's saveNotes: the
+// start not reached, a sweep that did not finish, a group); an empty entry is no note. Each is added
 // in words and makes the line a warning, so a save that downloaded fine is still not
 // called fine when it may not be the whole conversation.
 export function exportStatus({ countsText, badParts = 0, notCaptured = 0, notes = [] }) {

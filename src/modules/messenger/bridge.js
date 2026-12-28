@@ -11,6 +11,8 @@
   // export tab has opened, never before (a refused handoff leaves the older save readable).
   const held = new Map();
   // One accepted post per 10 s: every post opens a tab, and the page world can post too.
+  // So a page script could hold the slot against the person's own Save (see the Discord
+  // bridge): accepted, since such a script has the page already.
   const MIN_GAP_MS = 10 * 1000;
   let lastPost = -Infinity;
   // the worker's refusal reasons the collector understands; anything else is dropped

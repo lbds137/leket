@@ -263,6 +263,13 @@
       : null;
   }
 
+  // Both, as the Markdown's header and the export tab's last line show them: the start not
+  // reached or a sweep cut short first, then the group; an empty list when there is neither.
+  // Fixed words, so nothing in them needs escaping.
+  function saveNotes(exp) {
+    return [sweepNote(exp), groupNote(exp)].filter(Boolean);
+  }
+
   function renderMarkdown(exp, { timeZone } = {}) {
     const fmt = makeFormatter(timeZone || (exp && exp.time_zone) || "UTC");
     const stampOf = (iso) => {
@@ -314,12 +321,8 @@
 
     const out = [`# ${escapeInline(title).replace(/#/g, "\\#")}`, escapeLine(meta)];
     // a save that stopped short of the start, or whose last sweep did not finish, says so
-    // before anything else (fixed words, so nothing in them needs escaping)
-    const sweep = sweepNote(exp);
-    if (sweep) out.push(sweep);
-    // a group is saved, but unchecked: the reader of the file is told, not only the panel
-    const group = groupNote(exp);
-    if (group) out.push(group);
+    // before anything else; so does a group, which is saved but unchecked
+    out.push(...saveNotes(exp));
     // photos kept at preview size because a full-size decode stalled (counted among the
     // photos shown, so an unsent message's are not): a later save may get them at full size
     const stalledPhotos = messages
@@ -436,7 +439,7 @@
     return phrase ? `, ${phrase} still encrypted (marked "could not be read")` : "";
   }
 
-  const api = { i64, toIso, contentKinds, isCipherText, isSenderlessAdmin, unreadParts, plural, unreadPhrase, unreadCountText, normalize, sweepNote, groupNote, renderMarkdown, safePart, mediaName, validMediaName, validSaveName };
+  const api = { i64, toIso, contentKinds, isCipherText, isSenderlessAdmin, unreadParts, plural, unreadPhrase, unreadCountText, normalize, sweepNote, groupNote, saveNotes, renderMarkdown, safePart, mediaName, validMediaName, validSaveName };
   globalThis.LeketMessengerRead = api;
   if (typeof module === "object" && module) module.exports = api;
 })();

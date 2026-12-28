@@ -9,6 +9,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { ytDlpArgs, ytDlpCommand, reportedTotal, lineKeeper, fetchTranscript, extractFromInfo, isYouTubeUrl, writePair, run, main } from "../bin/leket.js";
+import { saveBase } from "../src/modules/youtube/extract.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const BIN = join(here, "..", "bin", "leket.js");
@@ -167,7 +168,16 @@ test("extractFromInfo: a nonzero yt-dlp exit is partial, with a note, even when 
   assert.equal(ok.partial, false);
 });
 
-const STEM = "a-synthetic-test-video-fakeVid0001-transcript-comments";
+// the save's name: the title and id, the UTC time of the save, then this
+const STEM = /^a-synthetic-test-video-fakeVid0001-\d{4}-\d\d-\d\d-\d{6}Z-transcript-comments$/;
+// the one save in a folder: its path without the ending, both files there and nothing else
+function savedPair(dir) {
+  const files = readdirSync(dir).sort();
+  const base = files[0].replace(/\.json$/, "");
+  assert.match(base, STEM);
+  assert.deepEqual(files, [`${base}.json`, `${base}.md`]);
+  return join(dir, base);
+}
 const VIDEO = "https://www.youtube.com/watch?v=fakeVid0001";
 
 function runBin(args, env = {}) {
@@ -179,14 +189,14 @@ test("leket youtube saves the json and md and exits 0 when the video has no capt
   try {
     const r = runBin(["youtube", VIDEO, "--out", out]);
     assert.equal(r.status, 0, r.stderr);
-    assert.deepEqual(readdirSync(out).sort(), [`${STEM}.json`, `${STEM}.md`]);
-    assert.equal(r.stdout.trim().split("\n").length, 2);
-    const x = JSON.parse(readFileSync(join(out, `${STEM}.json`), "utf8"));
+    const base = savedPair(out);
+    assert.equal(r.stdout, `${base}.json\n${base}.md\n`);
+    const x = JSON.parse(readFileSync(`${base}.json`, "utf8"));
     assert.equal(x.schema, "youtube-extract/v1");
     assert.equal(x.metadata.total_comments_reported, "~5");
     assert.deepEqual(x.comments.map((c) => [c.author, c.replies.length]), [["@gamma", 0], ["@alpha", 1]]);
     assert.match(x.metadata.transcript_note, /no captions in "en"/);
-    assert.match(readFileSync(join(out, `${STEM}.md`), "utf8"), /Comments captured:\*\* 2 top-level \+ 1 replies/);
+    assert.match(readFileSync(`${base}.md`, "utf8"), /Comments captured:\*\* 2 top-level \+ 1 replies/);
     assert.match(r.stderr, /0 transcript segments, 2 comments \+ 1 reply \(YouTube reports ~5\)/);
     // yt-dlp's stdout progress is shown on stderr; stdout holds only the saved paths
     assert.match(r.stderr, /\[youtube\] Downloading ~5 comments/);
@@ -272,7 +282,7 @@ test("leket youtube: a run that saves nothing removes the folders it made for --
     // a run that saves keeps the folder it made
     const saved = runBin(["youtube", VIDEO, "--out", join(out, "made")]);
     assert.equal(saved.status, 0, saved.stderr);
-    assert.deepEqual(readdirSync(join(out, "made")).sort(), [`${STEM}.json`, `${STEM}.md`]);
+    savedPair(join(out, "made"));
   } finally {
     rmSync(out, { recursive: true, force: true });
   }
@@ -331,7 +341,7 @@ test("leket youtube saves and exits 3 when yt-dlp stops partway after writing th
     const r = runBin(["youtube", VIDEO, "--out", out], { FAKE_YTDLP_MODE: "partial" });
     assert.equal(r.status, 3, r.stderr);
     assert.match(r.stderr, /comments: yt-dlp exited 1 after writing the video info/);
-    const x = JSON.parse(readFileSync(join(out, `${STEM}.json`), "utf8"));
+    const x = JSON.parse(readFileSync(`${savedPair(out)}.json`, "utf8"));
     assert.equal(x.comments.length, 2);
   } finally {
     rmSync(out, { recursive: true, force: true });
@@ -378,13 +388,37 @@ test("leket youtube: yt-dlp missing, too old, killed, or handing back a playlist
 test("leket youtube: when the .md can't be written, the .json is kept and the exit is 3; no temp files stay", () => {
   const out = mkdtempSync(join(tmpdir(), "leket-cli-test-"));
   try {
-    mkdirSync(join(out, `${STEM}.md`)); // a directory where the .md goes: its rename fails
+    // a directory where the .md goes makes its rename fail. The name holds the second of
+    // the save, so one stands at every second this run could end in
+    const start = Date.now();
+    const taken = Array.from({ length: 120 }, (_, i) => `${saveBase("A Synthetic Test Video", "fakeVid0001", new Date(start + i * 1000))}-transcript-comments.md`);
+    for (const name of taken) mkdirSync(join(out, name));
     const r = runBin(["youtube", VIDEO, "--out", out]);
     assert.equal(r.status, 3, r.stderr);
-    assert.match(r.stderr, /but the \.md couldn't be written/);
-    assert.equal(r.stdout, join(out, `${STEM}.json`) + "\n");
-    assert.deepEqual(readdirSync(out).sort(), [`${STEM}.json`, `${STEM}.md`]);
-    assert.equal(JSON.parse(readFileSync(join(out, `${STEM}.json`), "utf8")).schema, "youtube-extract/v1");
+    assert.match(r.stderr, /but the \.md couldn't be written \(\w+\)\.\n/);
+    const files = readdirSync(out).filter((f) => !taken.includes(f));
+    assert.equal(files.length, 1, files.join(", "));
+    assert.equal(r.stdout, `${join(out, files[0])}\n`);
+    assert.match(files[0].replace(/\.json$/, ""), STEM);
+    assert.equal(JSON.parse(readFileSync(join(out, files[0]), "utf8")).schema, "youtube-extract/v1");
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test("leket youtube: a second save of one video leaves the first as it was", async () => {
+  const out = mkdtempSync(join(tmpdir(), "leket-cli-test-"));
+  try {
+    assert.equal(runBin(["youtube", VIDEO, "--out", out]).status, 0);
+    const first = savedPair(out);
+    const before = [readFileSync(`${first}.json`, "utf8"), readFileSync(`${first}.md`, "utf8")];
+    // the name holds the time to the second: let the first save's second pass
+    await new Promise((r) => setTimeout(r, 1100));
+    // the later run is the poorer one: yt-dlp stopped partway
+    assert.equal(runBin(["youtube", VIDEO, "--out", out], { FAKE_YTDLP_MODE: "partial" }).status, 3);
+    const files = readdirSync(out);
+    assert.equal(files.length, 4, files.join(", "));
+    assert.deepEqual([readFileSync(`${first}.json`, "utf8"), readFileSync(`${first}.md`, "utf8")], before);
   } finally {
     rmSync(out, { recursive: true, force: true });
   }

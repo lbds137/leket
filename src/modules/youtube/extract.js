@@ -180,6 +180,10 @@ export function buildExtract({ metadata = {}, transcript = [], comments = [], ex
 const oneLine = (s) => escapeInline(String(s ?? "").replace(/\s+/g, " ").trim()).replace(/</g, "&lt;");
 // The same at the start of a line: also what would start a heading, a list or a rule there.
 const firstOnLine = (s) => escapeLineStart(oneLine(s));
+// A web address goes in as a Markdown autolink, <https://…>: nothing inside one is markup,
+// so it needs no backslashes and copies out whole (a video id may hold _ and -). Anything
+// that isn't one address without spaces or angle brackets is only text.
+const address = (s) => (/^https?:\/\/[^\s<>\p{Cc}]+$/iu.test(String(s ?? "")) ? `<${s}>` : oneLine(s));
 
 // The console script's save() layout, from a v1 object.
 export function renderMarkdown(x) {
@@ -187,7 +191,7 @@ export function renderMarkdown(x) {
   const replies = x.comments.reduce((n, c) => n + c.replies.length, 0);
   let md = "# YouTube Video Reference File\n\n> Machine-readable extract (transcript + comments) for AI ingestion.\n\n## Metadata\n\n";
   md += `- **Title:** ${oneLine(m.title)}\n- **Channel:** ${oneLine(m.channel)}\n`;
-  md += `- **URL:** ${oneLine(m.url)}\n- **Total comments (reported):** ${oneLine(m.total_comments_reported)}\n`;
+  md += `- **URL:** ${address(m.url)}\n- **Total comments (reported):** ${oneLine(m.total_comments_reported)}\n`;
   md += `- **Comments captured:** ${m.comments_captured} top-level + ${replies} replies (sorted by likes)\n`;
   md += `- **Transcript segments:** ${m.transcript_segment_count}\n`;
   if (m.transcript_kind) md += `- **Transcript:** ${oneLine(m.transcript_language)} (${oneLine(m.transcript_kind)})\n`;
@@ -224,7 +228,7 @@ export function baseName(title, videoId) {
   return /^[A-Za-z0-9_-]+$/.test(videoId || "") ? `${slug}-${videoId}` : slug;
 }
 
-// The extension's file name, without its ending: baseName, then the UTC date and time of
+// A save's file name, without its ending: baseName, then the UTC date and time of
 // the save to the second (YYYY-MM-DD-HHMMSSZ, as the Etsy and chat-outputs saves are
 // named). A second save of one video lands beside the first instead of replacing it: the
 // later one can be the poorer (comments since deleted, the 15-minute limit, a transcript
@@ -232,6 +236,22 @@ export function baseName(title, videoId) {
 export function saveBase(title, videoId, date = new Date()) {
   const iso = date.toISOString();
   return `${baseName(title, videoId)}-${iso.slice(0, 10)}-${iso.slice(11, 19).replaceAll(":", "")}Z`;
+}
+
+// The two files of the extension's save, as chrome.downloads is asked for them. The name
+// carries the save's time to the second (saveBase), so only a rerun within the same second
+// could meet a taken name (one run takes longer than that); uniquify, as the Replika save
+// pins it, then lands it beside as "(1)": nothing saved earlier is ever replaced.
+export function saveFiles({ metadata = {}, transcript = [], comments = [], date }) {
+  const x = buildExtract({ metadata: { ...metadata, source: "leket-extension" }, transcript, comments });
+  const base = saveBase(metadata.title, metadata.video_id, date);
+  return {
+    base,
+    files: [
+      { filename: `${base}.json`, conflictAction: "uniquify", type: "application/json", text: `${JSON.stringify(x, null, 2)}\n` },
+      { filename: `${base}.md`, conflictAction: "uniquify", type: "text/markdown", text: renderMarkdown(x) },
+    ],
+  };
 }
 
 // The extension page's last line after both files are saved: the counts, then the notes.

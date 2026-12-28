@@ -207,29 +207,20 @@ test("exportStatus: a note about the save (the start not reached) is in the last
   assert.deepEqual(exportStatus({ countsText, notes: [null] }), { text: `Saved ${countsText}. Every part is downloaded.`, cls: "ok" });
 });
 
-test("the export tab hands the save's sweep note to its last line", () => {
-  // export.js is the page's own script (it runs on load, against chrome.*), so its wiring is
-  // pinned by its text here and exercised by the smoke run
-  const page = readFileSync(new URL("../src/modules/messenger/export.js", import.meta.url), "utf8");
-  assert.match(page, /exportStatus\(\{[^}]*\bnotes\b[^}]*\}\)/);
-  assert.match(page, /sweepNote\(exp\)/);
-});
-
-test("a group save's warning reaches the export tab's last line, in words and as a warning", () => {
-  const { groupNote } = sandbox.module.exports;
+test("the notes the export tab's last line ends on: the start not reached, then the group, and none for a whole save", () => {
+  const { groupNote, saveNotes, sweepNote } = sandbox.module.exports;
   const countsText = "3 messages, 0 photos and 0 videos saved, 0 media items seen but not captured";
-  const group = groupNote({ group_warning: true });
-  assert.deepEqual(exportStatus({ countsText, notes: [null, group] }), {
-    text: `Saved ${countsText}. Every part is downloaded. This looks like a group conversation; groups aren't checked yet.`,
-    cls: "warn",
-  });
-  // with the start not reached too: both sentences, the start first
-  const start = "The collection stalled. The start of the conversation was not reached: older messages may be missing.";
-  assert.equal(exportStatus({ countsText, notes: [start, group] }).text, `Saved ${countsText}. Every part is downloaded. ${start} ${group}`);
-  assert.deepEqual(exportStatus({ countsText, notes: [null, groupNote({ group_warning: false })] }).cls, "ok");
-  // the page's own wiring, pinned by its text (see the sweep note's pin above)
-  const page = readFileSync(new URL("../src/modules/messenger/export.js", import.meta.url), "utf8");
-  assert.match(page, /notes: \[sweepNote\(exp\), groupNote\(exp\)\]/);
+  const said = (exp) => exportStatus({ countsText, notes: saveNotes(exp) });
+  const DONE = `Saved ${countsText}. Every part is downloaded.`;
+  const START = "The collection stalled. The start of the conversation was not reached: older messages may be missing.";
+  const GROUP = "This looks like a group conversation; groups aren't checked yet.";
+  const whole = { reached_start: true, sweep_ended: "done", group_warning: false };
+  const short = { ...whole, reached_start: false, sweep_ended: "stalled" };
+  assert.deepEqual([sweepNote(short), groupNote({ group_warning: true })], [START, GROUP]);
+  assert.deepEqual(said(whole), { text: DONE, cls: "ok" });
+  assert.deepEqual(said(short), { text: `${DONE} ${START}`, cls: "warn" });
+  assert.deepEqual(said({ ...whole, group_warning: true }), { text: `${DONE} ${GROUP}`, cls: "warn" });
+  assert.deepEqual(said({ ...short, group_warning: true }), { text: `${DONE} ${START} ${GROUP}`, cls: "warn" });
 });
 
 test("exportStatus defaults both counts to zero when they are omitted", () => {

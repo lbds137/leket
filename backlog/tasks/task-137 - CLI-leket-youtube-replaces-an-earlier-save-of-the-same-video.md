@@ -1,9 +1,10 @@
 ---
 id: TASK-137
 title: 'CLI: leket youtube replaces an earlier save of the same video'
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-27T19:27:52Z'
+updated_date: '2026-12-28T04:57:03Z'
 labels:
   - cli
   - data
@@ -32,6 +33,14 @@ Open question for the owner: whether scripts rely on the fixed name, as they do 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The owner has said whether the fixed file name is relied on
-- [ ] #2 Either a second run keeps the first run's files, or the card records why it does not
+- [x] #1 The owner has said whether the fixed file name is relied on
+- [x] #2 Either a second run keeps the first run's files, or the card records why it does not
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+The owner left the open question to a search: this repo and the other local projects were searched for the file name and for the command. Only notes and earlier saves mention them; no script, service or tool reads the fixed name. So the name may change.
+
+Fixed in 0.26.8: the command line puts the UTC time of the save in the name, as the extension does (the same function builds both), so a second run lands beside the first. A test runs it twice, the second time stopping partway, and finds the first files unchanged.
+<!-- SECTION:NOTES:END -->

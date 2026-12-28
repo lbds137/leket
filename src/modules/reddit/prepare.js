@@ -1,14 +1,15 @@
 // The reddit save's prepare half, and the only code the offscreen document runs: fetches
 // the post's .json with the browser's own login riding along, follows collapsed "more"
 // comment branches up to REDDIT_MAX_MORE_FETCHES extra signed-in .json fetches, validates,
-// renders to Markdown (md.js) and makes two blobs — the json and its .md.
+// renders to Markdown (md.js) and makes three blobs: the json, its .md, and the .md headed
+// by the note that the save is not finished, which is on disk until the rest is (download.js).
 // chrome.runtime is the only extension API an offscreen document gets, so
 // this file must never reach for the downloads API — a test pins that — and the worker
 // downloads the blob it returns (same extension origin). The document stays open until
 // the worker asks it to revoke a settled blob; closing it could kill a download still
 // reading one. old.reddit advice stays advice in the error text — never an auto-retry.
 import { POST_PATHNAME } from "../registry.js";
-import { render, notFetched, postOf, images, imageFileName } from "./md.js";
+import { render, notFetched, postOf, images, imageFileName, unfinishedNote } from "./md.js";
 import {
   MEDIA_CAP_MB, MAX_MEDIA_BYTES,
   REDDIT_JSON_CAP_MB, REDDIT_MAX_MORE_FETCHES, REDDIT_MORE_PAUSE_MS, REDDIT_MORE_BUDGET_MS,
@@ -891,6 +892,7 @@ export async function preparePostJson(tabUrl, {
     name: `reddit-${id[1]}.json`,
     mdUrl: URL.createObjectURL(new Blob([mdText], { type: "text/markdown" })),
     mdName: `reddit-${id[1]}.md`,
+    draftUrl: URL.createObjectURL(new Blob([unfinishedNote(id[1]), mdText], { type: "text/markdown" })),
     notFetched: nf,
   };
 }
