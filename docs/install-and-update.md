@@ -27,6 +27,34 @@ Leket keeps two things in Chrome's extension storage:
 
 Removing Leket from Chrome erases both. Your saved files stay where they are, but without the history the next Play Books export starts over.
 
+## Which sites Leket can reach
+
+When you load Leket, Chrome gives it access to the sites below, all at once. Chrome grants a whole site at a time: it ignores the path in a permission, so Leket can't ask for only the Messenger part of Facebook. What Leket does there is narrower than what Chrome allows, and it starts nothing on a site until you click its button.
+
+- `discord.com`: reads the conversation in the open tab.
+- `cdn.discordapp.com`: downloads attachments, custom emoji and profile pictures for a Discord save.
+- `media.discordapp.net`: downloads attachments and sticker pictures for a Discord save.
+- `www.messenger.com`: reads the conversation in the open tab, with its photos and videos.
+- `www.facebook.com`: the same, for conversations at `facebook.com/messages`. Chrome grants all of Facebook; Leket's button works only on a conversation there.
+- `www.reddit.com`: loads the post you save and its comments.
+- `old.reddit.com`: the same, when the post is open on old Reddit.
+- `i.redd.it`: downloads a post's images.
+- `preview.redd.it`: downloads a post's images.
+- `external-preview.redd.it`: downloads a post's images.
+- `claude.ai`: lists and saves your sessions and chat files, and renames, archives or deletes the sessions you pick.
+- `www.etsy.com`: reads your conversations and the list of them in your inbox.
+- `www.youtube.com`: opens the transcript and loads the comments in the video's tab.
+- `play.google.com`: goes through your library at `play.google.com/books` and presses Export. Chrome grants all of Google Play; Leket works only on the Books pages.
+- `books.google.com`: downloads the files of books you bought, mostly `.acsm` tickets.
+- `my.replika.com`: reads your sign-in from the open tab, then your diary and memories.
+- `my.replika.ai`: asks for older memories and for the addresses of pictures. If your open Replika tab is on this address, your sign-in is read from there.
+- `s3-us-west-1.amazonaws.com`: downloads Replika's pictures. This is a shared Amazon file host, so Chrome's grant covers other companies' public files there too; Leket checks each address and downloads only from Replika's own folder (`replika-content-images`).
+- `luka-user-media.s3.us-west-1.amazonaws.com`: downloads Replika's pictures from its second file host.
+
+Your Replika chats come over a live connection to `ws.replika.com`, which needs no permission in Chrome.
+
+To take a site away from Leket, open `chrome://extensions`, click **Details** on Leket's card and change **Site access**. A save on that site then stops working.
+
 ## Updating from old versions
 
 **Updating from before 0.6.0:** 0.6.0 added permission to fetch Replika's diary pictures from their Amazon S3 file hosts (`s3-us-west-1.amazonaws.com` and `luka-user-media.s3.us-west-1.amazonaws.com`). If Chrome turns Leket off after the update or asks about the new permission, accept it, or open `chrome://extensions` and switch Leket back on.

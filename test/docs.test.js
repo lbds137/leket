@@ -36,6 +36,17 @@ test("the README's Good to know says a save holds other people's names, messages
   for (const word of ["names", "messages", "pictures"]) assert.ok(bullet.includes(word), `${word} in: ${bullet}`);
 });
 
+// Chrome grants every host at install, so the page explains each one, and only those
+test("docs/install-and-update.md has one line for each host the manifest asks for", () => {
+  const doc = read("docs/install-and-update.md");
+  const start = doc.indexOf("## Which sites Leket can reach");
+  assert.ok(start >= 0, "the section on sites");
+  const section = doc.slice(start, doc.indexOf("\n## ", start + 1));
+  const listed = [...section.matchAll(/^- `([^`]+)`: \S/gm)].map((m) => m[1]);
+  const hosts = JSON.parse(read("manifest.json")).host_permissions.map((p) => p.replace(/^\w+:\/\//, "").split("/")[0]);
+  assert.deepEqual(listed, hosts);
+});
+
 test("every `leket convert` format is in docs/command-line.md", () => {
   const cli = read("bin/leket.js");
   const start = cli.indexOf("async function convertMain");
