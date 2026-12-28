@@ -128,8 +128,9 @@ export const MODULES = [
     id: "replika",
     // any page on my.replika.com or my.replika.ai: the module's page reads the sign-in
     // from the matched tab's localStorage (readReplikaAuth via chrome.scripting) and
-    // runs the history socket and every REST fetch from its own page, where the
-    // manifest's host permissions carry them. The open carries the tab id as a query.
+    // runs the history socket (which needs no permission) and every REST fetch from its
+    // own page, where the manifest's host permissions carry them. The open carries the tab
+    // id as a query.
     matches: (url) => {
       try {
         const u = new URL(url);
@@ -149,7 +150,8 @@ export const MODULES = [
     matches: (url) => {
       try {
         const u = new URL(url);
-        return u.hostname === "www.etsy.com" || u.hostname === "etsy.com";
+        // www only: etsy.com answers every address with a redirect there, so no tab rests on it
+        return u.hostname === "www.etsy.com";
       } catch {
         return false;
       }

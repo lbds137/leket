@@ -391,10 +391,9 @@ test("outputName carries UTC date and time to the second (YYYY-MM-DD-HHMMSSZ)", 
   assert.ok(b > a, `${b} sorts after ${a}`);
 });
 
-test("the registry matches etsy.com on any path, and nothing else", () => {
+test("the registry matches www.etsy.com on any path, and nothing else", () => {
   assert.equal(match("https://www.etsy.com/messages/123").id, "etsy");
   assert.equal(match("https://www.etsy.com/").id, "etsy");
-  assert.equal(match("https://etsy.com/x").id, "etsy");
   assert.equal(match("https://ebay.com/"), null);
 });
 
@@ -408,9 +407,11 @@ test("the manifest carries the etsy host permission", () => {
   assert.ok(manifest.host_permissions.includes("https://www.etsy.com/*"));
 });
 
-test("the manifest grants the bare etsy.com host the registry already matches", () => {
+// etsy.com only redirects to www.etsy.com, so it is neither granted nor matched
+test("the bare etsy.com host is not granted, and the registry does not match it", () => {
   const manifest = JSON.parse(readFileSync(new URL("../manifest.json", import.meta.url), "utf8"));
-  assert.ok(manifest.host_permissions.includes("https://etsy.com/*"));
+  assert.ok(!manifest.host_permissions.includes("https://etsy.com/*"));
+  assert.equal(match("https://etsy.com/messages/1"), null);
 });
 
 test("the etsy open carries the matched tab's id as a query; a tabless call opens the page bare", async () => {

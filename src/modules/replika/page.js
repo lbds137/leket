@@ -3,7 +3,8 @@
 // and the problems list. Like the claude-chat page, it does NOT fetch my.replika.com
 // as the matched tab: it injects readReplikaAuth into the tab the popup matched (the
 // probe reads that tab's localStorage) and runs every fetch and the WebSocket from
-// here, where the manifest's host permissions carry them. Nothing here is ever
+// here, where the manifest's host permissions carry the fetches (the WebSocket needs none:
+// checked in Chromium 160, TASK-135). Nothing here is ever
 // console.log'd: the save's rule is that credentials never reach a console.
 import { match } from "../registry.js";
 import { readReplikaAuth } from "./api.js";
