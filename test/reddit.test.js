@@ -186,8 +186,8 @@ test("the prepared md is exactly render() over the fetched post page", async () 
   ]));
   const { fetch } = okFetch(body);
   const realCreate = URL.createObjectURL;
-  const blobs = [];
-  URL.createObjectURL = (b) => { blobs.push(b); return realCreate(b); };
+  const blobs = new Map(); // address -> blob
+  URL.createObjectURL = (b) => { const url = realCreate(b); blobs.set(url, b); return url; };
   let prep;
   try {
     prep = await preparePostJson("https://www.reddit.com/r/x/comments/abc123/t/", { fetch });
@@ -195,8 +195,8 @@ test("the prepared md is exactly render() over the fetched post page", async () 
     URL.createObjectURL = realCreate;
   }
   assert.equal(prep.mdName, "reddit-abc123.md");
-  const mdBlob = blobs.find((b) => b && b.type === "text/markdown");
-  assert.ok(mdBlob, "a text/markdown blob was created");
+  const mdBlob = blobs.get(prep.mdUrl);
+  assert.equal(mdBlob.type, "text/markdown");
   assert.equal(await mdBlob.text(), render(JSON.parse(body)));
 });
 
@@ -358,8 +358,8 @@ test("preparePostJson follows collapsed t1 branches and nested depth cuts, dedup
     throw new Error(`unexpected url: ${url}`);
   };
   const realCreate = URL.createObjectURL;
-  const blobs = [];
-  URL.createObjectURL = (b) => { blobs.push(b); return realCreate(b); };
+  const blobs = new Map(); // address -> blob
+  URL.createObjectURL = (b) => { const url = realCreate(b); blobs.set(url, b); return url; };
   let prep;
   try {
     prep = await preparePostJson("https://old.reddit.com/r/x/comments/abc123/a_post/", {
@@ -382,8 +382,8 @@ test("preparePostJson follows collapsed t1 branches and nested depth cuts, dedup
   assert.deepEqual(sleeps, [50], "pause runs between consecutive branch fetches, not before the first");
   assert.deepEqual(prep.notFetched, { count: 0, atLeast: false });
 
-  const jsonBlob = blobs.find((b) => b && b.type === "application/json");
-  const mdBlob = blobs.find((b) => b && b.type === "text/markdown");
+  const jsonBlob = blobs.get(prep.url);
+  const mdBlob = blobs.get(prep.mdUrl);
   const savedJson = JSON.parse(await jsonBlob.text());
   const savedMd = await mdBlob.text();
   assert.equal(savedMd, render(savedJson), "md blob matches render() over the merged json blob");
@@ -978,16 +978,16 @@ test("followMore merges incoming more markers on duplicate comments, guards nest
       throw new Error(`unexpected url: ${url}`);
     };
     const realCreate = URL.createObjectURL;
-    const blobs = [];
-    URL.createObjectURL = (b) => { blobs.push(b); return realCreate(b); };
+    const blobs = new Map(); // address -> blob
+    URL.createObjectURL = (b) => { const url = realCreate(b); blobs.set(url, b); return url; };
     let prep;
     try {
       prep = await preparePostJson("https://www.reddit.com/r/x/comments/abc123/a_post/", { fetch, morePauseMs: 0 });
     } finally {
       URL.createObjectURL = realCreate;
     }
-    const savedJson = JSON.parse(await blobs.find((b) => b.type === "application/json").text());
-    const savedMd = await blobs.find((b) => b.type === "text/markdown").text();
+    const savedJson = JSON.parse(await blobs.get(prep.url).text());
+    const savedMd = await blobs.get(prep.mdUrl).text();
     assert.equal(savedMd, render(savedJson), "JSON and MD blobs agree after merge-only parent fetch + 429");
     assert.ok(savedMd.includes("new deep reply under b"), "MD includes merged deeper reply");
     const bKids = savedJson[1].data.children[0].data.replies.data.children[0].data.replies.data.children;
@@ -1368,7 +1368,7 @@ test("a save whose second download never settles leaves the .md that says it is 
   };
 
   const [hung, hungSave] = run((c) => (c.url === prep.url ? "in_progress" : "complete"));
-  while (hung.calls.length < 2) await new Promise((r) => setImmediate(r));
+  for (let i = 0; i < 100 && hung.calls.length < 2; i++) await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r));
   assert.deepEqual(urls(hung), [prep.draftUrl, prep.url], "the save waits on the json");
   await land(hung);
@@ -1405,11 +1405,12 @@ test("a file that fails, is refused or gets no word ends the save: it is named, 
   const FAILED = (name) => `Chrome didn't complete the save of ${name} — check Chrome's downloads, then click Save again.`;
   const QUIET = (name) => `No word from Chrome on ${name} for a long while, so the save stopped there — check Chrome's downloads, then click Save again.`;
   const NOTE = " Until then, reddit-abc123.md says the save isn't finished.";
-  for (const [url, name, before, after, note] of [
-    // nothing landed yet, so whatever an earlier save left is untouched: no word on a note
-    ["blob:draft", "reddit-abc123.md", [], ["blob:json", "blob:md"], ""],
+  for (const [url, name, before, after, note, quietNote = note] of [
+    // a draft that failed left whatever an earlier save wrote: no word on a note
+    ["blob:draft", "reddit-abc123.md", [], ["blob:json", "blob:md"], "", " If it lands after all, it says the save isn't finished."],
     ["blob:json", "reddit-abc123.json", ["blob:draft"], ["blob:md"], NOTE],
-    ["blob:md", "reddit-abc123.md", ["blob:draft", "blob:json"], [], NOTE],
+    ["blob:md", "reddit-abc123.md", ["blob:draft", "blob:json"], [], NOTE,
+      " If it lands after all, the save is finished; until then, reddit-abc123.md says it isn't finished."],
   ]) {
     for (const how of ["interrupted", "refused", "in_progress"]) {
       const dl = scriptedDownloads({
@@ -1424,7 +1425,7 @@ test("a file that fails, is refused or gets no word ends the save: it is named, 
           onSettled: (f) => freed.push(f.url),
           images: url === "blob:json" ? imagesOf(1, { fetchImage: async () => { fetched += 1; } }) : undefined,
         }),
-        { message: (how === "in_progress" ? QUIET : FAILED)(name) + note },
+        { message: how === "in_progress" ? QUIET(name) + quietNote : FAILED(name) + note },
         `${url} ${how}`,
       );
       assert.equal(fetched, 0, "no image is fetched for a save that is over");

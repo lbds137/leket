@@ -47,8 +47,16 @@ export async function downloadPrepared(downloads, { draft, json, md }, { timeout
     const saved = await download(file);
     if (saved === true) return;
     for (const r of rest) onSettled(r);
-    throw new Error(`${saved === null ? `No word from Chrome on ${file.name} for a long while, so the save stopped there` : `Chrome didn't complete the save of ${file.name}`}`
-      + " — check Chrome's downloads, then click Save again."
+    const { name } = file;
+    if (saved === null) {
+      // it may still land after this: as the draft it brings the note, as the last .md it
+      // completes the save
+      const late = file === draft ? ` If it lands after all, it says the save isn't finished.`
+        : file === json ? ` Until then, ${md.name} says the save isn't finished.`
+          : ` If it lands after all, the save is finished; until then, ${name} says it isn't finished.`;
+      throw new Error(`No word from Chrome on ${name} for a long while, so the save stopped there — check Chrome's downloads, then click Save again.${late}`);
+    }
+    throw new Error(`Chrome didn't complete the save of ${name} — check Chrome's downloads, then click Save again.`
       + (file === draft ? "" : ` Until then, ${md.name} says the save isn't finished.`));
   };
 
