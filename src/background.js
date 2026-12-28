@@ -151,10 +151,11 @@ const redditSave = async (tabUrl) => {
     },
   } : undefined;
   try {
-    const done = await downloadPrepared(chrome.downloads, [
-      { url: prep.url, name: prep.name },
-      { url: prep.mdUrl, name: prep.mdName },
-    ], {
+    const done = await downloadPrepared(chrome.downloads, {
+      draft: { url: prep.draftUrl, name: prep.mdName },
+      json: { url: prep.url, name: prep.name },
+      md: { url: prep.mdUrl, name: prep.mdName },
+    }, {
       notFetched: prep.notFetched,
       images,
       onSettled: (file) => chrome.runtime.sendMessage({ type: "leket:reddit-save-revoke", url: file.url }).catch(() => {}),

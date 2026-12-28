@@ -752,3 +752,7 @@ export function render(data, saved = {}, folderRel = "", nf = notFetched(data)) 
   if (out.length === before) out.push("*(no comments)*");
   return out.join("\n").trimEnd() + "\n";
 }
+
+// The head of the .md a save writes first (download.js) and replaces last: only a save cut
+// off in between leaves it, in a file that would otherwise look finished.
+export const unfinishedNote = (id) => `> **This save is not finished.** Leket takes this note out when it is. If the note stays, the save was cut off: \`reddit-${id}.json\` or the images may be missing, or left from an earlier save. Open the post and save it again.\n\n`;

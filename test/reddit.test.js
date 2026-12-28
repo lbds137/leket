@@ -1,5 +1,5 @@
 // The reddit save across its homes: preparePostJson (offscreen document: fetch,
-// validate, render to Markdown, two blobs) against stubbed fetch; downloadPrepared
+// validate, render to Markdown, three blobs) against stubbed fetch; downloadPrepared
 // (worker: chrome.downloads, one file after the other) against a stubbed downloads
 // API; the popup command and the worker relay against a stubbed chrome. The prepare
 // half makes one fetch of the post's .json with the browser's own login riding along,
@@ -1287,194 +1287,192 @@ test("isPrivateHost classifies normalized WHATWG URL hostnames", () => {
   }
 });
 
-// --- downloadPrepared: the worker's half (chrome.downloads lives here), two files
-// --- (json first, md second), downloaded one after the other
+// --- downloadPrepared: the worker's half (chrome.downloads lives here): the draft .md
+// --- first, then the json, the images and the finished .md, one after the other
 
-const twoFiles = [
-  { url: "blob:json", name: "reddit-abc123.json" },
-  { url: "blob:md", name: "reddit-abc123.md" },
-];
+const threeFiles = {
+  draft: { url: "blob:draft", name: "reddit-abc123.md" },
+  json: { url: "blob:json", name: "reddit-abc123.json" },
+  md: { url: "blob:md", name: "reddit-abc123.md" },
+};
 
-test("both files settle: they download in order, saveAs pinned off, and each settles its own revoke", async () => {
-  const settledFiles = [];
-  const done = await downloadPrepared(workerDownloads, twoFiles, { onSettled: (f) => settledFiles.push(f) });
+// a downloads stub scripted by request: download() can throw synchronously, each download
+// ends as stateFor says ("in_progress" gives no word), and the test can fire a late end
+const scriptedDownloads = ({ throwFor = () => false, stateFor = () => "complete" } = {}) => {
+  const dl = {
+    calls: [],
+    listeners: new Set(),
+    download(opts) {
+      if (throwFor(opts)) throw new Error("Invalid filename");
+      dl.calls.push(opts);
+      return Promise.resolve(dl.calls.length);
+    },
+    search: async ({ id }) => [{ state: stateFor(dl.calls[id - 1]) }],
+    onChanged: {
+      addListener: (fn) => dl.listeners.add(fn),
+      removeListener: (fn) => dl.listeners.delete(fn),
+    },
+    fire: (id, state) => { for (const fn of [...dl.listeners]) fn({ id, state: { current: state } }); },
+  };
+  return dl;
+};
+const urls = (dl) => dl.calls.map((c) => c.url);
+const SAVED = "Saved reddit-abc123.json and reddit-abc123.md to Downloads.";
+const imagesOf = (n, over = {}) => ({
+  list: Array.from({ length: n }, (_, i) => ({ n: i + 1 })),
+  folder: "reddit-abc123-images",
+  fetchImage: async (i) => ({ ok: true, url: `blob:img${i}`, name: `0${i}.png` }),
+  renderMd: async () => ({ url: "blob:md-new", name: "reddit-abc123.md" }),
+  ...over,
+});
+
+test("the files download in order, the draft .md first and the finished one over it, saveAs pinned off, each freed when it ends", async () => {
+  const dl = scriptedDownloads();
+  const freed = [];
+  const done = await downloadPrepared(dl, threeFiles, { onSettled: (f) => freed.push(f) });
   // overwrite, not Chrome's default uniquify: a re-save must update the one file the
-  // CLI's canonical name points at, never park a stale (1) copy beside it
-  assert.deepEqual(workerDownloads.calls, [
+  // CLI's canonical name points at, never park a stale (1) copy beside it, and the
+  // finished .md must take its draft's place
+  assert.deepEqual(dl.calls, [
+    { url: "blob:draft", filename: "reddit-abc123.md", saveAs: false, conflictAction: "overwrite" },
     { url: "blob:json", filename: "reddit-abc123.json", saveAs: false, conflictAction: "overwrite" },
     { url: "blob:md", filename: "reddit-abc123.md", saveAs: false, conflictAction: "overwrite" },
   ]);
-  assert.equal(done.settled, true);
-  assert.equal(done.message, "Saved reddit-abc123.json and reddit-abc123.md to Downloads.");
-  assert.deepEqual(settledFiles, twoFiles);
-  workerDownloads.calls.length = 0;
+  assert.equal(done.message, SAVED);
+  assert.deepEqual(freed, [threeFiles.draft, threeFiles.json, threeFiles.md]);
+});
+
+test("a save whose second download never settles leaves the .md that says it is not finished", async () => {
+  // the disk as Chrome would leave it: a finished download puts its blob's text under its
+  // name. The worker is stopped while the json is on its way, so nothing after it runs
+  const made = new Map();
+  const realCreate = URL.createObjectURL;
+  URL.createObjectURL = (b) => { const u = realCreate(b); made.set(u, b); return u; };
+  let prep;
+  try {
+    prep = await preparePostJson("https://www.reddit.com/r/x/comments/abc123/t/", { fetch: okFetch().fetch });
+  } finally {
+    URL.createObjectURL = realCreate;
+  }
+  const disk = {};
+  const files = {
+    draft: { url: prep.draftUrl, name: prep.mdName },
+    json: { url: prep.url, name: prep.name },
+    md: { url: prep.mdUrl, name: prep.mdName },
+  };
+  const land = async (dl) => { for (const c of dl.calls) if (dl.ended(c)) disk[c.filename] = await made.get(c.url).text(); };
+  const run = (stateFor, opts) => {
+    const dl = scriptedDownloads({ stateFor });
+    dl.ended = (c) => stateFor(c) === "complete";
+    return [dl, downloadPrepared(dl, files, opts)];
+  };
+
+  const [hung, hungSave] = run((c) => (c.url === prep.url ? "in_progress" : "complete"));
+  while (hung.calls.length < 2) await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(urls(hung), [prep.draftUrl, prep.url], "the save waits on the json");
+  await land(hung);
+  assert.deepEqual(Object.keys(disk), ["reddit-abc123.md"]);
+  assert.match(disk["reddit-abc123.md"], /^> \*\*This save is not finished\.\*\* .*`reddit-abc123\.json`/);
+  assert.ok(disk["reddit-abc123.md"].includes("\n\n# A post\n"), "the post's text is already there, under the note");
+
+  // the finished save of the same post: the same .md without the note
+  const [whole, done] = run(() => "complete");
+  await done;
+  await land(whole);
+  assert.deepEqual(Object.keys(disk).sort(), ["reddit-abc123.json", "reddit-abc123.md"]);
+  assert.match(disk["reddit-abc123.md"], /^# A post\n/);
+  assert.doesNotMatch(disk["reddit-abc123.md"], /not finished/);
+  // end the hung save too: its own timer would keep the process alive
+  hung.fire(2, "interrupted");
+  await assert.rejects(hungSave, /reddit-abc123\.md says the save isn't finished/);
 });
 
 test("downloadPrepared appends the notFetched note when the count is > 0 and keeps the message unchanged for 0 or undefined", async () => {
-  const three = await downloadPrepared(workerDownloads, twoFiles, { notFetched: { count: 3, atLeast: false } });
-  assert.equal(three.message, "Saved reddit-abc123.json and reddit-abc123.md to Downloads. 3 more comments weren't fetched — the .md links to them on reddit.");
-  const one = await downloadPrepared(workerDownloads, twoFiles, { notFetched: { count: 1, atLeast: false } });
-  assert.equal(one.message, "Saved reddit-abc123.json and reddit-abc123.md to Downloads. 1 more comment wasn't fetched — the .md links to them on reddit.");
-  const floor = await downloadPrepared(workerDownloads, twoFiles, { notFetched: { count: 4, atLeast: true } });
-  assert.equal(floor.message, "Saved reddit-abc123.json and reddit-abc123.md to Downloads. At least 4 more comments weren't fetched — the .md links to them on reddit.");
-  const zero = await downloadPrepared(workerDownloads, twoFiles, { notFetched: { count: 0, atLeast: false } });
-  assert.equal(zero.message, "Saved reddit-abc123.json and reddit-abc123.md to Downloads.");
-  const undef = await downloadPrepared(workerDownloads, twoFiles, {});
-  assert.equal(undef.message, "Saved reddit-abc123.json and reddit-abc123.md to Downloads.");
-  workerDownloads.calls.length = 0;
-});
-
-test("a first download Chrome refuses to start says so, skips the second file, and frees its blob too", async () => {
-  workerDownloads.download = async (opts) => { workerDownloads.calls.push(opts); throw new Error("URL length exceeds kMaxURLChars"); };
-  const settledNames = [];
-  let threw = null;
-  try {
-    await downloadPrepared(workerDownloads, twoFiles, { onSettled: (f) => settledNames.push(f.name) });
-  } catch (e) {
-    threw = e;
+  for (const [notFetched, tail] of [
+    [{ count: 3, atLeast: false }, " 3 more comments weren't fetched — the .md links to them on reddit."],
+    [{ count: 1, atLeast: false }, " 1 more comment wasn't fetched — the .md links to them on reddit."],
+    [{ count: 4, atLeast: true }, " At least 4 more comments weren't fetched — the .md links to them on reddit."],
+    [{ count: 0, atLeast: false }, ""],
+    [undefined, ""],
+  ]) {
+    const done = await downloadPrepared(scriptedDownloads(), threeFiles, { notFetched });
+    assert.equal(done.message, SAVED + tail);
   }
-  workerDownloads.download = async (opts) => { workerDownloads.calls.push(opts); return workerDownloads.calls.length; };
-  assert.match(threw && threw.message || "", /Chrome didn't complete the save of reddit-abc123\.json/);
-  assert.equal(workerDownloads.calls.length, 1, "the .md was never passed to downloads.download");
-  // the skip is over for good: nothing will ever read the md blob, so it is revoked
-  // alongside the json's — a refused save must not leak it in the offscreen document
-  assert.deepEqual(settledNames, ["reddit-abc123.json", "reddit-abc123.md"]);
-  workerDownloads.calls.length = 0;
 });
 
-test("an interrupted second file names the .md, after the json settled", async () => {
-  workerDownloads.endState = "interrupted";
-  const realSearch = workerDownloads.search;
-  let searches = 0;
-  workerDownloads.search = async () => { searches += 1; return [{ state: searches === 1 ? "complete" : "interrupted" }]; };
-  const settledNames = [];
-  let threw = null;
-  try {
-    await downloadPrepared(workerDownloads, twoFiles, { onSettled: (f) => settledNames.push(f.name) });
-  } catch (e) {
-    threw = e;
+test("a file that fails, is refused or gets no word ends the save: it is named, nothing after it starts, and no blob is left behind", async () => {
+  const FAILED = (name) => `Chrome didn't complete the save of ${name} — check Chrome's downloads, then click Save again.`;
+  const QUIET = (name) => `No word from Chrome on ${name} for a long while, so the save stopped there — check Chrome's downloads, then click Save again.`;
+  const NOTE = " Until then, reddit-abc123.md says the save isn't finished.";
+  for (const [url, name, before, after, note] of [
+    // nothing landed yet, so whatever an earlier save left is untouched: no word on a note
+    ["blob:draft", "reddit-abc123.md", [], ["blob:json", "blob:md"], ""],
+    ["blob:json", "reddit-abc123.json", ["blob:draft"], ["blob:md"], NOTE],
+    ["blob:md", "reddit-abc123.md", ["blob:draft", "blob:json"], [], NOTE],
+  ]) {
+    for (const how of ["interrupted", "refused", "in_progress"]) {
+      const dl = scriptedDownloads({
+        throwFor: (c) => how === "refused" && c.url === url,
+        stateFor: (c) => (c.url === url ? how : "complete"),
+      });
+      const freed = [];
+      let fetched = 0;
+      await assert.rejects(
+        downloadPrepared(dl, threeFiles, {
+          timeout: 5,
+          onSettled: (f) => freed.push(f.url),
+          images: url === "blob:json" ? imagesOf(1, { fetchImage: async () => { fetched += 1; } }) : undefined,
+        }),
+        { message: (how === "in_progress" ? QUIET : FAILED)(name) + note },
+        `${url} ${how}`,
+      );
+      assert.equal(fetched, 0, "no image is fetched for a save that is over");
+      assert.deepEqual(urls(dl), how === "refused" ? before : [...before, url], `${url} ${how}: nothing after it was started`);
+      if (how === "in_progress") {
+        // it may still be reading its blob: freed when it ends, however late
+        assert.deepEqual(freed, [...before, ...after], `${url}: a download still going keeps its blob`);
+        dl.fire(before.length + 1, "complete");
+        assert.deepEqual(freed, [...before, ...after, url], `${url}: its late end frees it, once`);
+      } else {
+        assert.deepEqual(freed, [...before, url, ...after], `${url} ${how}`);
+      }
+    }
   }
-  workerDownloads.search = realSearch;
-  workerDownloads.endState = "complete";
-  // nothing was still saving when the .md failed, so the message is exactly the
-  // single-file failure — byte-pinned, so a changed trailing clause cannot slip through
-  assert.equal(threw && threw.message || "", "Chrome didn't complete the save of reddit-abc123.md — check Chrome's downloads, then click Save again.");
-  // an interrupted download is over for good too: its blob may be revoked like a settled one's
-  assert.deepEqual(settledNames, ["reddit-abc123.json", "reddit-abc123.md"]);
 });
 
-test("a failed save after a timed-out one names both files: the failure and the one still saving", async () => {
-  workerDownloads.endState = "in_progress";
-  const realSearch = workerDownloads.search;
-  let searches = 0;
-  workerDownloads.search = async () => { searches += 1; return [{ state: searches === 1 ? "in_progress" : "interrupted" }]; };
-  const settledNames = [];
-  let threw = null;
-  try {
-    await downloadPrepared(workerDownloads, twoFiles, { timeout: 5, onSettled: (f) => settledNames.push(f.name) });
-  } catch (e) {
-    threw = e;
-  }
-  workerDownloads.search = realSearch;
-  workerDownloads.endState = "complete";
-  assert.equal(threw && threw.message,
-    "Chrome didn't complete the save of reddit-abc123.md; reddit-abc123.json is still saving, unconfirmed — check Chrome's downloads, then click Save again.");
-  assert.deepEqual(settledNames, ["reddit-abc123.md"],
-    "the interrupted md fired onSettled, the timed-out json did NOT (its blob may still be read; no revoke)");
-});
-
-test("a json with no word and an md that settles: the message names both fates", async () => {
-  workerDownloads.endState = "in_progress";
-  const realSearch = workerDownloads.search;
-  let searches = 0;
-  workerDownloads.search = async () => { searches += 1; return [{ state: searches === 1 ? "in_progress" : "complete" }]; };
-  // a notFetched count rides along, but the note waits for both files: none here
-  const done = await downloadPrepared(workerDownloads, twoFiles, { timeout: 5, notFetched: { count: 3, atLeast: false } });
-  workerDownloads.search = realSearch;
-  workerDownloads.endState = "complete";
-  assert.equal(done.settled, false);
-  assert.equal(done.message,
-    "Saved reddit-abc123.md to Downloads. reddit-abc123.json is still saving, with no word for a long while"
-    + " — if it never lands in Downloads, click Save again.");
-});
-
-test("a json that settles and an md with no word: the message names both fates", async () => {
-  workerDownloads.endState = "in_progress";
-  const realSearch = workerDownloads.search;
-  let searches = 0;
-  workerDownloads.search = async () => { searches += 1; return [{ state: searches === 1 ? "complete" : "in_progress" }]; };
-  const settledNames = [];
-  const done = await downloadPrepared(workerDownloads, twoFiles, { timeout: 5, onSettled: (f) => settledNames.push(f.name) });
-  workerDownloads.search = realSearch;
-  workerDownloads.endState = "complete";
-  assert.equal(done.settled, false);
-  assert.match(done.message, /Saved reddit-abc123\.json to Downloads\. reddit-abc123\.md is still saving/);
-  assert.deepEqual(settledNames, ["reddit-abc123.json"], "onSettled fired only for the settled json");
-});
-
-test("both files going quiet names both, and onSettled fired for neither", async () => {
-  workerDownloads.endState = "in_progress";
-  const settledNames = [];
-  const done = await downloadPrepared(workerDownloads, twoFiles, { timeout: 5, onSettled: (f) => settledNames.push(f.name) });
-  workerDownloads.endState = "complete";
-  assert.equal(done.settled, false);
-  assert.match(done.message, /reddit-abc123\.json and reddit-abc123\.md are still saving/);
-  assert.match(done.message, /they never land/);
-  assert.deepEqual(settledNames, [], "an unsettled download may still be reading the blob: no revoke");
-});
-
-test("downloadPrepared with images downloads json -> images -> re-rendered md, frees the old md blob, and formats all three message shapes", async () => {
-  workerDownloads.calls.length = 0;
-  const events = [];
-  const settled = [];
+test("downloadPrepared with images downloads draft -> json -> images -> re-rendered md, frees the old md blob, and formats all three message shapes", async () => {
+  const dl = scriptedDownloads();
+  const freed = [];
   let renderedWith = null;
-  const done = await downloadPrepared(workerDownloads, twoFiles, {
+  const done = await downloadPrepared(dl, threeFiles, {
     notFetched: { count: 2, atLeast: false },
-    onSettled: (f) => { events.push(`settled:${f.url}`); settled.push(f); },
-    images: {
-      list: [{ n: 1, u: "https://i.redd.it/a.png", ext: ".png" }, { n: 2, u: "https://i.redd.it/b.jpg", ext: ".jpg" }],
-      folder: "reddit-abc123-images",
-      fetchImage: async (n) => {
-        events.push(`fetch:${n}`);
-        return n === 1 ? { ok: true, url: "blob:img1", name: "01.png" } : { ok: true, url: "blob:img2", name: "02.jpg" };
-      },
-      renderMd: async (saved) => {
-        events.push("renderMd");
-        renderedWith = saved;
-        return { url: "blob:md-new", name: "reddit-abc123.md" };
-      },
-    },
+    onSettled: (f) => freed.push(f.url),
+    images: imagesOf(2, {
+      fetchImage: async (n) => (n === 1 ? { ok: true, url: "blob:img1", name: "01.png" } : { ok: true, url: "blob:img2", name: "02.jpg" }),
+      renderMd: async (saved) => { renderedWith = saved; return { url: "blob:md-new", name: "reddit-abc123.md" }; },
+    }),
   });
-  assert.deepEqual(workerDownloads.calls.map((c) => [c.url, c.filename]), [
+  assert.deepEqual(dl.calls.map((c) => [c.url, c.filename]), [
+    ["blob:draft", "reddit-abc123.md"],
     ["blob:json", "reddit-abc123.json"],
     ["blob:img1", "reddit-abc123-images/01.png"],
     ["blob:img2", "reddit-abc123-images/02.jpg"],
     ["blob:md-new", "reddit-abc123.md"],
   ]);
   assert.deepEqual(renderedWith, { 1: "01.png", 2: "02.jpg" });
-  assert.deepEqual(settled.map((f) => f.url), ["blob:json", "blob:img1", "blob:img2", "blob:md", "blob:md-new"],
+  assert.deepEqual(freed, ["blob:draft", "blob:json", "blob:img1", "blob:img2", "blob:md", "blob:md-new"],
     "the unlinked initial md blob is freed before the re-rendered md downloads, and the new md is freed when it settles");
   assert.equal(done.message,
-    "Saved reddit-abc123.json and reddit-abc123.md to Downloads. The post's 2 images are in reddit-abc123-images. 2 more comments weren't fetched — the .md links to them on reddit.");
-  workerDownloads.calls.length = 0;
+    `${SAVED} The post's 2 images are in reddit-abc123-images. 2 more comments weren't fetched — the .md links to them on reddit.`);
 
   // 1 of 1 image saved (singular)
-  const singleDone = await downloadPrepared(workerDownloads, twoFiles, {
-    images: {
-      list: [{ n: 1, u: "https://i.redd.it/a.png", ext: ".png" }],
-      folder: "reddit-abc123-images",
-      fetchImage: async () => ({ ok: true, url: "blob:img1", name: "01.png" }),
-      renderMd: async () => ({ url: "blob:md-new", name: "reddit-abc123.md" }),
-    },
-  });
-  assert.equal(singleDone.message, "Saved reddit-abc123.json and reddit-abc123.md to Downloads. The post's image is in reddit-abc123-images.");
-  workerDownloads.calls.length = 0;
+  const single = await downloadPrepared(scriptedDownloads(), threeFiles, { images: imagesOf(1) });
+  assert.equal(single.message, `${SAVED} The post's image is in reddit-abc123-images.`);
 
-  // 0 < k < m (partial save)
-  const partialDone = await downloadPrepared(workerDownloads, twoFiles, {
-    images: {
-      list: [{ n: 1 }, { n: 2 }, { n: 3 }],
-      folder: "reddit-abc123-images",
+  // some saved
+  const partial = await downloadPrepared(scriptedDownloads(), threeFiles, {
+    images: imagesOf(3, {
       fetchImage: async (n) => (n === 1
         ? { ok: true, url: "blob:img1", name: "01.png" }
         : { ok: false, error: n === 2 ? "the server answered 404" : "over 50 MB" }),
@@ -1482,174 +1480,78 @@ test("downloadPrepared with images downloads json -> images -> re-rendered md, f
         assert.deepEqual(saved, { 1: "01.png" });
         return { url: "blob:md-new", name: "reddit-abc123.md" };
       },
-    },
+    }),
   });
-  assert.equal(partialDone.message,
-    "Saved reddit-abc123.json and reddit-abc123.md to Downloads. 1 of 3 images saved in reddit-abc123-images; the .md links the rest where they're hosted (image 2: the server answered 404; image 3: over 50 MB).");
-  workerDownloads.calls.length = 0;
+  assert.equal(partial.message,
+    `${SAVED} 1 of 3 images saved in reddit-abc123-images; the .md links the rest where they're hosted (image 2: the server answered 404; image 3: over 50 MB).`);
 
-  // k === 0 (none saved, plural and singular): downloads original files[1] and never calls renderMd
-  let renderCalled = false;
-  const zeroPlural = await downloadPrepared(workerDownloads, twoFiles, {
-    images: {
-      list: [{ n: 1 }, { n: 2 }],
-      folder: "reddit-abc123-images",
-      fetchImage: async (n) => ({ ok: false, error: `bad ${n}` }),
-      renderMd: async () => { renderCalled = true; return { url: "blob:md-new", name: "reddit-abc123.md" }; },
-    },
+  // none saved, plural and singular: the prepared .md is the final one, never re-rendered
+  const never = async () => { assert.fail("renderMd is not called when no image saved"); };
+  const none = scriptedDownloads();
+  const zeroPlural = await downloadPrepared(none, threeFiles, {
+    images: imagesOf(2, { fetchImage: async (n) => ({ ok: false, error: `bad ${n}` }), renderMd: never }),
   });
-  assert.equal(renderCalled, false, "renderMd is not called when no image saved");
-  assert.deepEqual(workerDownloads.calls.map((c) => c.url), ["blob:json", "blob:md"], "original md is downloaded unchanged");
+  assert.deepEqual(urls(none), ["blob:draft", "blob:json", "blob:md"], "original md is downloaded unchanged");
   assert.equal(zeroPlural.message,
-    "Saved reddit-abc123.json and reddit-abc123.md to Downloads. The post's images weren't saved; the .md links them where they're hosted (image 1: bad 1; image 2: bad 2).");
-  workerDownloads.calls.length = 0;
-
-  const zeroSingle = await downloadPrepared(workerDownloads, twoFiles, {
-    images: {
-      list: [{ n: 1 }],
-      folder: "reddit-abc123-images",
-      fetchImage: async () => null,
-      renderMd: async () => { renderCalled = true; return { url: "blob:md-new", name: "reddit-abc123.md" }; },
-    },
+    `${SAVED} The post's images weren't saved; the .md links them where they're hosted (image 1: bad 1; image 2: bad 2).`);
+  const zeroSingle = await downloadPrepared(scriptedDownloads(), threeFiles, {
+    images: imagesOf(1, { fetchImage: async () => null, renderMd: never }),
   });
-  assert.equal(renderCalled, false);
   assert.equal(zeroSingle.message,
-    "Saved reddit-abc123.json and reddit-abc123.md to Downloads. The post's image wasn't saved; the .md links it where it's hosted (image 1: no answer).");
-  workerDownloads.calls.length = 0;
+    `${SAVED} The post's image wasn't saved; the .md links it where it's hosted (image 1: no answer).`);
 });
 
-test("downloadPrepared with images: a json refusal fetches no image; image download false/null doesn't stop the save; a renderMd throw falls back to the prepared .md", async () => {
-  // json refusal fetches no image
-  let fetched = 0;
-  const realSearch = workerDownloads.search;
-  workerDownloads.search = async () => [{ state: "interrupted" }];
-  await assert.rejects(
-    downloadPrepared(workerDownloads, twoFiles, {
-      images: {
-        list: [{ n: 1 }],
-        folder: "reddit-abc123-images",
-        fetchImage: async () => { fetched += 1; return { ok: true, url: "blob:img1", name: "01.png" }; },
-        renderMd: async () => ({ url: "blob:md-new", name: "reddit-abc123.md" }),
-      },
-    }),
-    /Chrome didn't complete the save of reddit-abc123\.json/,
-  );
-  assert.equal(fetched, 0, "no image is fetched when the json fails");
-  workerDownloads.calls.length = 0;
-
-  // image download false (interrupted) and null (timeout) don't stop the save
-  let call = 0;
-  workerDownloads.search = async () => {
-    call += 1;
-    // call 1 = json (complete), call 2 = img1 (interrupted -> false), call 3 = img2 (in_progress -> null), call 4 = md (complete)
-    if (call === 2) return [{ state: "interrupted" }];
-    if (call === 3) return [{ state: "in_progress" }];
-    return [{ state: "complete" }];
-  };
-  const settledUrls = [];
-  const res = await downloadPrepared(workerDownloads, twoFiles, {
+test("an image download that is interrupted or gets no word doesn't stop the save", async () => {
+  const dl = scriptedDownloads({ stateFor: (c) => ({ "blob:img1": "interrupted", "blob:img2": "in_progress" }[c.url] || "complete") });
+  const freed = [];
+  const res = await downloadPrepared(dl, threeFiles, {
     timeout: 5,
-    onSettled: (f) => settledUrls.push(f.url),
-    images: {
-      list: [{ n: 1 }, { n: 2 }],
-      folder: "reddit-abc123-images",
-      fetchImage: async (n) => ({ ok: true, url: `blob:img${n}`, name: `0${n}.png` }),
-      renderMd: async () => { throw new Error("should not be called"); },
-    },
+    onSettled: (f) => freed.push(f.url),
+    images: imagesOf(2, { renderMd: async () => { assert.fail("no image saved: nothing to re-render"); } }),
   });
-  workerDownloads.search = realSearch;
-  workerDownloads.calls.length = 0;
-  assert.equal(res.settled, true);
   assert.equal(res.message,
-    "Saved reddit-abc123.json and reddit-abc123.md to Downloads. The post's images weren't saved; the .md links them where they're hosted (image 1: Chrome didn't complete the save; image 2: no word from Chrome yet).");
-  assert.deepEqual(settledUrls, ["blob:json", "blob:img1", "blob:md"],
-    "interrupted img1 fires onSettled; timed-out img2 does NOT fire onSettled");
+    `${SAVED} The post's images weren't saved; the .md links them where they're hosted (image 1: Chrome didn't complete the save; image 2: no word from Chrome yet).`);
+  assert.deepEqual(freed, ["blob:draft", "blob:json", "blob:img1", "blob:md"], "the image still going keeps its blob");
+  dl.fire(4, "complete");
+  assert.deepEqual(freed.slice(4), ["blob:img2"], "its late end frees it, once");
+});
 
-  // renderMd throw falls back to the prepared .md (files[1]), freeing it only after its download
-  const freedOnFallback = [];
-  const callsWhenFreed = [];
-  const fallbackDone = await downloadPrepared(workerDownloads, twoFiles, {
-    onSettled: (f) => {
-      freedOnFallback.push(f.url);
-      callsWhenFreed.push([f.url, workerDownloads.calls.map((c) => c.url)]);
-    },
-    images: {
-      list: [{ n: 1 }],
-      folder: "reddit-abc123-images",
-      fetchImage: async () => ({ ok: true, url: "blob:img1", name: "01.png" }),
-      renderMd: async () => { throw new Error("render threw"); },
-    },
+test("a renderMd that throws falls back to the prepared .md, freed only after its own download", async () => {
+  const renderMd = async () => { throw new Error("render threw"); };
+  const FALLBACK = " The .md couldn't be rewritten to link the saved images, so it links every image where it's hosted.";
+  const dl = scriptedDownloads();
+  const freed = [];
+  const done = await downloadPrepared(dl, threeFiles, {
+    onSettled: (f) => freed.push([f.url, dl.calls.length]),
+    images: imagesOf(1, { renderMd }),
   });
-  assert.deepEqual(workerDownloads.calls.map((c) => [c.url, c.filename]), [
-    ["blob:json", "reddit-abc123.json"],
-    ["blob:img1", "reddit-abc123-images/01.png"],
-    ["blob:md", "reddit-abc123.md"],
-  ]);
-  assert.deepEqual(freedOnFallback, ["blob:json", "blob:img1", "blob:md"]);
-  assert.deepEqual(callsWhenFreed[2], ["blob:md", ["blob:json", "blob:img1", "blob:md"]],
-    "blob:md is freed only after its own download");
-  assert.equal(fallbackDone.message,
-    "Saved reddit-abc123.json and reddit-abc123.md to Downloads. The post's image is in reddit-abc123-images. The .md couldn't be rewritten to link the saved images, so it links every image where it's hosted.");
-  workerDownloads.calls.length = 0;
+  assert.deepEqual(urls(dl), ["blob:draft", "blob:json", "blob:img1", "blob:md"]);
+  assert.deepEqual(freed, [["blob:draft", 1], ["blob:json", 2], ["blob:img1", 3], ["blob:md", 4]]);
+  assert.equal(done.message, `${SAVED} The post's image is in reddit-abc123-images.${FALLBACK}`);
 
   // some saved and the re-render failed: the partial sentence leaves the linking to the
   // fallback sentence, so the two don't say different things
-  const partialFallback = await downloadPrepared(workerDownloads, twoFiles, {
-    images: {
-      list: [{ n: 1 }, { n: 2 }],
-      folder: "reddit-abc123-images",
+  const partial = await downloadPrepared(scriptedDownloads(), threeFiles, {
+    images: imagesOf(2, {
       fetchImage: async (n) => (n === 1 ? { ok: true, url: "blob:img1", name: "01.png" } : { ok: false, error: "the server answered 404" }),
-      renderMd: async () => { throw new Error("render threw"); },
-    },
+      renderMd,
+    }),
   });
-  assert.equal(partialFallback.message,
-    "Saved reddit-abc123.json and reddit-abc123.md to Downloads. 1 of 2 images saved in reddit-abc123-images (image 2: the server answered 404). The .md couldn't be rewritten to link the saved images, so it links every image where it's hosted.");
-  workerDownloads.calls.length = 0;
-
-  // renderMd fallback whose .md download is then interrupted while the json had no word
-  let fallbackCall = 0;
-  workerDownloads.search = async () => {
-    fallbackCall += 1;
-    // call 1 = json (in_progress -> null), call 2 = img1 (complete -> true), call 3 = fallback md (interrupted -> false)
-    if (fallbackCall === 1) return [{ state: "in_progress" }];
-    if (fallbackCall === 2) return [{ state: "complete" }];
-    return [{ state: "interrupted" }];
-  };
-  const freedAfterInterrupt = [];
-  let fallbackThrew = null;
-  try {
-    await downloadPrepared(workerDownloads, twoFiles, {
-      timeout: 5,
-      onSettled: (f) => freedAfterInterrupt.push(f.url),
-      images: {
-        list: [{ n: 1 }],
-        folder: "reddit-abc123-images",
-        fetchImage: async () => ({ ok: true, url: "blob:img1", name: "01.png" }),
-        renderMd: async () => { throw new Error("render threw"); },
-      },
-    });
-  } catch (e) {
-    fallbackThrew = e;
-  }
-  workerDownloads.search = realSearch;
-  workerDownloads.calls.length = 0;
-  assert.equal(fallbackThrew && fallbackThrew.message,
-    "Chrome didn't complete the save of reddit-abc123.md; reddit-abc123.json is still saving, unconfirmed — check Chrome's downloads, then click Save again.");
-  assert.deepEqual(freedAfterInterrupt, ["blob:img1", "blob:md"]);
+  assert.equal(partial.message, `${SAVED} 1 of 2 images saved in reddit-abc123-images (image 2: the server answered 404).${FALLBACK}`);
 });
 
 // --- the popup command and the worker relay
 
 test("the popup command hands the save to the worker and shows its message", async () => {
   reset();
-  relayReply = { ok: true, url: "blob:x", name: "reddit-abc123.json", mdUrl: "blob:md", mdName: "reddit-abc123.md" };
+  relayReply = { ok: true, url: "blob:x", name: "reddit-abc123.json", mdUrl: "blob:md", mdName: "reddit-abc123.md", draftUrl: "blob:draft" };
   const shown = await commands.json({ url: "https://www.reddit.com/r/x/comments/abc123/t/" });
   assert.match(shown, /Saved reddit-abc123\.json and reddit-abc123\.md/);
   assert.equal(relayedRuns.length, 1, "one relay to the offscreen document");
   assert.equal(relayedRuns[0].tabUrl, "https://www.reddit.com/r/x/comments/abc123/t/");
-  assert.equal(workerDownloads.calls.length, 2, "the worker, not the document, downloads");
-  assert.equal(revokesSent.length, 2, "each settled blob is asked to be freed");
-  assert.deepEqual(revokesSent.map((m) => m.url), ["blob:x", "blob:md"], "each file revokes its own blob");
+  assert.equal(workerDownloads.calls.length, 3, "the worker, not the document, downloads");
+  assert.equal(revokesSent.length, 3, "each settled blob is asked to be freed");
+  assert.deepEqual(revokesSent.map((m) => m.url), ["blob:draft", "blob:x", "blob:md"], "each file revokes its own blob");
 });
 
 test("a relayed error is the popup's error text, bare", async () => {
@@ -1683,7 +1585,7 @@ test("a silent save page gets the try-again advice, as a structured refusal", as
 
 test("the worker opens the offscreen document on the first save and relays", async () => {
   reset();
-  relayReply = { ok: true, url: "blob:x", name: "reddit-abc123.json", mdUrl: "blob:md", mdName: "reddit-abc123.md" };
+  relayReply = { ok: true, url: "blob:x", name: "reddit-abc123.json", mdUrl: "blob:md", mdName: "reddit-abc123.md", draftUrl: "blob:draft" };
   const reply = await handled({ type: "leket:reddit-save", tabUrl: "https://www.reddit.com/r/x/comments/abc123/t/" });
   assert.ok(reply && reply.ok, `expected a save, got ${JSON.stringify(reply)}`);
   assert.equal(offscreenCreates.length, 1, "the document was created");
@@ -1695,7 +1597,7 @@ test("the worker opens the offscreen document on the first save and relays", asy
 test("an existing offscreen document is reused, not re-created", async () => {
   reset();
   offscreenHas = true;
-  relayReply = { ok: true, url: "blob:x", name: "reddit-abc123.json", mdUrl: "blob:md", mdName: "reddit-abc123.md" };
+  relayReply = { ok: true, url: "blob:x", name: "reddit-abc123.json", mdUrl: "blob:md", mdName: "reddit-abc123.md", draftUrl: "blob:draft" };
   const reply = await handled({ type: "leket:reddit-save", tabUrl: "https://www.reddit.com/r/x/comments/abc123/t/" });
   assert.ok(reply && reply.ok, `expected a save, got ${JSON.stringify(reply)}`);
   assert.equal(offscreenCreates.length, 0, "no second document");
@@ -1711,7 +1613,7 @@ test("below Chrome 116 (no getContexts) the worker's clients say whether the doc
   try {
     const save = () => handled({ type: "leket:reddit-save", tabUrl: "https://www.reddit.com/r/x/comments/abc123/t/" });
     reset();
-    relayReply = { ok: true, url: "blob:x", name: "reddit-abc123.json", mdUrl: "blob:md", mdName: "reddit-abc123.md" };
+    relayReply = { ok: true, url: "blob:x", name: "reddit-abc123.json", mdUrl: "blob:md", mdName: "reddit-abc123.md", draftUrl: "blob:draft" };
     assert.ok((await save()).ok);
     assert.equal(offscreenCreates.length, 1, "no document among the clients: one is created");
     assert.ok((await save()).ok);
@@ -1724,7 +1626,7 @@ test("below Chrome 116 (no getContexts) the worker's clients say whether the doc
 
 test("two saves racing still create only one offscreen document, and the second waits for its listener", async () => {
   reset();
-  relayReply = { ok: true, url: "blob:x", name: "reddit-abc123.json", mdUrl: "blob:md", mdName: "reddit-abc123.md" };
+  relayReply = { ok: true, url: "blob:x", name: "reddit-abc123.json", mdUrl: "blob:md", mdName: "reddit-abc123.md", draftUrl: "blob:draft" };
   offscreenHas = false;
   let release;
   let docReady = false;
@@ -1772,6 +1674,7 @@ test("the worker relay sends image, md and done messages, and sends done even wh
     url: "blob:json",
     name: "reddit-abc123.json",
     mdUrl: "blob:md-initial",
+    draftUrl: "blob:draft",
     mdName: "reddit-abc123.md",
   };
   imageReply = { ok: true, url: "blob:img1", name: "01.png" };
@@ -1787,7 +1690,7 @@ test("the worker relay sends image, md and done messages, and sends done even wh
     folderRel: "reddit-abc123-images",
   }]);
   assert.deepEqual(donesSent, [{ type: "leket:reddit-save-done", token: "tok-1" }]);
-  assert.deepEqual(revokesSent.map((m) => m.url), ["blob:json", "blob:img1", "blob:md-initial", "blob:md-final"]);
+  assert.deepEqual(revokesSent.map((m) => m.url), ["blob:draft", "blob:json", "blob:img1", "blob:md-initial", "blob:md-final"]);
 
   // when the download throws, leket:reddit-save-done is still sent in finally
   reset();
@@ -1799,6 +1702,7 @@ test("the worker relay sends image, md and done messages, and sends done even wh
     url: "blob:json",
     name: "reddit-abc123.json",
     mdUrl: "blob:md-initial",
+    draftUrl: "blob:draft",
     mdName: "reddit-abc123.md",
   };
   workerDownloads.endState = "interrupted";
@@ -1810,31 +1714,11 @@ test("the worker relay sends image, md and done messages, and sends done even wh
 
 // --- review round 1: an image Chrome refuses outright, a late image, a refused body, a text post
 
-// a downloads stub whose download() can throw synchronously and whose events the test fires
-const scriptedDownloads = ({ throwFor = () => false, stateFor = () => "complete" } = {}) => {
-  const dl = {
-    calls: [],
-    listeners: new Set(),
-    download(opts) {
-      if (throwFor(opts.filename)) throw new Error("Invalid filename");
-      dl.calls.push(opts);
-      return Promise.resolve(dl.calls.length);
-    },
-    search: async ({ id }) => [{ state: stateFor(dl.calls[id - 1].filename) }],
-    onChanged: {
-      addListener: (fn) => dl.listeners.add(fn),
-      removeListener: (fn) => dl.listeners.delete(fn),
-    },
-    fire: (id, state) => { for (const fn of [...dl.listeners]) fn({ id, state: { current: state } }); },
-  };
-  return dl;
-};
-
 test("an image whose download Chrome refuses to start is noted and freed, and the save goes on", async () => {
-  const dl = scriptedDownloads({ throwFor: (f) => f.endsWith("/02.png") });
+  const dl = scriptedDownloads({ throwFor: (c) => c.filename.endsWith("/02.png") });
   const freed = [];
   const rendered = [];
-  const done = await downloadPrepared(dl, twoFiles, {
+  const done = await downloadPrepared(dl, threeFiles, {
     onSettled: (f) => freed.push(f.url),
     images: {
       list: [{ n: 1 }, { n: 2 }, { n: 3 }],
@@ -1844,7 +1728,7 @@ test("an image whose download Chrome refuses to start is noted and freed, and th
     },
   });
   assert.deepEqual(dl.calls.map((c) => c.filename),
-    ["reddit-abc123.json", "reddit-abc123-images/01.png", "reddit-abc123-images/03.png", "reddit-abc123.md"]);
+    ["reddit-abc123.md", "reddit-abc123.json", "reddit-abc123-images/01.png", "reddit-abc123-images/03.png", "reddit-abc123.md"]);
   assert.deepEqual(rendered, [{ 1: "01.png", 3: "03.png" }]);
   assert.ok(freed.includes("blob:img2"), `the refused image's blob is freed (${freed})`);
   assert.equal(freed.filter((u) => u === "blob:img2").length, 1);
@@ -1852,9 +1736,9 @@ test("an image whose download Chrome refuses to start is noted and freed, and th
 });
 
 test("an image with no word at the timeout is freed when it ends later", async () => {
-  const dl = scriptedDownloads({ stateFor: (f) => (f.includes("-images/") ? "in_progress" : "complete") });
+  const dl = scriptedDownloads({ stateFor: (c) => (c.filename.includes("-images/") ? "in_progress" : "complete") });
   const freed = [];
-  const done = await downloadPrepared(dl, twoFiles, {
+  const done = await downloadPrepared(dl, threeFiles, {
     timeout: 5,
     onSettled: (f) => freed.push(f.url),
     images: {
@@ -1866,7 +1750,7 @@ test("an image with no word at the timeout is freed when it ends later", async (
   });
   assert.match(done.message, /The post's image wasn't saved; the \.md links it where it's hosted \(image 1: no word from Chrome yet\)\./);
   assert.ok(!freed.includes("blob:img1"), "a download still going keeps its blob");
-  dl.fire(2, "complete");
+  dl.fire(3, "complete");
   assert.deepEqual(freed.filter((u) => u === "blob:img1"), ["blob:img1"], "its late end frees it, once");
 });
 
@@ -1880,9 +1764,9 @@ test("fetchImage cancels the unread body of a response it refuses", async () => 
   }
 });
 
-test("a text post keeps the two-file save: no image, md or done message", async () => {
+test("a text post saves its two files alone: no image, md or done message", async () => {
   reset();
-  relayReply = { ok: true, id: "abc123", images: [], url: "blob:json", name: "reddit-abc123.json", mdUrl: "blob:md", mdName: "reddit-abc123.md" };
+  relayReply = { ok: true, id: "abc123", images: [], url: "blob:json", name: "reddit-abc123.json", mdUrl: "blob:md", mdName: "reddit-abc123.md", draftUrl: "blob:draft" };
   const reply = await handled({ type: "leket:reddit-save", tabUrl: "https://www.reddit.com/r/x/comments/abc123/t/" });
   assert.equal(reply.message, "Saved reddit-abc123.json and reddit-abc123.md to Downloads.");
   assert.deepEqual([imageRequests.length, mdRequests.length, donesSent.length], [0, 0, 0]);

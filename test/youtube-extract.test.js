@@ -2,7 +2,6 @@
 // the CLI and the extension. Every name and text here is invented.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 
 import * as extract from "../src/modules/youtube/extract.js";
 import {
@@ -193,7 +192,7 @@ test("renderMarkdown shows a stranger's text as written: no live image, link, em
   assert.doesNotMatch(outsideFence, /!\[x\]\(|\[free prize\]\(|\[ref\]\[/);
   assert.ok(md.includes("- **Title:** T !\\[x\\](https://tracker.example/p.png)\n"), md);
   assert.ok(md.includes("- **Channel:** C \\[free prize\\](javascript:alert(1))\n"), md);
-  assert.ok(md.includes("- **URL:** https://www.youtube.com/watch?v=x\\[free prize\\](javascript:alert(1))\n"), md);
+  assert.ok(md.includes("- **URL:** https://www.youtube.com/watch?v=x\\[free prize\\](javascript:alert(1))\n"), "an address with a space in it is only text");
   assert.ok(md.includes("- **Comments note:** n !\\[x\\](https://tracker.example/p.png)\n"), md);
   assert.ok(md.includes("1. **@a !\\[x\\](https://tracker.example/p.png)** — 2 likes · now\n   > look !\\[x\\](https://tracker.example/p.png) and \\[free prize\\](javascript:alert(1))\n"), md);
   assert.ok(md.includes("   - ↳ **@b\\*\\* \\[free prize\\](javascript:alert(1))** (0): re !\\[x\\](https://tracker.example/p.png) \\[ref\\]\\[1\\] \\*bold\\* \\_it\\_ \\`code\\` \\~\\~gone\\~\\~ \\\\\\[kept\\]\n"), md);
@@ -207,6 +206,21 @@ test("renderMarkdown shows a stranger's text as written: no live image, link, em
   assert.ok(md.includes("\n0:00\tsaid ![x](https://tracker.example/p.png)\n"), md);
 });
 
+test("renderMarkdown writes the video's address as a Markdown autolink: whole, with no backslash in a video id", () => {
+  const line = (url) => /^- \*\*URL:\*\* (.*)$/m.exec(renderMarkdown(buildExtract({ metadata: { title: "T", url } })))[1];
+  for (const id of ["_abc-_-def_", "a__b*c"]) {
+    const url = `https://www.youtube.com/watch?v=${id}`;
+    assert.equal(line(url), `<${url}>`);
+  }
+  // nothing between the brackets is markup, so a stranger's link there stays dead
+  assert.equal(line("https://y.test/[a](https://z.test/)"), "<https://y.test/[a](https://z.test/)>");
+  // what could close or break the autolink, or is no web address, is only text
+  assert.equal(line("https://y.test/>![x](https://z.test/p.png)"), "https://y.test/>!\\[x\\](https://z.test/p.png)");
+  assert.equal(line("https://y.test/<b>_a_"), "https://y.test/&lt;b>\\_a\\_");
+  assert.equal(line("javascript:alert(1)"), "javascript:alert(1)");
+  assert.equal(line(""), "");
+});
+
 test("baseName slugs the title like the console script, trims outer dashes, and adds a well-formed video id", () => {
   assert.equal(baseName("A Synthetic Test Video!"), "a-synthetic-test-video");
   assert.equal(baseName("A Video", "abc_-123"), "a-video-abc_-123");
@@ -216,7 +230,7 @@ test("baseName slugs the title like the console script, trims outer dashes, and 
   assert.equal(baseName("x".repeat(80)).length, 60);
 });
 
-test("the extension's save name carries the UTC time of the save, so a second save of one video never replaces the first", () => {
+test("a save's name carries the UTC time of the save, so a second save of one video never replaces the first", () => {
   const first = extract.saveBase("A Video", "abc_-123", new Date("2026-11-25T14:30:05.123Z"));
   assert.equal(first, "a-video-abc_-123-2026-11-25-143005Z");
   // a poorer second save (comments since deleted, the 15-minute limit) lands beside it
@@ -224,14 +238,25 @@ test("the extension's save name carries the UTC time of the save, so a second sa
   assert.notEqual(second, first);
   assert.equal(extract.saveBase("", "../x", new Date("2026-01-02T03:04:05Z")), "youtube-2026-01-02-030405Z");
   assert.match(extract.saveBase("T", "id1"), /^t-id1-\d{4}-\d\d-\d\d-\d{6}Z$/, "now, when no date is given");
-  // the page is its own script (it runs on load, against chrome.*): its use of the name
-  // is pinned by its text here and exercised by the smoke run
-  const page = readFileSync(new URL("../src/modules/youtube/page.js", import.meta.url), "utf8");
-  assert.match(page, /const base = saveBase\(metadata\.title, metadata\.video_id\);/);
-  assert.doesNotMatch(page, /\bbaseName\b/);
-  // and should a name ever be taken all the same, the new file lands beside the old one
-  assert.match(page, /filename: name, conflictAction: "uniquify"/);
-  assert.doesNotMatch(page, /conflictAction: "overwrite"/);
+});
+
+test("saveFiles: the pair the page downloads, under the save's own timed name, never replacing a file", () => {
+  const metadata = { title: "A Video", video_id: "abc_-123", url: "https://www.youtube.com/watch?v=abc_-123" };
+  const { base, files } = extract.saveFiles({
+    metadata, transcript: [{ time: "0:00", text: "a" }], comments: [{ author: "@a", likes: "1", time: "", text: "one", replies: [] }],
+    date: new Date("2026-11-25T14:30:05.123Z"),
+  });
+  assert.equal(base, extract.saveBase("A Video", "abc_-123", new Date("2026-11-25T14:30:05.123Z")));
+  // should a name ever be taken all the same, the new file lands beside the old one
+  assert.deepEqual(files.map((f) => [f.filename, f.conflictAction, f.type]), [
+    [`${base}.json`, "uniquify", "application/json"],
+    [`${base}.md`, "uniquify", "text/markdown"],
+  ]);
+  const saved = JSON.parse(files[0].text);
+  assert.equal(saved.metadata.source, "leket-extension");
+  assert.deepEqual([saved.transcript.length, saved.comments.length], [1, 1]);
+  assert.equal(files[1].text, renderMarkdown(saved));
+  assert.match(extract.saveFiles({ metadata }).base, /^a-video-abc_-123-\d{4}-\d\d-\d\d-\d{6}Z$/, "now, when no date is given");
 });
 
 test("the page's last line after a save is a warning when comments or the transcript may be missing, and only then", () => {
@@ -266,8 +291,4 @@ test("the page's last line after a save is a warning when comments or the transc
     assert.equal(s.cls, "warn", note);
     assert.ok(s.text.includes("0 transcript lines") && s.text.endsWith(` ${note}`), s.text);
   }
-  // the page writes that line as it is given
-  const page = readFileSync(new URL("../src/modules/youtube/page.js", import.meta.url), "utf8");
-  assert.match(page, /const done = savedStatus\(\{ base, metadata, transcript, comments \}\);\n\s*say\(done\.text, done\.cls\);/);
-  assert.doesNotMatch(page, /say\(`Saved /);
 });

@@ -13,12 +13,15 @@
   try { document.documentElement.dataset.leketVersion = chrome.runtime.getManifest().version; }
   catch { delete document.documentElement.dataset.leketVersion; /* a stale context can still hand the export over; the save says no version, never one left by an earlier bridge */ }
   const CHUNK = 8 * 1024 * 1024;
-  // a few saves are kept until their export tab is done with them (it may be reloaded)
+  // a few saves are kept until their export tab is done with them (it may be reloaded). A new
+  // one is held beside them (KEEP + 1 in all) until its own tab is known to be opening
   const KEEP = 3;
   const held = new Map();
   // One accepted post per 10 s, as on the Messenger bridge: every post opens a tab, and
   // any script in the page's world can post, not only the collector. A person's second
   // Save is taken once the 10 s are over; sooner, the collector tells them to wait.
+  // A page script that posts every 10 s could keep that slot taken, and the person's Save
+  // waiting: accepted, since such a script has the page and its messages already.
   const MIN_GAP_MS = 10 * 1000;
   let lastPost = -Infinity;
 

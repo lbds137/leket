@@ -36,7 +36,8 @@ test("the README's Good to know says a save holds other people's names, messages
   for (const word of ["names", "messages", "pictures"]) assert.ok(bullet.includes(word), `${word} in: ${bullet}`);
 });
 
-// Chrome grants every host at install, so the page explains each one, and only those
+// Chrome grants every host at install, so the page explains each one, and only those. Two
+// entries on one host would need a line each: the second grant wants its own reason
 test("docs/install-and-update.md has one line for each host the manifest asks for", () => {
   const doc = read("docs/install-and-update.md");
   const start = doc.indexOf("## Which sites Leket can reach");
